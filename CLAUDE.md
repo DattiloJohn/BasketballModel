@@ -1,8 +1,10 @@
 # NBA
 
-An NBA game model built on the same structure as BaseballModel. So far it ingests NBA team and
-player game logs (2015-16 onward, regular season, play-in and playoffs) into DuckDB, and builds
-the silver game spine (`silver.games`) and team-games (`silver.team_game`).
+Predicts **NBA home-team win probability** before tip-off (2011-12 onward, about 20,500 games),
+on BaseballModel's structure. Models are judged by **Brier score** under season-by-season
+walk-forward validation: chosen on 2012-2018, confirmed on 2019-2025. The adopted model
+(`win_model.ADOPTED_MODEL`, an Elo-anchored logistic regression) beats Elo alone in 7/7 seasons
+of each; `python -m src.modeling.predict` predicts the upcoming games.
 
 **Full documentation is in `docs/markdown/README.md`.** Read the relevant section before working
 on a module: §1 data flow and build order, §2 modules, §3 warehouse inventory, §4 leakage rules,
@@ -21,8 +23,12 @@ on a module: §1 data flow and build order, §2 modules, §3 warehouse inventory
 - **DuckDB is the single source of truth.** `data/warehouse.duckdb` is built in layers:
   bronze → silver → gold → platinum, plus `meta`. External data enters bronze once, and
   everything downstream is derived inside the database.
-- `src/` is organised in folders by purpose: `core/`, `warehouse/`, `nba/`. Imports are absolute
-  (`from src.core.config import …`), and commands run as modules (`$PY -m src.nba.fetch_game_logs`).
+- `src/` is organised in folders by purpose: `core/`, `warehouse/`, `nba/`, `features/`,
+  `modeling/`. Imports are absolute (`from src.core.config import …`), and commands run as
+  modules (`$PY -m src.nba.fetch_game_logs`).
+- Gold builders compute played and upcoming games in one pass over the game spine
+  (`warehouse.game_spine_sql`), so an upcoming game gets the features a played one did.
+- 2010-11 is Elo's burn-in: never trained on or scored.
 - Data comes from stats.nba.com through the `nba_api` package. Seasons are named by their start
   year (`2024` = 2024-25). `game_id` is text (ten digits with leading zeros).
 - 2019-20 (COVID suspension and bubble) and 2020-21 (72 games) are short seasons; decide how to
@@ -33,15 +39,25 @@ on a module: §1 data flow and build order, §2 modules, §3 warehouse inventory
 ## Leakage rules (README §4)
 
 - Every rolling or cumulative feature excludes the current game: SQL frames end at
-  `1 PRECEDING`, and pandas uses `shift(1)` or `closed='left'`.
-- Walk-forward trains on earlier seasons only; a test season never informs a choice.
+  `1 PRECEDING`, and pandas uses `shift(1)` or `closed='left'`. Elo is read before a game and
+  updated after it; an upcoming game updates nothing.
+- A team never plays twice in a day, so ordering a team's games by date, then `game_id`, is the
+  order played.
+- `meta.feature_columns` is an allowlist built from provenance. Call
+  `feature_sets.require_pre_game_features` (via `build_feature_set`) before training.
+- Walk-forward trains on earlier seasons only. Choices are made on 2011-2018 and confirmed on
+  2019-2025; a confirmation season never informs a choice. New candidates are registered in
+  `win_model.CANDIDATES` before they are scored.
 - Closing lines are benchmarks and backtest prices, never model inputs.
 
 ## Common commands
 
 ```bash
 $PY -m src.nba.fetch_game_logs --seasons 2026   # top up the current season (idempotent)
-$PY -m src.warehouse.warehouse --layers silver  # rebuild silver.games and silver.team_game
+$PY -m src.nba.fetch_schedule --seasons 2026    # refresh the schedule (upcoming games)
+$PY -m src.warehouse.warehouse --layers silver  # then team_strength, team_form, --layers platinum
+$PY -m src.modeling.predict                     # predict the next day with games
+$PY -m src.modeling.win_model --confirm         # adopted model vs Elo on 2019-2025
 $PY -m src.warehouse.warehouse --check          # freshness per table, with rebuild commands
 $PY -m src.warehouse.warehouse --validate       # table contracts
 $PY -m pytest -q                                # tests: synthetic fixtures, no warehouse, no network

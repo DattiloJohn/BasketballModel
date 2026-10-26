@@ -158,7 +158,7 @@ class TestSilverGames(_SilverTestCase):
         silver_issues = [
             issue
             for issue in warehouse.validate_warehouse(self.connection)
-            if issue.table.startswith("silver.")
+            if issue.table in ("silver.games", "silver.team_game")
         ]
         self.assertEqual(silver_issues, [])
 

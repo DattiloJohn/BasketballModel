@@ -11,7 +11,7 @@ platinum  Model-ready features — information available before tip-off only.
 meta      Build provenance, run history, ingest log and data-quality results.
 ========  ====================================================================
 
-This module builds the tables it owns (``silver.games``, ``silver.team_game``). Bronze
+This module builds the tables it owns (silver and ``platinum.game_features``). Bronze
 tables are loaded by their own modules (``python -m src.nba.fetch_game_logs``); the full
 build order is documented in docs/markdown/README.md and reported by ``--check``.
 
@@ -35,6 +35,7 @@ from pathlib import Path
 from typing import Final, Literal
 
 import duckdb
+import pandas as pd
 from pydantic import BaseModel, ConfigDict
 
 from src.core.config import get_logger, get_settings
@@ -69,6 +70,8 @@ OVERTIME_MINUTES: Final[int] = 25
 BUBBLE_FIRST_DATE: Final[str] = "2020-07-30"
 BUBBLE_LAST_DATE: Final[str] = "2020-10-11"
 """The 2019-20 restart in the Orlando bubble: every game at one neutral site."""
+SCHEDULE_FINAL_STATUS: Final[int] = 3
+"""``bronze.nba_schedule.game_status`` of a finished game (1 = scheduled, 2 = in progress)."""
 
 
 class WarehouseNotBuiltError(FileNotFoundError):
@@ -176,7 +179,8 @@ def silver_games_select() -> SqlText:
     The home side is the team whose matchup reads ``vs.``. A game with no such team (both read
     ``@``: international games and NBA Cup semifinals since 2024-25) is a neutral-site game, and
     its lower ``team_id`` is filed as home. ``neutral_site`` also covers the 2020 Orlando bubble,
-    where the API still names a designated home team.
+    where the API still names a designated home team. A game without a result (cancelled, such as
+    Indiana at Boston on 2013-04-16) is left out.
     """
     return f"""
         WITH sides AS (
@@ -185,6 +189,7 @@ def silver_games_select() -> SqlText:
                        OVER (PARTITION BY t.game_id) = 0 AS no_home_listed,
                    row_number() OVER (PARTITION BY t.game_id ORDER BY t.team_id) AS team_order
             FROM bronze.nba_team_game_log AS t
+            WHERE t.wl IS NOT NULL
         ),
         ranked AS (
             SELECT *,
@@ -244,19 +249,21 @@ def build_silver_games(connection: duckdb.DuckDBPyConnection, run_id: int) -> No
 def silver_games_quality_rules(connection: duckdb.DuckDBPyConnection) -> list[QualityRule]:
     """Every bronze game reaches the spine once, with a valid home side, length and result."""
     bronze_games = fetch_count(
-        connection, "SELECT count(DISTINCT game_id) FROM bronze.nba_team_game_log"
+        connection,
+        "SELECT count(DISTINCT game_id) FROM bronze.nba_team_game_log WHERE wl IS NOT NULL",
     )
     spine_games = count_rows(connection, "silver.games")
     unexpected_sides = fetch_count(
         connection,
-        "SELECT count(*) FROM (SELECT game_id FROM bronze.nba_team_game_log GROUP BY game_id "
+        "SELECT count(*) FROM (SELECT game_id FROM bronze.nba_team_game_log WHERE wl IS NOT NULL "
+        "GROUP BY game_id "
         "HAVING count(*) <> 2 OR (count(*) FILTER (WHERE matchup LIKE '% vs. %') <> 1 "
         "AND count(*) FILTER (WHERE matchup LIKE '% @ %') <> 2))",
     )
     bad_lengths = fetch_count(
         connection,
-        f"SELECT count(*) FROM bronze.nba_team_game_log WHERE min < {REGULATION_MINUTES} "
-        f"OR (min - {REGULATION_MINUTES}) % {OVERTIME_MINUTES} <> 0",
+        f"SELECT count(*) FROM bronze.nba_team_game_log WHERE wl IS NOT NULL "
+        f"AND (min < {REGULATION_MINUTES} OR (min - {REGULATION_MINUTES}) % {OVERTIME_MINUTES} <> 0)",
     )
     ties = fetch_count(
         connection, "SELECT count(*) FROM silver.games WHERE home_score = away_score"
@@ -265,7 +272,7 @@ def silver_games_quality_rules(connection: duckdb.DuckDBPyConnection) -> list[Qu
         QualityRule(
             check_name="every_game_once",
             passed=bronze_games == spine_games,
-            detail=f"{spine_games} spine games for {bronze_games} bronze games",
+            detail=f"{spine_games} spine games for {bronze_games} bronze games with a result",
         ),
         QualityRule(
             check_name="one_home_one_away_or_neutral",
@@ -347,11 +354,264 @@ def build_silver_team_game(connection: duckdb.DuckDBPyConnection, run_id: int) -
     _materialise(connection, run_id, build, create)
 
 
+SEASON_TYPE_BY_GAME_ID_DIGIT: Final[dict[str, str]] = {
+    "2": "Regular Season",
+    "4": "Playoffs",
+    "5": "PlayIn",
+}
+"""Third digit of ``game_id`` -> season type, for the counted games (``6`` is the NBA Cup
+final, which does not count in the standings, and ``1`` is pre-season)."""
+
+
+def silver_upcoming_games_select() -> SqlText:
+    """Counted games on the schedule that are not finished and have both teams set.
+
+    A game the schedule marks final but whose box score is not loaded yet is in neither
+    ``silver.games`` nor here until the game logs are topped up.
+    """
+    season_type = " ".join(
+        f"WHEN '{digit}' THEN '{label}'" for digit, label in SEASON_TYPE_BY_GAME_ID_DIGIT.items()
+    )
+    digits = ", ".join(f"'{digit}'" for digit in SEASON_TYPE_BY_GAME_ID_DIGIT)
+    return f"""
+        SELECT s.game_id,
+               s.game_date_est                                    AS game_date,
+               s.tipoff_utc,
+               CAST(s.season AS SMALLINT)                         AS season,
+               CASE substr(s.game_id, 3, 1) {season_type} END     AS season_type,
+               CAST(s.home_team_id AS INTEGER)                    AS home_team_id,
+               CAST(s.away_team_id AS INTEGER)                    AS away_team_id,
+               s.home_team, s.away_team,
+               s.is_neutral                                       AS neutral_site
+        FROM bronze.nba_schedule AS s
+        WHERE substr(s.game_id, 3, 1) IN ({digits})
+          AND s.game_status <> {SCHEDULE_FINAL_STATUS}
+          AND s.home_team_id <> 0 AND s.away_team_id <> 0
+          AND s.game_id NOT IN (SELECT game_id FROM silver.games)
+        ORDER BY s.tipoff_utc, s.game_id
+    """
+
+
+def build_silver_upcoming_games(connection: duckdb.DuckDBPyConnection, run_id: int) -> None:
+    """``silver.upcoming_games`` — the games still to play (skipped without a schedule)."""
+    if not table_exists(connection, "bronze", "nba_schedule"):
+        logger.info("  (no bronze.nba_schedule — run python -m src.nba.fetch_schedule)")
+        return
+
+    def create() -> None:
+        connection.execute(
+            f"CREATE OR REPLACE TABLE silver.upcoming_games AS {silver_upcoming_games_select()}"
+        )
+
+    build = _silver_build("silver.upcoming_games", ["bronze.nba_schedule", "silver.games"])
+    _materialise(connection, run_id, build, create)
+
+
+def game_spine_sql() -> SqlText:
+    """Every game the features describe: played games, then upcoming ones (if loaded).
+
+    The gold builders compute each game's pre-game values from the games before it, so an
+    upcoming game gets the same features a played one did, from every result known today.
+    """
+    upcoming = """
+        UNION ALL
+        SELECT game_id, game_date, season, season_type, home_team_id, away_team_id,
+               home_team, away_team, neutral_site,
+               CAST(NULL AS SMALLINT) AS home_score, CAST(NULL AS SMALLINT) AS away_score,
+               FALSE AS played
+        FROM silver.upcoming_games
+    """
+    return f"""
+        SELECT game_id, game_date, season, season_type, home_team_id, away_team_id,
+               home_team, away_team, neutral_site, home_score, away_score, TRUE AS played
+        FROM silver.games
+        {upcoming}
+    """
+
+
+def load_game_spine(connection: duckdb.DuckDBPyConnection) -> pd.DataFrame:
+    """:func:`game_spine_sql` in game order (date, then ``game_id``).
+
+    Upcoming games are included only when ``silver.upcoming_games`` exists.
+    """
+    sql = game_spine_sql()
+    if not table_exists(connection, "silver", "upcoming_games"):
+        sql = sql.split("UNION ALL")[0]
+    return connection.execute(f"SELECT * FROM ({sql}) ORDER BY game_date, game_id").df()
+
+
 def build_silver(connection: duckdb.DuckDBPyConnection, run_id: int) -> None:
     """Build every silver table owned by this module."""
     logger.info("\nSILVER (cleaned / conformed)")
     build_silver_games(connection, run_id)
     build_silver_team_game(connection, run_id)
+    build_silver_upcoming_games(connection, run_id)
+
+
+# ---------------------------------------------------------------------------
+# PLATINUM — model-ready features, pre-game information only
+# ---------------------------------------------------------------------------
+PLATINUM_UPSTREAMS: Final[tuple[str, ...]] = (
+    "silver.games",
+    "gold.team_strength",
+    "gold.team_form",
+)
+SAFE_ID_COLUMNS: Final[tuple[str, ...]] = (
+    "game_id",
+    "game_date",
+    "season",
+    "season_type",
+    "home_team_id",
+    "away_team_id",
+    "home_team",
+    "away_team",
+)
+"""Identifiers and scheduling facts that are known before tip-off."""
+SPINE_ONLY_COLUMNS: Final[frozenset[str]] = frozenset({"played"})
+"""Columns of ``platinum.game_features`` that are bookkeeping, never model inputs."""
+TEAM_FORM_KEYS: Final[frozenset[str]] = frozenset({"game_id", "team_id", "game_date", "season"})
+
+
+def team_form_feature_columns(connection: duckdb.DuckDBPyConnection) -> list[str]:
+    """Numeric columns of ``gold.team_form`` other than its keys, in table order."""
+    rows = connection.execute("DESCRIBE gold.team_form").fetchall()
+    numeric = ("DOUBLE", "FLOAT", "INTEGER", "BIGINT", "SMALLINT", "TINYINT", "DECIMAL", "HUGEINT")
+    return [
+        str(name)
+        for name, column_type, *_ in rows
+        if name not in TEAM_FORM_KEYS and str(column_type).startswith(numeric)
+    ]
+
+
+def game_features_select(form_columns: Sequence[str], has_upcoming: bool) -> SqlText:
+    """One row per game: identifiers, Elo, and each side's form with home − away differences."""
+    sides = ",\n               ".join(
+        f"h.{column} AS home_{column}, a.{column} AS away_{column}, "
+        f"h.{column} - a.{column} AS {column}_diff"
+        for column in form_columns
+    )
+    spine = game_spine_sql()
+    if not has_upcoming:
+        spine = spine.split("UNION ALL")[0]
+    return f"""
+        SELECT s.game_id, s.game_date, s.season, s.season_type,
+               s.home_team_id, s.away_team_id, s.home_team, s.away_team, s.played,
+               CAST(s.neutral_site AS INTEGER)                    AS neutral_site,
+               CAST(s.season_type = 'Playoffs' AS INTEGER)        AS is_playoffs,
+               t.home_elo_pre, t.away_elo_pre,
+               t.home_elo_pre - t.away_elo_pre                    AS elo_diff,
+               t.elo_prob_home,
+               ln(t.elo_prob_home / (1 - t.elo_prob_home))        AS elo_logit,
+               {sides}
+        FROM ({spine}) AS s
+        JOIN gold.team_strength AS t USING (game_id)
+        JOIN gold.team_form AS h ON h.game_id = s.game_id AND h.team_id = s.home_team_id
+        JOIN gold.team_form AS a ON a.game_id = s.game_id AND a.team_id = s.away_team_id
+        ORDER BY s.game_date, s.game_id
+    """
+
+
+def feature_columns(game_feature_columns: Sequence[str]) -> list[str]:
+    """Pre-tip-off columns of ``platinum.game_features``, decided by provenance.
+
+    Every column the gold builders *create* is lagged by construction; the identifiers are known
+    before tip-off. Scores and results never enter ``platinum.game_features`` at all (they live in
+    ``silver.games``), and the bookkeeping columns are left out, so a new column is an input only
+    if a builder made it.
+    """
+    identifiers = [column for column in SAFE_ID_COLUMNS if column in game_feature_columns]
+    engineered = [
+        column
+        for column in game_feature_columns
+        if column not in SAFE_ID_COLUMNS and column not in SPINE_ONLY_COLUMNS
+    ]
+    return identifiers + engineered
+
+
+def create_serving_views(
+    connection: duckdb.DuckDBPyConnection, allowed_columns: Sequence[str]
+) -> None:
+    """Publish the feature allowlist and the leakage-safe training/inference views."""
+    connection.execute("CREATE OR REPLACE TABLE meta.feature_columns (column_name VARCHAR)")
+    connection.executemany(
+        "INSERT INTO meta.feature_columns VALUES (?)", [[column] for column in allowed_columns]
+    )
+    selected = ", ".join(f"f.{column}" for column in allowed_columns)
+    connection.execute(f"""
+        CREATE OR REPLACE VIEW platinum.training_set AS
+        SELECT {selected},
+               CAST(g.home_score > g.away_score AS TINYINT) AS home_win,
+               g.home_score, g.away_score
+        FROM platinum.game_features f
+        JOIN silver.games g USING (game_id)
+        WHERE f.played
+    """)
+    connection.execute(f"""
+        CREATE OR REPLACE VIEW platinum.inference_set AS
+        SELECT {selected}
+        FROM platinum.game_features f
+        WHERE NOT f.played
+    """)
+
+
+def build_platinum(connection: duckdb.DuckDBPyConnection, run_id: int) -> None:
+    """Materialise ``platinum.game_features`` and publish the serving views.
+
+    Raises:
+        DataQualityError: If a played game is missing a feature row or a join fanned out.
+    """
+    logger.info("\nPLATINUM (model-ready, pre-game only)")
+    form_columns = team_form_feature_columns(connection)
+    has_upcoming = table_exists(connection, "silver", "upcoming_games")
+
+    def create() -> None:
+        connection.execute(
+            "CREATE OR REPLACE TABLE platinum.game_features AS "
+            + game_features_select(form_columns, has_upcoming)
+        )
+        enforce_quality_rules(
+            connection, "platinum.game_features", platinum_quality_rules(connection)
+        )
+
+    upstreams = [*PLATINUM_UPSTREAMS, *(["silver.upcoming_games"] if has_upcoming else [])]
+    build = TableBuild(
+        table="platinum.game_features",
+        layer="platinum",
+        sources=WAREHOUSE_SOURCES,
+        depends_on=tuple(upstreams),
+        builder="python -m src.warehouse.warehouse --layers platinum",
+    )
+    _materialise(connection, run_id, build, create)
+    columns = [row[0] for row in connection.execute("DESCRIBE platinum.game_features").fetchall()]
+    create_serving_views(connection, feature_columns(columns))
+
+
+def platinum_quality_rules(connection: duckdb.DuckDBPyConnection) -> list[QualityRule]:
+    """Every played game has exactly one feature row and an Elo probability."""
+    games = count_rows(connection, "silver.games")
+    played = fetch_count(connection, "SELECT count(*) FROM platinum.game_features WHERE played")
+    distinct = fetch_count(connection, "SELECT count(DISTINCT game_id) FROM platinum.game_features")
+    rows = count_rows(connection, "platinum.game_features")
+    missing_elo = fetch_count(
+        connection, "SELECT count(*) FROM platinum.game_features WHERE elo_prob_home IS NULL"
+    )
+    return [
+        QualityRule(
+            check_name="every_played_game",
+            passed=played == games,
+            detail=f"{played} played feature rows for {games} games",
+        ),
+        QualityRule(
+            check_name="one_row_per_game",
+            passed=distinct == rows,
+            detail=f"{rows} rows for {distinct} games",
+        ),
+        QualityRule(
+            check_name="elo_present",
+            passed=missing_elo == 0,
+            detail=f"{missing_elo} rows without an Elo probability",
+        ),
+    ]
 
 
 # ---------------------------------------------------------------------------
@@ -387,6 +647,13 @@ WAREHOUSE_CONTRACTS: Final[tuple[TableContract, ...]] = (
     _contract("bronze.nba_player_game_log", "game_id, player_id"),
     _contract("silver.games", "game_id"),
     _contract("silver.team_game", "game_id, team_id"),
+    _contract("silver.upcoming_games", "game_id"),
+    _contract("bronze.nba_schedule", "game_id"),
+    _contract("gold.team_strength", "game_id"),
+    _contract("gold.team_form", "game_id, team_id"),
+    _contract("platinum.game_features", "game_id"),
+    TableContract(table="platinum.training_set", kind="view"),
+    TableContract(table="platinum.inference_set", kind="view"),
 )
 
 
@@ -445,8 +712,9 @@ def validate_warehouse(connection: duckdb.DuckDBPyConnection) -> list[Validation
 # ---------------------------------------------------------------------------
 LAYER_BUILDERS: Final[dict[Layer, Callable[[duckdb.DuckDBPyConnection, int], None]]] = {
     "silver": build_silver,
+    "platinum": build_platinum,
 }
-"""Layers this module builds. Bronze is loaded by ``src.nba.fetch_game_logs``."""
+"""Layers this module builds. Bronze is loaded by ``src.nba`` and gold by ``src.features``."""
 
 
 def build_layers(layers: Sequence[Layer]) -> None:

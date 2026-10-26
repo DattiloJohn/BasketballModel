@@ -17,7 +17,10 @@ mypy_path = "."
 [[tool.mypy.overrides]]
 # Third-party libraries that ship no type information.
 module = [
+    "lightgbm.*",
     "nba_api.*",
+    "scipy.*",
+    "sklearn.*",
 ]
 ignore_missing_imports = true
 
