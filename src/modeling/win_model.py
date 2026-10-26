@@ -21,6 +21,7 @@ CLI
     python -m src.modeling.win_model --choose     # score every candidate on 2012-2018
     python -m src.modeling.win_model --confirm    # adopted model vs Elo on 2019-2025
     python -m src.modeling.win_model --record     # save the adopted model's walk-forward run
+    python -m src.modeling.win_model --compare NAME   # a candidate vs the adopted model, both sets
 """
 
 from __future__ import annotations
@@ -104,14 +105,35 @@ CANDIDATES: Final[tuple[Candidate, ...]] = (
         for c in (0.01, 0.1, 1.0)
     ),
     Candidate(name="lightgbm full", kind="lightgbm", feature_set="full"),
+    # player availability (gold.team_availability), registered 2026-10-26 before it was scored
+    *(
+        Candidate(
+            name=f"availability C={c}",
+            kind="logistic",
+            feature_set="availability",
+            inverse_regularization=c,
+        )
+        for c in (0.01, 0.1, 1.0)
+    ),
+    Candidate(
+        name="missing_only C=0.1",
+        kind="logistic",
+        feature_set="missing_only",
+        inverse_regularization=0.1,
+    ),
 )
-"""Registered 2026-10-26, before any candidate was scored."""
+"""The first nine were registered 2026-10-26 before any was scored; the four availability
+candidates were registered later that day, before they were scored."""
 
-ADOPTED_MODEL: Final[str] = "compact C=0.1"
-"""The candidate ``--choose`` picked on 2012-2018 (2026-10-26): Brier 0.20864 against 0.20942
-for Elo alone (9,193 games, better in 7/7 seasons). Runners-up: compact C=1 0.20874, compact
-C=0.01 0.20882, four_factors 0.20900-0.20905, recalibrated Elo 0.20945, LightGBM 0.21199.
-``--confirm`` and the predictions use it."""
+ADOPTED_MODEL: Final[str] = "availability C=0.1"
+"""The adopted model (README §7). ``--confirm``, the backtest and the predictions use it.
+
+2026-10-26, player availability: ``--choose`` picked ``availability C=0.1`` on 2012-2018 (Brier
+0.20534 against 0.20864 for the previously adopted ``compact C=0.1`` and 0.20942 for Elo alone).
+``--compare`` against ``compact C=0.1``: −0.00330 on 2012-2018 (95% interval −0.00445 to
+−0.00209, 7/7 seasons) and −0.00511 on 2019-2025 (−0.00685 to −0.00341, 7/7); the adoption rule
+holds on both. Before it, ``compact C=0.1`` (chosen earlier that day: 0.20864, 7/7 seasons
+against Elo)."""
 
 
 def candidate(name: str) -> Candidate:
@@ -273,6 +295,45 @@ def season_report(predictions: pd.DataFrame) -> pd.DataFrame:
     return report.round(5)
 
 
+class AdoptionVerdict(BaseModel):
+    """A candidate against the adopted model on both season sets (BaseballModel's experiments)."""
+
+    model_config = ConfigDict(strict=True, frozen=True, extra="forbid")
+
+    candidate: str
+    baseline: str
+    selection: PairedBrierComparison
+    confirmation: PairedBrierComparison
+
+    def adopt(self) -> bool:
+        """The adoption rule holds on the selection seasons and on the confirmation seasons."""
+        return self.selection.meets_adoption_rule() and self.confirmation.meets_adoption_rule()
+
+
+def compare(
+    frame: pd.DataFrame,
+    allowed_columns: Sequence[str],
+    name: str,
+    baseline: str = ADOPTED_MODEL,
+) -> AdoptionVerdict:
+    """Candidate ``name`` against ``baseline``, game by game, on both season sets."""
+    results: dict[str, PairedBrierComparison] = {}
+    for label, seasons in (
+        ("selection", SELECTION_SEASONS),
+        ("confirmation", CONFIRMATION_SEASONS),
+    ):
+        base = predictions_for(candidate(baseline), frame, allowed_columns, seasons)
+        new = predictions_for(candidate(name), frame, allowed_columns, seasons)
+        results[label] = paired_brier_difference(
+            base["label"],
+            base["probability"],
+            new["probability"],
+            base["game_date"],
+            base["season"],
+        )
+    return AdoptionVerdict(candidate=name, baseline=baseline, **results)
+
+
 # ---------------------------------------------------------------------------
 # CLI
 # ---------------------------------------------------------------------------
@@ -314,6 +375,22 @@ def run_confirm() -> int:
     return 0
 
 
+def run_compare(name: str) -> int:
+    """``--compare NAME``: the candidate against the adopted model on both season sets."""
+    with connect(read_only=True) as connection:
+        frame, allowed = load_training_frame(connection), _allowed(connection)
+    verdict = compare(frame, allowed, name)
+    for label, result in (("selection", verdict.selection), ("confirmation", verdict.confirmation)):
+        print(
+            f"{label:12} {name} − {verdict.baseline}: {result.mean_difference:+.5f} "
+            f"(95% CI {result.ci_low:+.5f} to {result.ci_high:+.5f}), "
+            f"{result.seasons_improved}/{len(result.season_differences)} seasons better; "
+            f"rule {'met' if result.meets_adoption_rule() else 'not met'}"
+        )
+    print(f"\nadopt {name}: {'yes' if verdict.adopt() else 'no'}")
+    return 0
+
+
 def run_record() -> int:
     """``--record``: save the adopted model's walk-forward run over every test season."""
     test_seasons = (*SELECTION_SEASONS, *CONFIRMATION_SEASONS, CURRENT_SEASON)
@@ -346,11 +423,14 @@ def main(argv: list[str] | None = None) -> int:
     action.add_argument("--choose", action="store_true", help="score candidates on 2012-2018")
     action.add_argument("--confirm", action="store_true", help="adopted model vs Elo, 2019-2025")
     action.add_argument("--record", action="store_true", help="save the adopted model's run")
+    action.add_argument("--compare", metavar="NAME", help="a candidate vs the adopted model")
     arguments = parser.parse_args(argv)
     if arguments.choose:
         return run_choose()
     if arguments.confirm:
         return run_confirm()
+    if arguments.compare:
+        return run_compare(arguments.compare)
     return run_record()
 
 

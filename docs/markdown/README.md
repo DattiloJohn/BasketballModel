@@ -9,9 +9,11 @@ truth, thin loaders that bring external data into `bronze` once, and every later
 inside the database. This document is the only documentation; each module is described by its
 row in §2 and its tables in §3.
 
-**Status (2026-10-26):** every layer is built. The adopted model (`compact C=0.1`, an
-Elo-anchored logistic regression) beat Elo alone in 7/7 selection seasons and 7/7 confirmation
-seasons (§7), and predicts upcoming games with `python -m src.modeling.predict`.
+**Status (2026-10-26):** every layer is built. The adopted model (`availability C=0.1`, an
+Elo-anchored logistic regression with tonight's player availability) beat Elo alone and the
+earlier compact model in 7/7 selection seasons and 7/7 confirmation seasons (§7), and predicts
+upcoming games with `python -m src.modeling.predict` (assuming every rotation player plays, §9).
+It does not beat the closing line (§7, the betting backtest).
 
 ## 1. Data flow
 
@@ -28,6 +30,8 @@ silver.upcoming_games   the schedule's games not played yet
         ▼
 gold.team_strength      Elo before each game (played and upcoming)
 gold.team_form          each team's form entering each game (played and upcoming)
+gold.team_availability  the strength of each team's available and missing rotation players
+                        (src/features/player_availability.py)
         │  src/warehouse/warehouse.py --layers platinum
         ▼
 platinum.game_features  one row per game: identifiers, Elo, home/away form and differences
@@ -55,6 +59,7 @@ The Odds API (historical moneylines, 2023-24 to 2025-26)
 | 3 | `$PY -m src.warehouse.warehouse --layers silver` | `silver.games`, `silver.team_game`, `silver.upcoming_games` |
 | 4 | `$PY -m src.features.team_strength` | `gold.team_strength` |
 | 5 | `$PY -m src.features.team_form` | `gold.team_form` |
+| 5b | `$PY -m src.features.player_availability` | `gold.team_availability` |
 | 6 | `$PY -m src.warehouse.warehouse --layers platinum` | `platinum.game_features`, the allowlist and the views |
 | 7 | `$PY -m src.warehouse.warehouse --check` and `--validate` | read-only checks |
 
@@ -69,7 +74,7 @@ into a copy first when changing a builder: `NBA_WAREHOUSE=/path/copy.duckdb`.
 
 ### Daily update
 
-Steps 1 (`--seasons 2026`), 2, 3, 4, 5 and 6 in order, then
+Steps 1 (`--seasons 2026`), 2, 3, 4, 5, 5b and 6 in order, then
 `$PY -m src.modeling.predict`. The game logs only add new games; the schedule is replaced, so
 results, postponements and playoff games appear as they happen. `--check` names anything stale
 with the command that rebuilds it.
@@ -124,7 +129,8 @@ downstream fresh.
 |---|---|
 | `team_strength.py` | `gold.team_strength`: FiveThirtyEight-style NBA Elo (K 20, home advantage 80, none at a neutral site, margin-of-victory multiplier, one-quarter reversion to 1500 between seasons). One pass in game order: values are read before each game and updated after a played one; upcoming games update nothing. `--tune` sweeps the settings on 2011-2018 only. Gates: one row per game, probabilities inside (0, 1), mean rating near 1500. |
 | `team_form.py` | `gold.team_form`: SQL windows over each team's games (frames end at `1 PRECEDING`; season windows reset each season). Season-to-date games, win %, net/offensive/defensive rating, a shrunk net rating (1,000 league-average possessions added), last-10 net rating, the four factors on offence and defence, pace, last season's net rating, rest days (capped at 7), back-to-back and games in the six days before. Rates come from summed counts; possessions are the average of both teams' estimates. Gates: two rows per game, rest in range, rates inside [0, 1], season openers have no history. |
-| `feature_sets.py` | Named input sets (`elo_only`, `compact`, `four_factors`, `full`) and `require_pre_game_features`, which refuses any column outside `meta.feature_columns` or any identifier. |
+| `player_availability.py` | `gold.team_availability`: one row per team-game (played and upcoming). Who plays is the players who appeared in the game (known at tip-off, as BaseballModel's posted lineups); how good and how much come only from earlier appearances: expected minutes (previous 10 appearances) and rating (Hollinger Game Score per 36 over the previous 82 appearances, any team, shrunk toward replacement 8.0 with 500 minutes). The pool is players whose latest appearance was for this team, this season, within 30 days; the rotation is pool players expected to play 15+ minutes, and only they count as missing (a deep-bench appearance depends on garbage time, hence on the score). Columns `rotation_size`, `available_strength` and `missing_strength` (Σ expected minutes / 48 × (rating − 8.0)), `missing_minutes`, `missing_players`. Upcoming games assume every rotation player plays. All settings fixed in advance, not tuned. Gates: two rows per game, a rotation for 98% of played team-games (all but season openers), nothing missing in upcoming games. |
+| `feature_sets.py` | Named input sets (`elo_only`, `compact`, `four_factors`, `availability`, `missing_only`, `full`) and `require_pre_game_features`, which refuses any column outside `meta.feature_columns` or any identifier. |
 
 ### Modeling (`src/modeling/`)
 
@@ -149,7 +155,7 @@ and recording the run. Parameters at the top:
 `RUN_CANDIDATE_SEARCH` (on; about a minute), `PREDICTION_DAYS` (1), `SAVE_PREDICTIONS` and
 `RECORD_RUN` (off). It is saved with its outputs; re-run it after the daily update.
 
-### Tests (`tests/`, 135 tests)
+### Tests (`tests/`, 143 tests)
 
 Synthetic payloads and in-memory DuckDB only: no network, no warehouse. `test_fetch_game_logs.py`
 covers payload validation, request planning, retries and idempotent loading;
@@ -159,7 +165,7 @@ the Elo updates (zero-sum, no self-sight, neutral sites, reversion, unplayed gam
 `test_team_form.py` the lag-1 windows, season resets, rest, upcoming games and that hiding a
 result changes no earlier row; `test_modeling.py` the feature-set guard, walk-forward folds,
 median fills, the candidates, the platinum allowlist and views, saved runs and the picks;
-`test_reporting.py` the notebook's tables and plots; `test_odds_api_pull.py` the odds pull's game days, hourly grid (23 and 25 instants on clock-change days), cost, request parameters, retries, resume, credit reserve and that a dry run or a missing key makes no odds request; `test_odds_api.py` the load (counts, duplicate listings, refusals that publish nothing), the matcher (roles, tiers, swapped orientation, aliases, unmapped names) and the close (last snapshot before tip-off, in-play prices never a close, outliers, home and away by the schedule, coverage gate); `test_backtest.py` the betting rule (side, edge, band, settlement, ROI and its error), the bet-every-home baseline, the dropped games without a close, and choose-then-bet (a losing setting is not carried forward; the bet season never informs its setting).
+`test_reporting.py` the notebook's tables and plots; `test_odds_api_pull.py` the odds pull's game days, hourly grid (23 and 25 instants on clock-change days), cost, request parameters, retries, resume, credit reserve and that a dry run or a missing key makes no odds request; `test_odds_api.py` the load (counts, duplicate listings, refusals that publish nothing), the matcher (roles, tiers, swapped orientation, aliases, unmapped names) and the close (last snapshot before tip-off, in-play prices never a close, outliers, home and away by the schedule, coverage gate); `test_backtest.py` the betting rule (side, edge, band, settlement, ROI and its error), the bet-every-home baseline, the dropped games without a close, and choose-then-bet (a losing setting is not carried forward; the bet season never informs its setting); `test_player_availability.py` the pool, the rotation (season openers have none; the deep bench never counts as missing), a missing star at his expected minutes, a traded player leaving the old pool, a newcomer near replacement, upcoming games assuming full health, and that tonight's minutes and box score never change the features.
 
 ## 3. Warehouse inventory
 
@@ -173,10 +179,11 @@ median fills, the candidates, the platinum allowlist and views, saved runs and t
 | `silver.upcoming_games` | `game_id` | `warehouse --layers silver` | Counted games (regular season, play-in, playoffs) on the schedule that are not final, with both teams set and not already in `silver.games`. `neutral_site` is the schedule's `is_neutral`. |
 | `gold.team_strength` | `game_id` | `team_strength` | 21,693 games (played and upcoming). `home_elo_pre`, `away_elo_pre`, `elo_prob_home`. |
 | `gold.team_form` | `game_id, team_id` | `team_form` | 43,386 team-games (played and upcoming); the columns in §2. |
+| `gold.team_availability` | `game_id, team_id` | `player_availability` | 43,386 team-games. Played games average 9.6 rotation players and 1.6 missing; the largest `missing_strength` values are end-of-season rest days and injury runs. |
 | `platinum.game_features` | `game_id` | `warehouse --layers platinum` | Identifiers, `played` (bookkeeping), `neutral_site`, `is_playoffs`, `home_/away_elo_pre`, `elo_diff`, `elo_prob_home`, `elo_logit`, and for each `gold.team_form` column `home_*`, `away_*` and `*_diff`. Gates: every played game once, Elo present. |
 | `platinum.training_set` (view) | `game_id` | same | Allowlisted columns of played games, plus `home_win`, `home_score`, `away_score`. |
 | `platinum.inference_set` (view) | `game_id` | same | Allowlisted columns of upcoming games. |
-| `meta.feature_columns` | `column_name` | same | The pre-tip-off allowlist (75 columns): identifiers plus every column the gold builders create; never `played`, scores or results. |
+| `meta.feature_columns` | `column_name` | same | The pre-tip-off allowlist (90 columns): identifiers plus every column the gold builders create; never `played`, scores or results. |
 | `meta.model_runs`, `meta.model_run_seasons`, `meta.model_run_predictions` | run; run, season; run, game | `win_model --record` | Saved walk-forward runs. |
 | `bronze.odds_api_snapshots` | `requested_ts` | `odds_api_load` | 15,144 hourly instants, 2023-10-24 to 2026-06-14; snapshot JSON as text. |
 | `silver.odds_api_events` | `requested_ts, event_id, copy_no` | `odds_api_load` | 155,772 listings of 4,025 events. |
@@ -224,6 +231,14 @@ sum of its players' points in every game; the third digit of `game_id` matches `
   cutoff hidden left every value on or before the day after the cutoff unchanged, at 12 cutoffs
   from 2012-01-15 to 2026-10-22 (0 differences across about 300,000 team-game rows).
   `test_team_form.py` repeats the check on synthetic data.
+- **Player availability uses one same-game fact: who appeared.** That is known at tip-off (the
+  injury report, then the starting lineups) and is in the closing line; it is the NBA's version
+  of BaseballModel's posted lineups. Only rotation players count, so a garbage-time appearance
+  (which depends on the score) never enters. Ratings and expected minutes come from earlier
+  appearances only; tonight's minutes and box score never enter (tested). **Truncation check
+  (2026-10-26):** rebuilding `gold.team_availability` with every player row after a cutoff
+  deleted left every value through the cutoff unchanged, at 8 cutoffs from 2012-02-01 to
+  2026-03-01 (0 differences).
 - Closing lines are benchmarks and backtest prices, never model inputs: the odds tables feed
   neither `platinum.game_features` nor `meta.feature_columns`.
 
@@ -275,7 +290,19 @@ commands in §8.
 - **Elo settings** (`team_strength --tune`, Brier on 2011-2018): home advantage 80 beat 100
   (0.20922 vs 0.21023) and 60 (0.20941); the K surface is flat (15: 0.20921, 20: 0.20922,
   25: 0.20972), so FiveThirtyEight's 20 was kept; reversion 1/4 beat 0.4.
-- **The adopted model: `compact C=0.1`.** Nine candidates were registered before any was
+- **The adopted model: `availability C=0.1`** (since 2026-10-26; before it `compact C=0.1`,
+  below). Four availability candidates were registered before they were scored: `availability`
+  (compact + `available_strength_diff`, `missing_strength_diff`, `missing_minutes_diff`) at
+  C 0.01 / 0.1 / 1 and `missing_only` (compact + `missing_strength_diff`) at C 0.1. On 2012-2018:
+  availability C=0.1 0.20534, C=0.01 0.20534, C=1 0.20545, missing_only 0.20697, against 0.20864
+  for compact C=0.1 and 0.20942 for Elo. `win_model --compare` (game by game against the adopted
+  compact model; the adoption rule on both season sets): −0.00330 on 2012-2018 (95% interval
+  −0.00445 to −0.00209, 7/7 seasons) and −0.00511 on 2019-2025 (−0.00685 to −0.00341, 7/7).
+  Adopted. Against Elo alone on 2019-2025: 0.21196 vs 0.22020, paired −0.00825 (−0.01012 to
+  −0.00636), 7/7 seasons; accuracy 66.5% vs 64.6%. The standardised weights: Elo's log-odds
+  0.50, available strength 0.29, shrunk net rating 0.20, missing strength −0.12, the back-to-backs
+  ±0.06–0.09.
+- **The compact model: `compact C=0.1`** (adopted before availability). Nine candidates were registered before any was
   scored (`win_model.CANDIDATES`): Elo alone, a recalibrated Elo, the compact set and the
   four-factors set at C 0.01 / 0.1 / 1, and LightGBM on every column. On the selection seasons
   2012-2018 (9,193 games):
@@ -302,10 +329,19 @@ commands in §8.
   60% every season. The compact model's intercept is refit on every fold, so it follows the
   decline a season behind (§9).
 - **The market benchmark.** On the 3,959 games of 2023-24 to 2025-26, the consensus closing line
-  scores Brier 0.19956, the adopted model's walk-forward predictions (recorded run) 0.20903 and
-  Elo 0.21288. Every season, the market is about 0.009 better than the model: it knows tonight's
-  injuries and rest, which the model does not (§9 item 1).
-- **The betting backtest** (`python -m src.modeling.backtest`, 2026-10-26). The honest test,
+  scores Brier 0.19956, the availability model's walk-forward predictions 0.20445, the compact
+  model's 0.20903 and Elo 0.21288. Player availability closed about half of the gap to the market
+  (0.0095 → 0.0049).
+- **The betting backtest, availability model** (2026-10-26, after adoption). The honest test
+  still loses: 2024-25 placed no bets (no setting made money on 2023-24, so none was carried
+  forward); 2025-26 chose band 0.40–0.60, edge 0.06 (+7.86% on 106 bets of 2024-25) and returned
+  −18.23% on 86 bets (29-57; standard error 12.6). Pooled, every row loses, and losses grow with
+  the edge (band 0.35–0.65: −4.25% at edge 0 to −21.98% at 0.10; full range −6.75% to −18.86%):
+  where the model disagrees most with the close, the close is right. The model is now better
+  calibrated around its bets (win rate 43–45% at small edges, up from about 38%), but the
+  market's remaining information — who is *likely* to play and how much, late news, matchups —
+  is worth more than the vig.
+- **The betting backtest, compact model** (`python -m src.modeling.backtest`, 2026-10-26). The honest test,
   choosing the band and edge on the season before and betting the next untouched, lost both
   seasons it could bet: 2024-25 chose band 0.35–0.65, edge 0.10 (+1.28% on 2023-24) and returned
   −6.09% on 167 bets (51-116; standard error 11.7); 2025-26 chose band 0.30–0.70, edge 0
@@ -329,12 +365,14 @@ $PY -m src.nba.fetch_schedule --seasons 2026             # refresh the schedule
 $PY -m src.warehouse.warehouse --layers silver
 $PY -m src.features.team_strength
 $PY -m src.features.team_form
+$PY -m src.features.player_availability
 $PY -m src.warehouse.warehouse --layers platinum
 $PY -m src.modeling.predict                              # the next day with games
 $PY -m src.modeling.predict --days 3 --no-save
 $PY -m src.modeling.win_model --choose                   # candidates on 2012-2018
 $PY -m src.modeling.win_model --confirm                  # adopted model vs Elo, 2019-2025
 $PY -m src.modeling.win_model --record                   # save the walk-forward run
+$PY -m src.modeling.win_model --compare "availability C=0.1"   # a candidate vs the adopted model
 $PY -m src.modeling.model_runs --history
 $PY -m src.features.team_strength --tune                 # Elo sweep, 2011-2018
 $PY -m jupyter nbconvert --to notebook --execute --inplace src/notebooks/NBAModel.ipynb
@@ -354,9 +392,12 @@ $PY -m ruff check src tests && $PY -m ruff format --check src tests
 
 ## 9. Known gaps and technical debt
 
-1. **No player availability.** The model sees team results only, not who plays tonight. A star
-   resting or injured is the largest signal it misses; the player game logs are loaded and are
-   the starting point (minutes-weighted lineup strength from earlier games).
+1. **Upcoming games assume full health.** The model is trained on who actually played, but for a
+   game not played yet every rotation player counts as available, so a team missing a star
+   tonight is rated too high by `predict` and the notebook's picks. An injury-report source
+   (players out or doubtful, before tip-off) would close it; until then, check the injury
+   report by hand. The availability rating is simple (Game Score, no defence or on/off), and
+   its settings were fixed in advance, not tuned.
 2. **Home advantage drifts.** Elo's home bonus is fixed (80 points, tuned on 2011-2018) while
    the home-win rate fell from about 59% to about 55% after 2018. A season-varying home
    advantage, estimated from earlier seasons only, is the natural next candidate.

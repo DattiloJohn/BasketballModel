@@ -3,8 +3,9 @@
 Predicts **NBA home-team win probability** before tip-off (2011-12 onward, about 20,500 games),
 on BaseballModel's structure. Models are judged by **Brier score** under season-by-season
 walk-forward validation: chosen on 2012-2018, confirmed on 2019-2025. The adopted model
-(`win_model.ADOPTED_MODEL`, an Elo-anchored logistic regression) beats Elo alone in 7/7 seasons
-of each; `python -m src.modeling.predict` predicts the upcoming games.
+(`win_model.ADOPTED_MODEL`, an Elo-anchored logistic regression with tonight's player
+availability) beats Elo alone in 7/7 seasons of each; `python -m src.modeling.predict` predicts
+the upcoming games, assuming every rotation player plays (no injury feed yet).
 
 **Full documentation is in `docs/markdown/README.md`.** Read the relevant section before working
 on a module: §1 data flow and build order, §2 modules, §3 warehouse inventory, §4 leakage rules,
@@ -33,7 +34,7 @@ on a module: §1 data flow and build order, §2 modules, §3 warehouse inventory
 - 2010-11 is Elo's burn-in: never trained on or scored.
 - `src/odds/`: the Odds API moneyline pull (spends credits; run by hand with `ODDS_API_KEY`),
   then load → match → close into `platinum.game_odds` (2023-24 to 2025-26). The closing line is a
-  benchmark only: it beats the model (Brier 0.1996 vs 0.2090). `python -m src.modeling.backtest`
+  benchmark only: it beats the model (Brier 0.1996 vs 0.2045). `python -m src.modeling.backtest`
   bets the model against it; choosing on season N−1 and betting N lost both bet seasons.
 - Data comes from stats.nba.com through the `nba_api` package. Seasons are named by their start
   year (`2024` = 2024-25). `game_id` is text (ten digits with leading zeros).
@@ -49,6 +50,8 @@ on a module: §1 data flow and build order, §2 modules, §3 warehouse inventory
   updated after it; an upcoming game updates nothing.
 - A team never plays twice in a day, so ordering a team's games by date, then `game_id`, is the
   order played.
+- Player availability uses one same-game fact, who appeared (known at tip-off), and only for
+  rotation players; ratings and expected minutes come from earlier appearances only.
 - `meta.feature_columns` is an allowlist built from provenance. Call
   `feature_sets.require_pre_game_features` (via `build_feature_set`) before training.
 - Walk-forward trains on earlier seasons only. Choices are made on 2011-2018 and confirmed on

@@ -13,6 +13,12 @@ outside ``meta.feature_columns``, the allowlist the platinum build derives from 
 ``four_factors``
     ``compact`` plus each side's four factors on offence and defence, pace and last season's
     net rating (as home − away differences).
+``availability``
+    ``compact`` plus tonight's player availability (``gold.team_availability``): the available
+    rotation's strength, the missing rotation players' strength and their expected minutes, as
+    home − away differences.
+``missing_only``
+    ``compact`` plus the missing rotation players' strength alone.
 ``full``
     Every engineered column (home, away and difference columns), for the booster.
 """
@@ -25,7 +31,9 @@ from typing import Final, Literal
 import duckdb
 from pydantic import BaseModel, ConfigDict
 
-FeatureSetName = Literal["elo_only", "compact", "four_factors", "full"]
+FeatureSetName = Literal[
+    "elo_only", "compact", "four_factors", "availability", "missing_only", "full"
+]
 
 COMPACT_COLUMNS: Final[tuple[str, ...]] = (
     "elo_logit",
@@ -49,6 +57,11 @@ FOUR_FACTOR_COLUMNS: Final[tuple[str, ...]] = (
     "opp_ft_rate_diff",
     "pace_diff",
     "prior_net_rating_diff",
+)
+AVAILABILITY_COLUMNS: Final[tuple[str, ...]] = (
+    "available_strength_diff",
+    "missing_strength_diff",
+    "missing_minutes_diff",
 )
 IDENTIFIER_COLUMNS: Final[frozenset[str]] = frozenset(
     {
@@ -112,6 +125,10 @@ def build_feature_set(name: FeatureSetName, allowed_columns: Sequence[str]) -> F
         columns = COMPACT_COLUMNS
     elif name == "four_factors":
         columns = (*COMPACT_COLUMNS, *FOUR_FACTOR_COLUMNS)
+    elif name == "availability":
+        columns = (*COMPACT_COLUMNS, *AVAILABILITY_COLUMNS)
+    elif name == "missing_only":
+        columns = (*COMPACT_COLUMNS, "missing_strength_diff")
     else:
         columns = tuple(column for column in allowed_columns if column not in IDENTIFIER_COLUMNS)
     feature_set = FeatureSet(name=name, columns=columns)

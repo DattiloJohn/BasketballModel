@@ -30,7 +30,7 @@ from __future__ import annotations
 import argparse
 import sys
 import time
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 from typing import Final, Literal
 
@@ -451,11 +451,11 @@ def build_silver(connection: duckdb.DuckDBPyConnection, run_id: int) -> None:
 # ---------------------------------------------------------------------------
 # PLATINUM — model-ready features, pre-game information only
 # ---------------------------------------------------------------------------
-PLATINUM_UPSTREAMS: Final[tuple[str, ...]] = (
-    "silver.games",
-    "gold.team_strength",
-    "gold.team_form",
-)
+PLATINUM_UPSTREAMS: Final[tuple[str, ...]] = ("silver.games", "gold.team_strength")
+TEAM_FEATURE_TABLES: Final[tuple[str, ...]] = ("gold.team_form", "gold.team_availability")
+"""Team-grain gold tables (one row per team per game) whose numeric columns enter
+``platinum.game_features`` as ``home_*``, ``away_*`` and ``*_diff``. ``gold.team_form`` is
+required; a later table is joined when it has been built."""
 SAFE_ID_COLUMNS: Final[tuple[str, ...]] = (
     "game_id",
     "game_date",
@@ -469,27 +469,47 @@ SAFE_ID_COLUMNS: Final[tuple[str, ...]] = (
 """Identifiers and scheduling facts that are known before tip-off."""
 SPINE_ONLY_COLUMNS: Final[frozenset[str]] = frozenset({"played"})
 """Columns of ``platinum.game_features`` that are bookkeeping, never model inputs."""
-TEAM_FORM_KEYS: Final[frozenset[str]] = frozenset({"game_id", "team_id", "game_date", "season"})
+TEAM_FEATURE_KEYS: Final[frozenset[str]] = frozenset({"game_id", "team_id", "game_date", "season"})
+NUMERIC_TYPES: Final[tuple[str, ...]] = (
+    "DOUBLE", "FLOAT", "INTEGER", "BIGINT", "SMALLINT", "TINYINT", "DECIMAL", "HUGEINT",
+)  # fmt: skip
 
 
-def team_form_feature_columns(connection: duckdb.DuckDBPyConnection) -> list[str]:
-    """Numeric columns of ``gold.team_form`` other than its keys, in table order."""
-    rows = connection.execute("DESCRIBE gold.team_form").fetchall()
-    numeric = ("DOUBLE", "FLOAT", "INTEGER", "BIGINT", "SMALLINT", "TINYINT", "DECIMAL", "HUGEINT")
-    return [
-        str(name)
-        for name, column_type, *_ in rows
-        if name not in TEAM_FORM_KEYS and str(column_type).startswith(numeric)
-    ]
+def team_feature_columns(connection: duckdb.DuckDBPyConnection) -> dict[str, list[str]]:
+    """Each built team-grain table's numeric non-key columns, in table order."""
+    columns: dict[str, list[str]] = {}
+    for table in TEAM_FEATURE_TABLES:
+        schema, name = table.split(".")
+        if not table_exists(connection, schema, name):
+            continue
+        rows = connection.execute(f"DESCRIBE {table}").fetchall()
+        columns[table] = [
+            str(column)
+            for column, column_type, *_ in rows
+            if column not in TEAM_FEATURE_KEYS and str(column_type).startswith(NUMERIC_TYPES)
+        ]
+    return columns
 
 
-def game_features_select(form_columns: Sequence[str], has_upcoming: bool) -> SqlText:
-    """One row per game: identifiers, Elo, and each side's form with home − away differences."""
-    sides = ",\n               ".join(
-        f"h.{column} AS home_{column}, a.{column} AS away_{column}, "
-        f"h.{column} - a.{column} AS {column}_diff"
-        for column in form_columns
-    )
+def game_features_select(table_columns: Mapping[str, Sequence[str]], has_upcoming: bool) -> SqlText:
+    """One row per game: identifiers, Elo, and each team table's columns per side and differenced."""
+    sides: list[str] = []
+    joins: list[str] = []
+    for position, (table, columns) in enumerate(table_columns.items()):
+        home, away = f"h{position}", f"a{position}"
+        joins.append(
+            f"JOIN {table} AS {home} ON {home}.game_id = s.game_id "
+            f"AND {home}.team_id = s.home_team_id\n"
+            f"        JOIN {table} AS {away} ON {away}.game_id = s.game_id "
+            f"AND {away}.team_id = s.away_team_id"
+        )
+        sides.extend(
+            f"{home}.{column} AS home_{column}, {away}.{column} AS away_{column}, "
+            f"{home}.{column} - {away}.{column} AS {column}_diff"
+            for column in columns
+        )
+    selected = ",\n               ".join(sides)
+    joined = "\n        ".join(joins)
     spine = game_spine_sql()
     if not has_upcoming:
         spine = spine.split("UNION ALL")[0]
@@ -502,11 +522,10 @@ def game_features_select(form_columns: Sequence[str], has_upcoming: bool) -> Sql
                t.home_elo_pre - t.away_elo_pre                    AS elo_diff,
                t.elo_prob_home,
                ln(t.elo_prob_home / (1 - t.elo_prob_home))        AS elo_logit,
-               {sides}
+               {selected}
         FROM ({spine}) AS s
         JOIN gold.team_strength AS t USING (game_id)
-        JOIN gold.team_form AS h ON h.game_id = s.game_id AND h.team_id = s.home_team_id
-        JOIN gold.team_form AS a ON a.game_id = s.game_id AND a.team_id = s.away_team_id
+        {joined}
         ORDER BY s.game_date, s.game_id
     """
 
@@ -561,19 +580,23 @@ def build_platinum(connection: duckdb.DuckDBPyConnection, run_id: int) -> None:
         DataQualityError: If a played game is missing a feature row or a join fanned out.
     """
     logger.info("\nPLATINUM (model-ready, pre-game only)")
-    form_columns = team_form_feature_columns(connection)
+    table_columns = team_feature_columns(connection)
     has_upcoming = table_exists(connection, "silver", "upcoming_games")
 
     def create() -> None:
         connection.execute(
             "CREATE OR REPLACE TABLE platinum.game_features AS "
-            + game_features_select(form_columns, has_upcoming)
+            + game_features_select(table_columns, has_upcoming)
         )
         enforce_quality_rules(
             connection, "platinum.game_features", platinum_quality_rules(connection)
         )
 
-    upstreams = [*PLATINUM_UPSTREAMS, *(["silver.upcoming_games"] if has_upcoming else [])]
+    upstreams = [
+        *PLATINUM_UPSTREAMS,
+        *table_columns,
+        *(["silver.upcoming_games"] if has_upcoming else []),
+    ]
     build = TableBuild(
         table="platinum.game_features",
         layer="platinum",
@@ -651,6 +674,7 @@ WAREHOUSE_CONTRACTS: Final[tuple[TableContract, ...]] = (
     _contract("bronze.nba_schedule", "game_id"),
     _contract("gold.team_strength", "game_id"),
     _contract("gold.team_form", "game_id, team_id"),
+    _contract("gold.team_availability", "game_id, team_id"),
     _contract("platinum.game_features", "game_id"),
     _contract("bronze.odds_api_snapshots", "requested_ts"),
     _contract("silver.odds_api_events", "requested_ts, event_id, copy_no"),
