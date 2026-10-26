@@ -34,8 +34,21 @@ LightGBM on the adopted inputs plus all 107 family columns (registered with the 
 interval there includes zero or lies above it. Every family helps a little on 2019-2025, and
 seven (standings, style, luck, roster, fatigue, matchup, environment) meet the rule there alone — roster most
 (−0.00105, 6/7). A gain that shows only after 2019 is what the protocol exists to refuse: the
-choice would be made on the seasons that are meant to confirm it. The common post-2019 lift may
-also be the home-advantage drift (README §9) leaking through any extra column.
+choice would be made on the seasons that are meant to confirm it. Twelve families were tested,
+so some passing on one season set is expected by chance alone; that is a second reason not to
+adopt on 2019-2025 alone.
+
+**Not the home-advantage drift** (checked 2026-10-26). After 2019 the adopted model over-predicts
+home wins (mean 57.5% against 55.3% actual), but roster raises that mean (57.6%) rather than
+lowering it. With each season's mean home bias removed from both models (a per-season logit
+shift to the actual home-win rate, a diagnostic only), the 2019-2025 differences are: roster
+−0.00112 (6/7), style −0.00068 (5/7), standings −0.00036 (6/7), fatigue −0.00034 (6/7), luck
+−0.00032 (5/7), matchup −0.00027 (6/7), environment −0.00023 (5/7). The drift explains about half
+of the matchup and environment gains and none of the roster or style gains, which more likely
+reflect the newer era (more rest and load management). The column-missing rate is the same in
+both season sets (about 1%, season openers), so the 2012-2018 test is not handicapped. Roster is
+the one family with a selection-period gain (−0.00050, 5/7) and is the best case for a separate,
+pre-registered re-test.
 
 **Leakage check** (`python -m src.analysis.truncation_check`, every later result hidden at 8 cutoffs,
 2012-02-01 to 2026-02-10): 0 differing cells in all nine gold tables. Its first run flagged
