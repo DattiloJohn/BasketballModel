@@ -209,7 +209,14 @@ class TestCoveredGames(unittest.TestCase):
 
     def test_weekday_target(self) -> None:
         self.assertEqual(ir.weekday_target(date(2026, 10, 26), "monday"), date(2026, 10, 26))
-        self.assertEqual(ir.weekday_target(date(2026, 10, 26), "sunday"), date(2026, 11, 1))
+        self.assertEqual(ir.weekday_target(date(2026, 10, 26), "sunday"), date(2026, 10, 25))
+        self.assertEqual(ir.weekday_target(date(2026, 10, 25), "monday"), date(2026, 10, 26))
+        self.assertEqual(ir.weekday_target(date(2026, 10, 26), "thursday"), date(2026, 10, 29))
+
+    def test_a_monday_update_about_sundays_game_covers_nothing(self) -> None:
+        note = self._entry("Day-To-Day", "out", "sunday")
+        games = _team_games("2026-10-28", "2026-11-01")
+        self.assertEqual(ir.covered_games(note, games), [])
 
 
 if __name__ == "__main__":

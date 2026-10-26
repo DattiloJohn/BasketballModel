@@ -9,8 +9,9 @@ Which games an entry covers:
 * ``Out`` (ESPN's status, usually with an expected return date) — every upcoming game of the
   player's team before the return date (all of them when no date is given).
 * ``Day-To-Day`` with a comment that says out or doubtful for a named weekday ("is doubtful for
-  Monday's game") — the team's game on the first such weekday on or after the note's New York
-  date, if it is still to be played. A note about a game already played covers nothing.
+  Monday's game") — the team's game on that weekday's occurrence nearest the note's New York date
+  (3 days either side; the note date is ESPN's last update), if it is still to be played. A note
+  about a game already played covers nothing.
 * ``Day-To-Day`` out or doubtful with no weekday — the team's next game, if it is on the note's
   date or the day after.
 
@@ -130,9 +131,21 @@ def match_players(
 # ---------------------------------------------------------------------------
 # Games each entry covers
 # ---------------------------------------------------------------------------
+WEEKDAY_REACH_DAYS: Final[int] = 3
+"""A weekday in a comment is read as its occurrence nearest the note date, up to this many days
+before or after it."""
+
+
 def weekday_target(note_day: date, weekday: str) -> date:
-    """The first date on or after ``note_day`` that falls on ``weekday``."""
-    return note_day + timedelta(days=(WEEKDAYS.index(weekday) - note_day.weekday()) % 7)
+    """The date ``weekday`` refers to: its occurrence nearest ``note_day`` (3 days either side).
+
+    ESPN's note date is when the entry was last updated, not when the comment was written, so a
+    Monday update can still say "out for Sunday's game": that Sunday is yesterday, not next week.
+    """
+    offset = (WEEKDAYS.index(weekday) - note_day.weekday()) % 7
+    if offset > WEEKDAY_REACH_DAYS:
+        offset -= 7
+    return note_day + timedelta(days=offset)
 
 
 def covered_games(entry: dict[str, Any], team_games: pd.DataFrame) -> list[tuple[str, str]]:
