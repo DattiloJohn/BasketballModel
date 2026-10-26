@@ -1,0 +1,58 @@
+# NBA
+
+An NBA game model built on the same structure as BaseballModel. So far it ingests NBA team and
+player game logs (2015-16 onward, regular season, play-in and playoffs) into DuckDB.
+
+**Full documentation is in `docs/markdown/README.md`.** Read the relevant section before working
+on a module: §1 data flow and build order, §2 modules, §3 warehouse inventory, §4 leakage rules,
+§6 conventions, §8 commands, §9 known gaps.
+
+## Environment
+
+- Always use the framework Python 3.12 (shared with BaseballModel), which has duckdb, nba_api
+  and the pinned stack: `PY=/Library/Frameworks/Python.framework/Versions/3.12/bin/python3`
+- Dependencies are pinned in `requirements.txt`; `pyproject.toml` holds only tool configuration.
+- Settings come from environment variables: `NBA_N_JOBS` (default 4, the CPU cap),
+  `NBA_DUCKDB_THREADS`, and `NBA_WAREHOUSE` (build into a copy).
+
+## Architecture
+
+- **DuckDB is the single source of truth.** `data/warehouse.duckdb` is built in layers:
+  bronze → silver → gold → platinum, plus `meta`. External data enters bronze once, and
+  everything downstream is derived inside the database.
+- `src/` is organised in folders by purpose: `core/`, `warehouse/`, `nba/`. Imports are absolute
+  (`from src.core.config import …`), and commands run as modules (`$PY -m src.nba.fetch_game_logs`).
+- Data comes from stats.nba.com through the `nba_api` package. Seasons are named by their start
+  year (`2024` = 2024-25). `game_id` is text (ten digits with leading zeros).
+- 2019-20 (COVID suspension and bubble) and 2020-21 (72 games) are short seasons; decide how to
+  treat them before modeling (README §9).
+
+## Leakage rules (README §4)
+
+- Every rolling or cumulative feature excludes the current game: SQL frames end at
+  `1 PRECEDING`, and pandas uses `shift(1)` or `closed='left'`.
+- Walk-forward trains on earlier seasons only; a test season never informs a choice.
+- Closing lines are benchmarks and backtest prices, never model inputs.
+
+## Common commands
+
+```bash
+$PY -m src.nba.fetch_game_logs --seasons 2026   # top up the current season (idempotent)
+$PY -m src.warehouse.warehouse --check          # freshness per table, with rebuild commands
+$PY -m src.warehouse.warehouse --validate       # table contracts
+$PY -m pytest -q                                # tests: synthetic fixtures, no warehouse, no network
+$PY -m mypy                                     # strict mode, must report 0 errors
+$PY -m ruff check src tests && $PY -m ruff format --check src tests
+```
+
+## Conventions
+
+- Annotate every function. mypy runs strict with the Pydantic plugin. Pydantic models use
+  `ConfigDict(strict=True, frozen=True, extra="forbid")`.
+- SQL generators are pure (`*_sql() -> SqlText`), executors are thin and record their build,
+  and loaders do the I/O. Library code logs; only CLI `main()`s and notebooks print.
+- Ruff runs at 100 columns, with google docstrings and complexity ≤ 10.
+- **All documentation lives in the README.** Document a new module by its row in §2 and by its
+  entries in §3 and §8. Do not create separate per-file docs.
+- Every new table gets a `TableBuild` (recorded with `record_build`) and a contract in
+  `WAREHOUSE_CONTRACTS`; `--validate` reports any table without one.

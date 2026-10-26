@@ -1,0 +1,19 @@
+# Project dependencies (runtime + development), pinned to the environment the model
+# was verified against (framework Python 3.12, shared with BaseballModel).
+# Install with: python3 -m pip install -r requirements.txt
+
+# --- Runtime ---
+duckdb==1.5.4
+nba_api==1.12.0
+numpy==2.2.6
+pandas==2.2.3
+pyarrow==20.0.0
+pydantic==2.13.5
+requests==2.32.3
+
+# --- Development: tests, static type checking, linting/formatting ---
+mypy==2.3.1
+pandas-stubs==2.2.3.250527
+pytest==9.1.1
+ruff==0.16.7
+types-requests==2.33.0.20260906
