@@ -111,9 +111,20 @@ downstream fresh.
 | `calibration_metrics.py` | Copied from BaseballModel: reliability tables with counts and binomial SEs, Brier decomposition, ECE/MCE, calibration slope and intercept, and `paired_brier_difference` (game-by-game comparison on identical games, bootstrap by calendar date, with the pre-registered adoption rule). |
 | `win_model.py` | The pre-registered `CANDIDATES`, `ADOPTED_MODEL`, and the CLI: `--choose` (every candidate on 2012-2018), `--confirm` (the adopted model against Elo alone on 2019-2025, plus the season in progress), `--record` (saves the adopted model's full walk-forward run). |
 | `model_runs.py` | Saved runs: `meta.model_runs` (code version with a digest of uncommitted changes, `input_hash`, data builds, config, environment, pooled metrics), `meta.model_run_seasons` and `meta.model_run_predictions` (every out-of-sample probability by `game_id`). `--history`. |
+| `reporting.py` | Tables and plots for the notebook: `candidate_table` / `plot_candidates`, `plot_season_briers`, `plot_reliability`, `model_weights` / `plot_weights` (standardised coefficients), `home_advantage_table` / `plot_home_advantage`, `picks_table`. |
 | `predict.py` | Fits the adopted model on every played game and predicts `platinum.inference_set` for the next date with games (`--date`, `--days`); saves to `meta.game_predictions` unless `--no-save`. |
 
-### Tests (`tests/`, 92 tests)
+### Notebooks (`src/notebooks/`)
+
+Thin, like BaseballModel's: all logic lives in `src/`. `NBAModel.ipynb` walks the model in
+nine sections — the data and feature set, the candidates on the selection seasons (table and
+chart), confirmation against Elo (per-season table, paired comparison, chart), calibration
+(summary, reliability table and curve), what the model weighs, home-court advantage by season,
+the season in progress, the upcoming games' picks, and recording the run. Parameters at the top:
+`RUN_CANDIDATE_SEARCH` (on; about a minute), `PREDICTION_DAYS` (1), `SAVE_PREDICTIONS` and
+`RECORD_RUN` (off). It is saved with its outputs; re-run it after the daily update.
+
+### Tests (`tests/`, 97 tests)
 
 Synthetic payloads and in-memory DuckDB only: no network, no warehouse. `test_fetch_game_logs.py`
 covers payload validation, request planning, retries and idempotent loading;
@@ -122,7 +133,8 @@ home/away, neutral sites, overtimes, the opponent mirror and the gates; `test_te
 the Elo updates (zero-sum, no self-sight, neutral sites, reversion, unplayed games);
 `test_team_form.py` the lag-1 windows, season resets, rest, upcoming games and that hiding a
 result changes no earlier row; `test_modeling.py` the feature-set guard, walk-forward folds,
-median fills, the candidates, the platinum allowlist and views, saved runs and the picks.
+median fills, the candidates, the platinum allowlist and views, saved runs and the picks;
+`test_reporting.py` the notebook's tables and plots.
 
 ## 3. Warehouse inventory
 
@@ -268,6 +280,7 @@ $PY -m src.modeling.win_model --confirm                  # adopted model vs Elo,
 $PY -m src.modeling.win_model --record                   # save the walk-forward run
 $PY -m src.modeling.model_runs --history
 $PY -m src.features.team_strength --tune                 # Elo sweep, 2011-2018
+$PY -m jupyter nbconvert --to notebook --execute --inplace src/notebooks/NBAModel.ipynb
 $PY -m src.warehouse.warehouse --list
 $PY -m src.warehouse.warehouse --check
 $PY -m src.warehouse.warehouse --validate

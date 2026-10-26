@@ -26,6 +26,8 @@ on a module: §1 data flow and build order, §2 modules, §3 warehouse inventory
 - `src/` is organised in folders by purpose: `core/`, `warehouse/`, `nba/`, `features/`,
   `modeling/`. Imports are absolute (`from src.core.config import …`), and commands run as
   modules (`$PY -m src.nba.fetch_game_logs`).
+- Notebooks are thin: all logic lives in `src/`. `src/notebooks/NBAModel.ipynb` shows the
+  candidates, the confirmation against Elo, calibration, the model's weights and the picks.
 - Gold builders compute played and upcoming games in one pass over the game spine
   (`warehouse.game_spine_sql`), so an upcoming game gets the features a played one did.
 - 2010-11 is Elo's burn-in: never trained on or scored.
