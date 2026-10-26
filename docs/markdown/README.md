@@ -36,6 +36,10 @@ platinum.inference_set  upcoming games (view)
         │  src/modeling/win_model.py (choose, confirm, record), src/modeling/predict.py
         ▼
 meta.model_runs …       saved walk-forward runs;  meta.game_predictions  saved predictions
+
+The Odds API (historical, credits)
+  src/odds/odds_api_pull.py ──► data/raw/odds_api/nba_h2h_moneyline_2023_2025.jsonl (raw file only;
+                                hourly moneyline snapshots on silver.games' game days)
 ```
 
 ### Build order (runbook)
@@ -95,6 +99,12 @@ downstream fresh.
 | `fetch_game_logs.py` | Loads `leaguegamelog` (one request per season, season type and kind) into the two bronze game-log tables. Payloads are validated by Pydantic; columns are cast to declared types; extra API columns are dropped and logged; a missing one fails the load. |
 | `fetch_schedule.py` | Loads `scheduleleaguev2` into `bronze.nba_schedule`: every game of a season with its status, tip-off time (UTC), teams, arena and `isNeutral`. A snapshot: loading a season replaces its rows in one transaction. |
 
+### Odds (`src/odds/`)
+
+| Module | Role |
+|---|---|
+| `odds_api_pull.py` | Pulls historical moneyline odds from The Odds API (`basketball_nba`, market `h2h`) at seven US books (DraftKings, FanDuel, BetMGM, Caesars, BetRivers, Fanatics, Hard Rock: one region, 10 credits a request), one snapshot every hour of the New York day on every game day in `silver.games` for `--seasons` (default 2023-24 to 2025-26: 631 game days, 15,144 requests, 151,440 credits; the NBA Cup finals and All-Star games are not in `silver.games`, so their days are skipped). Writes `data/raw/odds_api/nba_h2h_moneyline_2023_2025.jsonl`, one `{requested, remaining, snapshot}` record per hour. Spends credits and is run by hand with `ODDS_API_KEY` set in the terminal; `--dry-run` prints the cost. Resumable, with a credit reserve (`--reserve`, default 1,000) and a bounded number of requests in flight. Not loaded into the warehouse yet. Moved from BaseballModel on 2026-10-26. |
+
 ### Features (`src/features/`)
 
 | Module | Role |
@@ -124,7 +134,7 @@ the season in progress, the upcoming games' picks, and recording the run. Parame
 `RUN_CANDIDATE_SEARCH` (on; about a minute), `PREDICTION_DAYS` (1), `SAVE_PREDICTIONS` and
 `RECORD_RUN` (off). It is saved with its outputs; re-run it after the daily update.
 
-### Tests (`tests/`, 97 tests)
+### Tests (`tests/`, 113 tests)
 
 Synthetic payloads and in-memory DuckDB only: no network, no warehouse. `test_fetch_game_logs.py`
 covers payload validation, request planning, retries and idempotent loading;
@@ -134,7 +144,7 @@ the Elo updates (zero-sum, no self-sight, neutral sites, reversion, unplayed gam
 `test_team_form.py` the lag-1 windows, season resets, rest, upcoming games and that hiding a
 result changes no earlier row; `test_modeling.py` the feature-set guard, walk-forward folds,
 median fills, the candidates, the platinum allowlist and views, saved runs and the picks;
-`test_reporting.py` the notebook's tables and plots.
+`test_reporting.py` the notebook's tables and plots; `test_odds_api_pull.py` the odds pull's game days, hourly grid (23 and 25 instants on clock-change days), cost, request parameters, retries, resume, credit reserve and that a dry run or a missing key makes no odds request.
 
 ## 3. Warehouse inventory
 
@@ -281,6 +291,8 @@ $PY -m src.modeling.win_model --record                   # save the walk-forward
 $PY -m src.modeling.model_runs --history
 $PY -m src.features.team_strength --tune                 # Elo sweep, 2011-2018
 $PY -m jupyter nbconvert --to notebook --execute --inplace src/notebooks/NBAModel.ipynb
+$PY -m src.odds.odds_api_pull --dry-run                  # NBA moneyline pull: plan and credits
+$PY -m src.odds.odds_api_pull                            # the pull itself (spends credits)
 $PY -m src.warehouse.warehouse --list
 $PY -m src.warehouse.warehouse --check
 $PY -m src.warehouse.warehouse --validate
