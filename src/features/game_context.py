@@ -41,6 +41,7 @@ import pandas as pd
 from src.core.arenas import TEAM_GROUPS
 from src.core.config import get_logger
 from src.core.frames import records
+from src.core.sql_helpers import table_exists
 from src.features.team_strength import ELO, elo_ratings
 from src.warehouse.warehouse import connect, load_game_spine
 from src.warehouse.warehouse_meta import (
@@ -68,7 +69,7 @@ COLUMNS: Final[tuple[str, ...]] = (
     "league_home_rate_prior", "elo_logit_hfa", "league_ortg_30d", "pace_product", "oreb_matchup",
     "tov_matchup", "h2h_margin_season", "h2h_margin_prior", "revenge_home", "revenge_away",
     "division_game", "conference_game", "both_b2b", "series_game", "series_lead",
-    "elimination_game",
+    "elimination_game", "home_3pt_matchup", "away_3pt_matchup", "paint_matchup",
 )  # fmt: skip
 
 
@@ -172,11 +173,37 @@ FORM_SQL: Final[str] = """
            f.back_to_back
     FROM gold.team_form AS f
 """
+STYLE_SQL: Final[str] = """
+    SELECT f.*, st.pct_fga_3pt, st.opp_fg3_pct, st.pct_pts_paint, st.opp_pts_paint
+    FROM ({form}) AS f
+    LEFT JOIN gold.team_style AS st USING (game_id, team_id)
+"""
+"""The form columns plus ``gold.team_style``'s, when that table is built."""
 POSSESSIONS_SQL: Final[str] = """
     SELECT game_date, CAST(points_scored AS DOUBLE) AS pts,
            (fga - oreb + tov + 0.44 * fta + opp_fga - opp_oreb + opp_tov + 0.44 * opp_fta) / 2.0 AS poss
     FROM silver.team_game
 """
+
+
+def style_matchups(game: dict[str, Any]) -> dict[str, float]:
+    """Three-point and paint matchups from ``gold.team_style`` (NaN when it is not built).
+
+    ``home_3pt_matchup``: the home team's three-point attempt rate times the three-point
+    percentage the away team allows (``away_3pt_matchup`` the reverse); ``paint_matchup``: home
+    paint share × away paint points allowed, minus the reverse.
+    """
+
+    def get(key: str) -> float:
+        value = game.get(key)
+        return float(value) if value is not None and not pd.isna(value) else np.nan
+
+    return {
+        "home_3pt_matchup": get("h_pct_fga_3pt") * get("a_opp_fg3_pct"),
+        "away_3pt_matchup": get("a_pct_fga_3pt") * get("h_opp_fg3_pct"),
+        "paint_matchup": get("h_pct_pts_paint") * get("a_opp_pts_paint")
+        - get("a_pct_pts_paint") * get("h_opp_pts_paint"),
+    }
 
 
 def game_context_frame(
@@ -219,6 +246,7 @@ def game_context_frame(
                 "both_b2b": float(game["h_back_to_back"] == 1 and game["a_back_to_back"] == 1),
                 **head_to_head(game, meetings),
                 **series_state(game, meetings),
+                **style_matchups(game),
             }
         )
     frame = pd.DataFrame(rows)
@@ -231,8 +259,10 @@ def game_context_frame(
 def build_game_context(connection: duckdb.DuckDBPyConnection) -> int:
     """Create ``gold.game_context``, record it and run its quality gates."""
     spine = load_game_spine(connection)
+    has_style = table_exists(connection, "gold", "team_style")
+    form_sql = STYLE_SQL.format(form=FORM_SQL) if has_style else FORM_SQL
     frame = game_context_frame(
-        spine, connection.execute(FORM_SQL).df(), connection.execute(POSSESSIONS_SQL).df()
+        spine, connection.execute(form_sql).df(), connection.execute(POSSESSIONS_SQL).df()
     )
     has_upcoming = bool((~spine["played"]).any())
     build = TableBuild(
@@ -242,6 +272,7 @@ def build_game_context(connection: duckdb.DuckDBPyConnection) -> int:
         depends_on=(
             "silver.games",
             "gold.team_form",
+            *(("gold.team_style",) if has_style else ()),
             *(("silver.upcoming_games",) if has_upcoming else ()),
         ),
         builder=BUILDER_COMMAND,

@@ -116,23 +116,26 @@ def player_state_sql() -> SqlText:
     """
 
 
-def team_availability_sql(spine: SqlText, with_injuries: bool = False) -> SqlText:
-    """``gold.team_availability`` for every team-game of ``spine`` (played and upcoming).
-
-    A played game's availability is who appeared. An upcoming game's is everyone but the players
-    ``silver.injury_absences`` rules out (``with_injuries``), or everyone.
-    """
-    upcoming_available = (
-        """NOT EXISTS (
+def _upcoming_available_sql(with_injuries: bool) -> SqlText:
+    if not with_injuries:
+        return "TRUE"
+    return """NOT EXISTS (
                        SELECT 1 FROM silver.injury_absences AS i
                        WHERE i.game_id = lt.game_id AND i.team_id = lt.team_id
                          AND i.player_id = lt.player_id
                    )"""
-        if with_injuries
-        else "TRUE"
-    )
+
+
+def rotation_ctes(spine: SqlText, with_injuries: bool = False) -> SqlText:
+    """The CTEs up to ``rotation`` (shared by the availability and roster-detail tables).
+
+    ``rotation`` has one row per (team-game, rotation player) with his expected minutes, rating,
+    ``value`` and whether he is ``available``. A played game's availability is who appeared; an
+    upcoming game's is everyone but the players ``silver.injury_absences`` rules out
+    (``with_injuries``), or everyone.
+    """
     return f"""
-        WITH spine AS ({spine}),
+        spine AS ({spine}),
         team_games AS (
             SELECT game_id, game_date, season, home_team_id AS team_id, played FROM spine
             UNION ALL
@@ -159,11 +162,27 @@ def team_availability_sql(spine: SqlText, with_injuries: bool = False) -> SqlTex
                        SELECT 1 FROM bronze.nba_player_game_log AS p
                        WHERE p.game_id = lt.game_id AND p.team_id = lt.team_id
                          AND p.player_id = lt.player_id
-                   ) ELSE {upcoming_available} END AS available,
+                   ) ELSE {_upcoming_available_sql(with_injuries)} END AS available,
                    lt.exp_min / 48.0 * (lt.rating - {REPLACEMENT_GAME_SCORE}) AS value
             FROM latest AS lt
             WHERE lt.last_team_id = lt.team_id AND lt.exp_min >= {ROTATION_MINUTES}
-        ),
+        )
+    """
+
+
+def rotation_rows_sql(spine: SqlText, with_injuries: bool = False) -> SqlText:
+    """One row per (team-game, rotation player) (see :func:`rotation_ctes`)."""
+    return f"""
+        WITH {rotation_ctes(spine, with_injuries)}
+        SELECT game_id, team_id, game_date, played, player_id, exp_min, rating, value, available
+        FROM rotation
+    """
+
+
+def team_availability_sql(spine: SqlText, with_injuries: bool = False) -> SqlText:
+    """``gold.team_availability`` for every team-game of ``spine`` (played and upcoming)."""
+    return f"""
+        WITH {rotation_ctes(spine, with_injuries)},
         totals AS (
             SELECT game_id, team_id,
                    count(*)                                          AS rotation_size,

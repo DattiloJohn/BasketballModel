@@ -34,6 +34,7 @@ import duckdb
 import pandas as pd
 from pydantic import BaseModel, ConfigDict
 
+from src.core.sql_helpers import table_exists
 from src.features.feature_sets import FAMILY_COLUMNS
 from src.modeling import win_model
 from src.modeling.calibration_metrics import PairedBrierComparison
@@ -156,8 +157,9 @@ def describe(result: FamilyResult) -> str:
 
 
 def history(connection: duckdb.DuckDBPyConnection) -> pd.DataFrame:
-    """Recorded experiments, newest first."""
-    connection.execute(_DDL)
+    """Recorded experiments, newest first (empty when none were recorded)."""
+    if not table_exists(connection, "meta", "model_experiments"):
+        return pd.DataFrame()
     return connection.execute(
         f"SELECT run_at, family, candidate, round(selection_difference, 5) AS sel, "
         f"round(confirmation_difference, 5) AS conf, selection_seasons_better AS sel_better, "

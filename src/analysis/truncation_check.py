@@ -33,11 +33,13 @@ from src.core.config import get_settings
 from src.features import (
     game_context,
     player_availability,
+    roster_detail,
     schedule_context,
     standings,
     strength_variants,
     team_form,
     team_strength,
+    team_style,
 )
 
 Builder = Callable[[duckdb.DuckDBPyConnection], int]
@@ -49,6 +51,8 @@ BUILDERS: Final[dict[str, tuple[Builder, int]]] = {
     "gold.team_schedule": (schedule_context.build_team_schedule, 1),
     "gold.team_strength_variants": (strength_variants.build_strength_variants, 1),
     "gold.team_standings": (standings.build_standings, 1),
+    "gold.team_style": (team_style.build_team_style, 1),
+    "gold.team_roster_detail": (roster_detail.build_roster_detail, 0),
     "gold.game_context": (game_context.build_game_context, 1),
 }
 """Table -> (builder, days after the cutoff that must still match), in build order."""
@@ -58,7 +62,9 @@ DEFAULT_CUTOFFS: Final[tuple[str, ...]] = (
 )  # fmt: skip
 COPIED: Final[tuple[str, ...]] = (
     "silver.games", "silver.team_game", "silver.upcoming_games", "bronze.nba_player_game_log",
-    "bronze.nba_team_game_log", "bronze.nba_schedule",
+    "bronze.nba_team_game_log", "bronze.nba_schedule", "bronze.nba_team_advanced",
+    "bronze.nba_team_misc", "bronze.nba_team_scoring", "bronze.nba_player_advanced",
+    "bronze.nba_player_bio",
 )  # fmt: skip
 
 
@@ -78,7 +84,10 @@ def truncated_copy(cutoff: date) -> duckdb.DuckDBPyConnection:
                home_team, away_team, neutral_site
         FROM silver.games WHERE game_date > DATE '{cutoff}'
     """)
-    for table in ("silver.team_game", "bronze.nba_player_game_log"):
+    for table in (
+        "silver.team_game", "bronze.nba_player_game_log", "bronze.nba_team_advanced",
+        "bronze.nba_team_misc", "bronze.nba_team_scoring", "bronze.nba_player_advanced",
+    ):  # fmt: skip
         connection.execute(f"DELETE FROM {table} WHERE game_id IN {after}")
     connection.execute(f"DELETE FROM silver.games WHERE game_date > DATE '{cutoff}'")
     connection.execute("DETACH wh")

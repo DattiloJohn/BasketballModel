@@ -53,6 +53,7 @@ def team_log_row(
         fgm=35,
         fga=fga,
         fg3m=12,
+        fg3a=30,
         fta=20,
         ftm=15,
         oreb=10,
