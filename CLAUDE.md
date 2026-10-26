@@ -17,6 +17,9 @@ on a module: §1 data flow and build order, §2 modules, §3 warehouse inventory
 - Always use the framework Python 3.12 (shared with BaseballModel), which has duckdb, nba_api
   and the pinned stack: `PY=/Library/Frameworks/Python.framework/Versions/3.12/bin/python3`
 - Dependencies are pinned in `requirements.txt`; `pyproject.toml` holds only tool configuration.
+- PyCharm and its notebooks use the project's own `.venv` ("Python 3.12 (NBA)", gitignored). When
+  a package is added to `requirements.txt`, install it in both:
+  `.venv/bin/python -m pip install -r requirements.txt` as well as the framework Python.
 - Settings come from environment variables: `NBA_N_JOBS` (default 4, the CPU cap),
   `NBA_DUCKDB_THREADS`, and `NBA_WAREHOUSE` (build into a copy).
 
