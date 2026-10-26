@@ -36,6 +36,11 @@ on a module: §1 data flow and build order, §2 modules, §3 warehouse inventory
 - Gold builders compute played and upcoming games in one pass over the game spine
   (`warehouse.game_spine_sql`), so an upcoming game gets the features a played one did.
 - 2010-11 is Elo's burn-in: never trained on or scored.
+- The 100-datapoint research round (2026-10-26, report in `data/research/reports/`): 12 feature
+  families in `gold.team_schedule`, `team_strength_variants`, `team_standings`, `team_style`,
+  `team_roster_detail` and `game_context`, tested by `src.modeling.model_experiments`; none was
+  adopted. New gold tables must pass `python -m src.analysis.truncation_check` (add the builder
+  to its `BUILDERS`).
 - `src/odds/`: the Odds API moneyline pull (spends credits; run by hand with `ODDS_API_KEY`),
   then load → match → close into `platinum.game_odds` (2023-24 to 2025-26). The closing line is a
   benchmark only: it beats the model (Brier 0.1996 vs 0.2045). `python -m src.modeling.backtest`

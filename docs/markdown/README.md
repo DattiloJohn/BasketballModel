@@ -35,6 +35,13 @@ gold.team_availability  the strength of each team's available and missing rotati
                         from the injury report:
 ESPN injuries feed ── src/espn/fetch_injuries.py ──► bronze.espn_injury_reports (snapshots)
                    └─ src/espn/injury_report.py  ──► silver.injury_report, silver.injury_absences
+gold.team_schedule, gold.team_strength_variants, gold.team_standings, gold.team_style,
+gold.team_roster_detail, gold.game_context
+                        the research report's 12 feature families (tested; none adopted, §7);
+                        team_style and team_roster_detail read the season-wide advanced logs:
+TeamGameLogs / PlayerGameLogs / LeagueDashPlayerBioStats ── src/nba/fetch_advanced_logs.py ──►
+                        bronze.nba_team_advanced, _misc, _scoring, bronze.nba_player_advanced,
+                        bronze.nba_player_bio
         │  src/warehouse/warehouse.py --layers platinum
         ▼
 platinum.game_features  one row per game: identifiers, Elo, home/away form and differences
@@ -65,6 +72,7 @@ The Odds API (historical moneylines, 2023-24 to 2025-26)
 | 5a | `$PY -m src.espn.fetch_injuries`, then `$PY -m src.espn.injury_report` | `bronze.espn_injury_reports` (a new snapshot), `silver.injury_report`, `silver.injury_absences` |
 | 5b | `$PY -m src.features.player_availability` | `gold.team_availability` |
 | 6 | `$PY -m src.warehouse.warehouse --layers platinum` | `platinum.game_features`, the allowlist and the views |
+| 5c | `$PY -m src.features.schedule_context`, `strength_variants`, `standings`, `team_style`, `roster_detail`, then `game_context` | the family tables (after `fetch_advanced_logs` for style and roster) |
 | 7 | `$PY -m src.warehouse.warehouse --check` and `--validate` | read-only checks |
 
 The odds, after a pull (and after step 2 for every season the pull covers, since matching reads
@@ -102,6 +110,8 @@ downstream fresh.
 | `sql_helpers.py` | `SqlText`, `QualifiedTableName`, quoting, `table_exists`, `fetch_count`, `count_rows`. |
 | `duckdb_queries.py` | `query_row`, `qualified_table_exists`. |
 | `http_client.py` | `RetryPolicy` and `with_retries`, used by every downloader. |
+| `arenas.py` | Hand-built arena table: each team's arena by season (Golden State 2019, the Clippers 2024, Detroit 2017, the Nets 2012), coordinates, time zone, altitude; the neutral venues; conferences and divisions; `miles_between`. |
+| `frames.py` | `records`: DataFrame rows as typed dicts for the builders that walk games one by one. |
 
 ### Warehouse (`src/warehouse/`)
 
@@ -116,6 +126,7 @@ downstream fresh.
 |---|---|
 | `stats_api.py` | Fixed facts: season labels (`2024` → `"2024-25"`), season types, play-in from 2020-21, game-id format. |
 | `fetch_game_logs.py` | Loads `leaguegamelog` (one request per season, season type and kind) into the two bronze game-log tables. Payloads are validated by Pydantic; columns are cast to declared types; extra API columns are dropped and logged; a missing one fails the load. |
+| `fetch_advanced_logs.py` | Season-wide `TeamGameLogs` (Advanced, Misc, Scoring) and `PlayerGameLogs` (Advanced): one request per season, season type and measure (about 175 for 2010-2026), into `bronze.nba_team_advanced`, `_misc`, `_scoring` and `bronze.nba_player_advanced`; `LeagueDashPlayerBioStats` into `bronze.nba_player_bio` keeping only age, height, weight and draft (its season stats sum the whole season and would leak). Declared columns, keyed idempotent loads. |
 | `fetch_schedule.py` | Loads `scheduleleaguev2` into `bronze.nba_schedule`: every game of a season with its status, tip-off time (UTC), teams, arena and `isNeutral`. A snapshot: loading a season replaces its rows in one transaction. |
 
 ### Odds (`src/odds/`)
@@ -141,6 +152,12 @@ downstream fresh.
 | `team_strength.py` | `gold.team_strength`: FiveThirtyEight-style NBA Elo (K 20, home advantage 80, none at a neutral site, margin-of-victory multiplier, one-quarter reversion to 1500 between seasons). One pass in game order: values are read before each game and updated after a played one; upcoming games update nothing. `--tune` sweeps the settings on 2011-2018 only. Gates: one row per game, probabilities inside (0, 1), mean rating near 1500. |
 | `team_form.py` | `gold.team_form`: SQL windows over each team's games (frames end at `1 PRECEDING`; season windows reset each season). Season-to-date games, win %, net/offensive/defensive rating, a shrunk net rating (1,000 league-average possessions added), last-10 net rating, the four factors on offence and defence, pace, last season's net rating, rest days (capped at 7), back-to-back and games in the six days before. Rates come from summed counts; possessions are the average of both teams' estimates. Gates: two rows per game, rest in range, rates inside [0, 1], season openers have no history. |
 | `player_availability.py` | `gold.team_availability`: one row per team-game (played and upcoming). Who plays is the players who appeared in the game (known at tip-off, as BaseballModel's posted lineups); how good and how much come only from earlier appearances: expected minutes (previous 10 appearances) and rating (Hollinger Game Score per 36 over the previous 82 appearances, any team, shrunk toward replacement 8.0 with 500 minutes). The pool is players whose latest appearance was for this team, this season, within 30 days; the rotation is pool players expected to play 15+ minutes, and only they count as missing (a deep-bench appearance depends on garbage time, hence on the score). Columns `rotation_size`, `available_strength` and `missing_strength` (Σ expected minutes / 48 × (rating − 8.0)), `missing_minutes`, `missing_players`. For an upcoming game, the players in `silver.injury_absences` count as not appearing (everyone, if there is no report). All settings fixed in advance, not tuned. Gates: two rows per game, a rotation for 98% of played team-games (all but season openers), no upcoming team-game missing more players than the injury report names. |
+| `schedule_context.py` | `gold.team_schedule` (report rows 1-19): schedule fatigue (3-in-4, 4-in-6, road-trip and home-stand game, long breaks, back-to-back with travel, overtime minutes, season end) and travel (miles, time zones, body-clock tip hour, altitude, trip cities, the team's own home edge over two earlier seasons). |
+| `strength_variants.py` | `gold.team_strength_variants` (rows 22-36, 95-97, 100): Elo momentum, Marcel prior (3 seasons, 5/4/3) and blend, opponent-adjusted (SRS-style) ratings from every opponent's rating *as of that date*, strength of schedule, form and luck, home/road splits, last margin. |
+| `standings.py` | `gold.team_standings` (rows 87-92): the regular-season table as of the morning of each game: conference rank, games back of 6th, games remaining, clinched, eliminated, tank mode, play-in race. |
+| `team_style.py` | `gold.team_style` (rows 37-57): season-to-date advanced box (PIE, TS%, paint, fast-break, second-chance and off-turnover points, shot and assist mix) and shooting luck against the league's rates as of that date. |
+| `roster_detail.py` | `gold.team_roster_detail` (rows 58-76, 99): on the availability module's rotation rows (`rotation_ctes`): star missing, top-2/top-3/starters/bench strength, on-court-net-rating strength, usage-weighted ORtg, continuity, new and rookie minutes, age, height, returning players, starters' recent minutes and back-to-back load, experience. |
+| `game_context.py` | `gold.game_context` (game grain; rows 20-21, 77-86, 93-94, 98): the league's home-win rate over two earlier seasons and an Elo pass with a season-varying home advantage, pace and rebound/turnover/3-point/paint matchups, head-to-head, division/conference, both on a back-to-back, playoff series state, league scoring over 30 days. |
 | `feature_sets.py` | Named input sets (`elo_only`, `compact`, `four_factors`, `availability`, `missing_only`, `full`) and `require_pre_game_features`, which refuses any column outside `meta.feature_columns` or any identifier. |
 
 ### Modeling (`src/modeling/`)
@@ -153,7 +170,14 @@ downstream fresh.
 | `model_runs.py` | Saved runs: `meta.model_runs` (code version with a digest of uncommitted changes, `input_hash`, data builds, config, environment, pooled metrics), `meta.model_run_seasons` and `meta.model_run_predictions` (every out-of-sample probability by `game_id`). `--history`. |
 | `backtest.py` | BaseballModel's value-bet backtest. `out_of_sample_predictions` (each season by the adopted model fit on earlier seasons), `bettable_games` (joined to `platinum.game_odds`), `value_bets` / `bet_profits` (bet the side whose probability beats the vig-included implied probability by more than `min_edge`, flat stake, settled at the consensus decimal odds; `roi_se_pct` is the ROI's standard error), `value_bet_table` (every edge, in the band and over the full range), `bet_all_home_roi_pct`, `brier_versus_market`, and the honest test `choose_then_bet`: the band and edge chosen on season N−1 from `setting_grid` (BaseballModel's bands 0.40–0.60, 0.35–0.65, 0.30–0.70 and none × edges 0–0.10; at least 100 bets; nothing carried forward if no setting made money), applied untouched to season N. `python -m src.modeling.backtest`. |
 | `reporting.py` | Tables and plots for the notebook: `candidate_table` / `plot_candidates`, `plot_season_briers`, `plot_reliability`, `model_weights` / `plot_weights` (standardised coefficients), `home_advantage_table` / `plot_home_advantage`, `picks_table`. |
+| `model_experiments.py` | The feature-family suites: each family's 3 registered candidates (adopted inputs + family, C 0.01/0.1/1) scored on 2012-2018, the best compared with the adopted model on both season sets, verdicts in `meta.model_experiments`. `--suite FAMILY…|all [--record]`, `--history`. |
 | `predict.py` | Fits the adopted model on every played game and predicts `platinum.inference_set` for the next date with games (`--date`, `--days`); saves to `meta.game_predictions` unless `--no-save`. |
+
+### Analysis (`src/analysis/`)
+
+| Module | Role |
+|---|---|
+| `truncation_check.py` | The leakage check as a tool: for each cutoff, an in-memory warehouse in which every later game is unplayed (scores, box scores, player and advanced rows removed); every gold table rebuilt with its own builder and compared cell by cell with the live table through the day after the cutoff (through the cutoff for the two tables that use who appeared). Exit 1 on any difference. |
 
 ### Notebooks (`src/notebooks/`)
 
@@ -162,11 +186,11 @@ nine sections — the data and feature set, the candidates on the selection seas
 chart), confirmation against Elo (per-season table, paired comparison, chart), calibration
 (summary, reliability table and curve), what the model weighs, home-court advantage by season,
 the season in progress, the upcoming games' picks, the betting backtest against the closing line,
-and recording the run. Parameters at the top:
+the research report's feature families (the latest verdict of each), and recording the run. Parameters at the top:
 `RUN_CANDIDATE_SEARCH` (on; about a minute), `PREDICTION_DAYS` (1), `SAVE_PREDICTIONS` and
 `RECORD_RUN` (off). It is saved with its outputs; re-run it after the daily update.
 
-### Tests (`tests/`, 158 tests)
+### Tests (`tests/`, 177 tests)
 
 Synthetic payloads and in-memory DuckDB only: no network, no warehouse. `test_fetch_game_logs.py`
 covers payload validation, request planning, retries and idempotent loading;
@@ -206,6 +230,12 @@ median fills, the candidates, the platinum allowlist and views, saved runs and t
 | `silver.odds_api_close_h2h` | `game_id, bookmaker_key` | `odds_api_close` | 25,723 book closes with `lead_minutes`, prices, `overround`, `home_prob_novig` and the flags `invalid`, `fallback`, `at_game_close`, `outlier` (2), `usable` (25,507). |
 | `gold.odds_api_close_by_game` | `game_id` | `odds_api_close` | 3,959 games: `n_books` (4–7), `home_prob_novig`, `away_prob_novig`, decimal and American consensus odds, `overround` (mean 1.043), `home_prob_spread` across books, `lead_minutes` (about 4 for games tipping on the hour, 34 on the half hour). The NBA Cup finals have no close: the pull skipped their days. |
 | `platinum.game_odds` | `game_id` | `odds_api_close` | Every played game of the covered seasons (3,959) with `has_close` and the consensus (`close_home_prob_novig`, `close_home_american`, …). A benchmark: no feature reads it. |
+| `bronze.nba_team_advanced`, `_misc`, `_scoring` | `game_id, team_id` | `fetch_advanced_logs` | 41,072 rows each (every played team-game, 2010-2026). Advanced POSS correlates 0.94 with the box-score possession estimate. |
+| `bronze.nba_player_advanced` | `game_id, player_id` | `fetch_advanced_logs` | 434,561 rows: on-court off/def/net rating, usage, PIE, possessions per player-game. |
+| `bronze.nba_player_bio` | `season, player_id, team_id` | `fetch_advanced_logs` | 8,741 player-seasons: age, height, weight, draft year and number only. |
+| `gold.team_schedule`, `gold.team_strength_variants`, `gold.team_standings`, `gold.team_style`, `gold.team_roster_detail` | `game_id, team_id` | their modules (§2) | 43,386 team-games each (played and upcoming); the research report's families. |
+| `gold.game_context` | `game_id` | `game_context` | 21,693 games; game-level family columns. |
+| `meta.model_experiments` | run, family | `model_experiments --record` | One row per family suite: the best candidate, both paired comparisons and whether it is adoptable. |
 | `meta.game_predictions` | prediction | `predict` | Every saved prediction with the model, `fitted_through` date and Elo's probability. |
 | `meta.build_state`, `meta.ingest_log`, `meta.dq_results`, `meta.pipeline_run` | | `warehouse_meta.py` | Provenance and history. |
 
@@ -256,6 +286,13 @@ sum of its players' points in every game; the third digit of `game_id` matches `
 - **The injury report touches only games not played yet.** A played game's availability is
   always who appeared; the report stands in for that list before tip-off, with the same meaning
   (a reported absence counts as not appearing). Nothing trained or scored reads it.
+- **Feature families (2026-10-26).** Every family table is lagged by construction (results on
+  earlier dates; standings as of the morning; opponents rated as of the game's date; shooting
+  luck against the league as of that date) or known before tip-off (schedule, venue, altitude,
+  conferences, series state). Player bios keep no season stats (they sum the whole season).
+  `python -m src.analysis.truncation_check` rebuilt all nine gold tables with every later result
+  hidden at 8 cutoffs (2012-02-01 to 2026-02-10): 0 differing cells (after a tie-break fix in
+  `roster_detail`, whose starters/bench split had depended on row order; not a leak).
 - Closing lines are benchmarks and backtest prices, never model inputs: the odds tables feed
   neither `platinum.game_features` nor `meta.feature_columns`.
 
@@ -352,6 +389,16 @@ commands in §8.
   scores Brier 0.19956, the availability model's walk-forward predictions 0.20445, the compact
   model's 0.20903 and Elo 0.21288. Player availability closed about half of the gap to the market
   (0.0095 → 0.0049).
+- **The 100-datapoint research round: nothing adopted** (2026-10-26; report
+  `data/research/reports/100 potential datapoints 2026-10-26.md`). 100 datapoints in 12 families
+  (107 model columns) were built and each family tested on top of the adopted model as 3
+  pre-registered candidates. No family met the adoption rule on 2012-2018, so the adopted model
+  is unchanged. Best on 2012-2018: roster −0.00050 (CI −0.00132 to +0.00028, 5/7); worst: matchup
+  +0.00110 and travel +0.00094 (intervals above zero). Every family helped a little on 2019-2025,
+  and seven met the rule there alone (roster −0.00105, 6/7; style −0.00061; matchup −0.00054;
+  environment −0.00043, 7/7; fatigue −0.00033; standings −0.00032; luck −0.00029) — gains that
+  appear only on the confirmation seasons, which the protocol refuses. LightGBM on everything:
+  +0.00356 on 2012-2018. The common post-2019 lift may be the home-advantage drift (§9 item 2).
 - **The betting backtest, availability model** (2026-10-26, after adoption). The honest test
   still loses: 2024-25 placed no bets (no setting made money on 2023-24, so none was carried
   forward); 2025-26 chose band 0.40–0.60, edge 0.06 (+7.86% on 106 bets of 2024-25) and returned
@@ -404,6 +451,10 @@ $PY -m src.odds.odds_api_load                            # pull file -> bronze a
 $PY -m src.odds.odds_api_match                           # events -> game_id
 $PY -m src.odds.odds_api_close                           # closing lines -> platinum.game_odds
 $PY -m src.modeling.backtest                             # value-bet backtest vs the closing line
+$PY -m src.nba.fetch_advanced_logs --seasons 2026        # advanced logs and bios (season-wide)
+$PY -m src.modeling.model_experiments --suite all        # the 12 feature families vs the adopted model
+$PY -m src.modeling.model_experiments --history
+$PY -m src.analysis.truncation_check                     # leakage check of every gold table
 $PY -m src.warehouse.warehouse --list
 $PY -m src.warehouse.warehouse --check
 $PY -m src.warehouse.warehouse --validate
@@ -423,7 +474,9 @@ $PY -m ruff check src tests && $PY -m ruff format --check src tests
    simple (Game Score, no defence or on/off), with settings fixed in advance, not tuned.
 2. **Home advantage drifts.** Elo's home bonus is fixed (80 points, tuned on 2011-2018) while
    the home-win rate fell from about 59% to about 55% after 2018. A season-varying home
-   advantage, estimated from earlier seasons only, is the natural next candidate.
+   advantage (`elo_logit_hfa`, `league_home_rate_prior`) was tested in the `strength` and
+   `travel` families and not adopted; every family's post-2019-only gain suggests the drift is
+   still the model's main era effect.
 3. Short seasons (2019-20 bubble, 2020-21 72 games with few fans) are kept in training and
    scoring; BaseballModel isolates its 2020. A pre-registered candidate that drops them from
    training would settle it.
