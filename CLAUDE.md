@@ -1,7 +1,8 @@
 # NBA
 
 An NBA game model built on the same structure as BaseballModel. So far it ingests NBA team and
-player game logs (2015-16 onward, regular season, play-in and playoffs) into DuckDB.
+player game logs (2015-16 onward, regular season, play-in and playoffs) into DuckDB, and builds
+the silver game spine (`silver.games`) and team-games (`silver.team_game`).
 
 **Full documentation is in `docs/markdown/README.md`.** Read the relevant section before working
 on a module: §1 data flow and build order, §2 modules, §3 warehouse inventory, §4 leakage rules,
@@ -26,6 +27,8 @@ on a module: §1 data flow and build order, §2 modules, §3 warehouse inventory
   year (`2024` = 2024-25). `game_id` is text (ten digits with leading zeros).
 - 2019-20 (COVID suspension and bubble) and 2020-21 (72 games) are short seasons; decide how to
   treat them before modeling (README §9).
+- `neutral_site` games have no home team: in `silver.team_game` their `venue` is `neutral`
+  (README §5).
 
 ## Leakage rules (README §4)
 
@@ -38,6 +41,7 @@ on a module: §1 data flow and build order, §2 modules, §3 warehouse inventory
 
 ```bash
 $PY -m src.nba.fetch_game_logs --seasons 2026   # top up the current season (idempotent)
+$PY -m src.warehouse.warehouse --layers silver  # rebuild silver.games and silver.team_game
 $PY -m src.warehouse.warehouse --check          # freshness per table, with rebuild commands
 $PY -m src.warehouse.warehouse --validate       # table contracts
 $PY -m pytest -q                                # tests: synthetic fixtures, no warehouse, no network

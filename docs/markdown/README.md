@@ -5,8 +5,9 @@ is the single source of truth, thin loaders that bring external data into `bronz
 every later step derived inside the database. This document is the only documentation; each
 module is described by its row in §2 and its tables in §3.
 
-**Status (2026-10-26):** the bronze layer is in place: team and player game logs for 2015-16
-through the 2026-27 season in progress. Silver and later layers are not built yet.
+**Status (2026-10-26):** bronze (team and player game logs, 2015-16 through the 2026-27 season
+in progress) and silver (`silver.games`, `silver.team_game`) are built. Gold and platinum are not
+built yet.
 
 ## 1. Data flow
 
@@ -16,9 +17,13 @@ stats.nba.com (leaguegamelog, via nba_api)
         ▼
 bronze.nba_team_game_log      one row per team per game
 bronze.nba_player_game_log    one row per player per game
-        │  (next: silver.games, silver.team_game, …)
+        │  src/warehouse/warehouse.py --layers silver
         ▼
-silver → gold → platinum
+silver.games                  one row per game: home and away side by side
+silver.team_game              one row per team per game: own and opponent box score
+        │  (next: gold team ratings, rest days, …)
+        ▼
+gold → platinum
 ```
 
 ### Build order (runbook)
@@ -26,7 +31,10 @@ silver → gold → platinum
 1. `$PY -m src.warehouse.warehouse` — create the file, schemas, macros and `meta` tables
    (the loader also does this, so it is optional).
 2. `$PY -m src.nba.fetch_game_logs --seasons 2015 2016 … 2026` — load the game logs.
-3. `$PY -m src.warehouse.warehouse --validate` and `--check`.
+3. `$PY -m src.warehouse.warehouse --layers silver` — rebuild `silver.games` and
+   `silver.team_game` (about a second; quality gates run on every build).
+4. `$PY -m src.warehouse.warehouse --validate` and `--check`. `--auto` rebuilds any stale layer
+   that `warehouse.py` owns.
 
 Build into a copy first when changing a loader: `NBA_WAREHOUSE=/path/copy.duckdb`.
 
@@ -35,7 +43,7 @@ Build into a copy first when changing a loader: `NBA_WAREHOUSE=/path/copy.duckdb
 `$PY -m src.nba.fetch_game_logs --seasons 2026` re-fetches the season and inserts only rows
 whose key is new, so it is safe to run daily. A season type with no games yet (the playoffs of a
 season in progress) returns no rows. Use `--kinds team` or `--season-types "Regular Season"` to
-make fewer requests.
+make fewer requests. Then rebuild silver (`--layers silver`, or `--auto`).
 
 ### Freshness semantics (`warehouse_meta.py`)
 
@@ -60,7 +68,7 @@ A loader records a build only when it inserted rows, so a no-op top-up keeps dow
 
 | Module | Role |
 |---|---|
-| `warehouse.py` | `connect`, `bootstrap` (schemas, macros `safe_div`, `american_to_prob`, `american_to_decimal`, `possessions`), table contracts and the CLI (`--list`, `--check`, `--validate`). |
+| `warehouse.py` | `connect`, `bootstrap` (schemas, macros `safe_div`, `american_to_prob`, `american_to_decimal`, `possessions`), the silver builds (`silver_games_select`, `silver_team_game_select` and their quality gates), table contracts and the CLI (`--layers`, `--auto`, `--list`, `--check`, `--validate`). |
 | `warehouse_meta.py` | `meta` schema: build provenance (`TableBuild`, `record_build`, `materialize_table`), freshness, ingest log, data-quality rules. |
 
 ### NBA stats API (`src/nba/`)
@@ -74,7 +82,9 @@ A loader records a build only when it inserted rows, so a no-op top-up keeps dow
 
 Synthetic payloads and in-memory DuckDB only: no network, no warehouse. `test_fetch_game_logs.py`
 covers payload validation, request planning, retries and idempotent loading;
-`test_warehouse_meta.py` covers freshness; `test_warehouse.py` covers bootstrap and contracts.
+`test_warehouse_meta.py` covers freshness; `test_warehouse.py` covers bootstrap and contracts;
+`test_silver.py` covers home/away, neutral sites, overtimes, the opponent mirror and the quality
+gates.
 
 ## 3. Warehouse inventory
 
@@ -82,6 +92,8 @@ covers payload validation, request planning, retries and idempotent loading;
 |---|---|---|---|
 | `bronze.nba_team_game_log` | `game_id, team_id` | `fetch_game_logs --kinds team` | API columns lower-cased (`pts`, `fg3a`, `plus_minus`, …) plus `season` (start year) and `season_type`. `matchup` holds `vs.` for home, `@` for away. |
 | `bronze.nba_player_game_log` | `game_id, player_id` | `fetch_game_logs --kinds player` | Same box score per player, plus `fantasy_pts`. Only players who appeared. |
+| `silver.games` | `game_id` | `warehouse --layers silver` | 14,207 games. `game_date`, `season`, `season_type`, `home_/away_team_id`, `home_/away_team` (abbreviation), `home_/away_team_name`, `home_/away_score`, `home_win`, `overtimes`, `neutral_site`. Gates: every bronze game once; one home and one away team or a neutral site; minutes are 240 + 25 per overtime; no ties. |
+| `silver.team_game` | `game_id, team_id` | `warehouse --layers silver` | 28,414 rows. Team and opponent ids, abbreviations and names; `venue` (`home`, `away`, `neutral`), `is_home`, `won`, `overtimes`, `points_scored`, `points_allowed`; the team's counting stats (`fgm` … `pf`) and the opponent's (`opp_fgm` … `opp_pf`). A team plays at most one game a day, so `(team_id, game_date)` orders its games. Gate: two rows per game. |
 | `meta.build_state`, `meta.ingest_log`, `meta.dq_results`, `meta.pipeline_run` | | `warehouse_meta.py` | Provenance and history. |
 
 Checked on load (2026-10-26): every game has exactly two team rows; each team's points equal the
@@ -107,7 +119,14 @@ sum of its players' points in every game; the third digit of `game_id` matches `
 
 ## 5. Definitions that are intentionally different
 
-None yet.
+- **Neutral sites.** `silver.games.neutral_site` is true for games with no home team listed
+  (both matchups read `@`: international games and NBA Cup semifinals, 10 games since 2024-25)
+  and for every game in the 2020 Orlando bubble (2020-07-30 to 2020-10-11, 171 games), where the
+  API still names a designated home team. In the first group the lower `team_id` is filed as
+  `home_team_id` only so the row has two sides; in `silver.team_game` every neutral-site row has
+  `venue = 'neutral'` and `is_home = false`.
+- **Silver keeps counts, not rates.** Shooting percentages and plus-minus are derivable from the
+  counts and points, so silver leaves them out.
 
 ## 6. Conventions
 
@@ -137,6 +156,8 @@ commands in §8.
 PY=/Library/Frameworks/Python.framework/Versions/3.12/bin/python3
 $PY -m src.nba.fetch_game_logs --seasons 2015 2016 2017 2018 2019 2020 2021 2022 2023 2024 2025 2026
 $PY -m src.nba.fetch_game_logs --seasons 2026            # daily top-up
+$PY -m src.warehouse.warehouse --layers silver
+$PY -m src.warehouse.warehouse --auto                    # rebuild stale layers owned here
 $PY -m src.warehouse.warehouse --list
 $PY -m src.warehouse.warehouse --check
 $PY -m src.warehouse.warehouse --validate
@@ -147,9 +168,14 @@ $PY -m ruff check src tests && $PY -m ruff format --check src tests
 
 ## 9. Known gaps and technical debt
 
-1. No tip-off times yet: same-day ordering and rest-day features need a schedule source.
+1. No tip-off times yet. Each team's games are ordered by date (a team never plays twice in a
+   day), but league-wide same-day ordering needs a schedule source.
 2. Short seasons (2019-20, 2020-21) need a decision before modeling, like BaseballModel's
    isolated 2020.
-3. No silver layer yet (`silver.games`, `silver.team_game` with home/away and opponent).
-4. Team identity changes over the period are not mapped (IDs are stable; names and
+3. Neutral-site games before 2024-25 (Mexico City, Paris, London, the 2023 NBA Cup semifinals)
+   are listed with a designated home team, so `neutral_site` misses them. Flagging them needs a
+   list of venues.
+4. The 2020 bubble play-in game (Portland vs Memphis, 2020-08-15) is not in bronze: the loader
+   requests no play-in before 2020-21, and the regular-season and playoff logs leave it out.
+5. Team identity changes over the period are not mapped (IDs are stable; names and
    abbreviations can change).
