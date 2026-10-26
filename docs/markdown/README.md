@@ -134,6 +134,7 @@ downstream fresh.
 | `calibration_metrics.py` | Copied from BaseballModel: reliability tables with counts and binomial SEs, Brier decomposition, ECE/MCE, calibration slope and intercept, and `paired_brier_difference` (game-by-game comparison on identical games, bootstrap by calendar date, with the pre-registered adoption rule). |
 | `win_model.py` | The pre-registered `CANDIDATES`, `ADOPTED_MODEL`, and the CLI: `--choose` (every candidate on 2012-2018), `--confirm` (the adopted model against Elo alone on 2019-2025, plus the season in progress), `--record` (saves the adopted model's full walk-forward run). |
 | `model_runs.py` | Saved runs: `meta.model_runs` (code version with a digest of uncommitted changes, `input_hash`, data builds, config, environment, pooled metrics), `meta.model_run_seasons` and `meta.model_run_predictions` (every out-of-sample probability by `game_id`). `--history`. |
+| `backtest.py` | BaseballModel's value-bet backtest. `out_of_sample_predictions` (each season by the adopted model fit on earlier seasons), `bettable_games` (joined to `platinum.game_odds`), `value_bets` / `bet_profits` (bet the side whose probability beats the vig-included implied probability by more than `min_edge`, flat stake, settled at the consensus decimal odds; `roi_se_pct` is the ROI's standard error), `value_bet_table` (every edge, in the band and over the full range), `bet_all_home_roi_pct`, `brier_versus_market`, and the honest test `choose_then_bet`: the band and edge chosen on season N−1 from `setting_grid` (BaseballModel's bands 0.40–0.60, 0.35–0.65, 0.30–0.70 and none × edges 0–0.10; at least 100 bets; nothing carried forward if no setting made money), applied untouched to season N. `python -m src.modeling.backtest`. |
 | `reporting.py` | Tables and plots for the notebook: `candidate_table` / `plot_candidates`, `plot_season_briers`, `plot_reliability`, `model_weights` / `plot_weights` (standardised coefficients), `home_advantage_table` / `plot_home_advantage`, `picks_table`. |
 | `predict.py` | Fits the adopted model on every played game and predicts `platinum.inference_set` for the next date with games (`--date`, `--days`); saves to `meta.game_predictions` unless `--no-save`. |
 
@@ -143,11 +144,12 @@ Thin, like BaseballModel's: all logic lives in `src/`. `NBAModel.ipynb` walks th
 nine sections — the data and feature set, the candidates on the selection seasons (table and
 chart), confirmation against Elo (per-season table, paired comparison, chart), calibration
 (summary, reliability table and curve), what the model weighs, home-court advantage by season,
-the season in progress, the upcoming games' picks, and recording the run. Parameters at the top:
+the season in progress, the upcoming games' picks, the betting backtest against the closing line,
+and recording the run. Parameters at the top:
 `RUN_CANDIDATE_SEARCH` (on; about a minute), `PREDICTION_DAYS` (1), `SAVE_PREDICTIONS` and
 `RECORD_RUN` (off). It is saved with its outputs; re-run it after the daily update.
 
-### Tests (`tests/`, 124 tests)
+### Tests (`tests/`, 135 tests)
 
 Synthetic payloads and in-memory DuckDB only: no network, no warehouse. `test_fetch_game_logs.py`
 covers payload validation, request planning, retries and idempotent loading;
@@ -157,7 +159,7 @@ the Elo updates (zero-sum, no self-sight, neutral sites, reversion, unplayed gam
 `test_team_form.py` the lag-1 windows, season resets, rest, upcoming games and that hiding a
 result changes no earlier row; `test_modeling.py` the feature-set guard, walk-forward folds,
 median fills, the candidates, the platinum allowlist and views, saved runs and the picks;
-`test_reporting.py` the notebook's tables and plots; `test_odds_api_pull.py` the odds pull's game days, hourly grid (23 and 25 instants on clock-change days), cost, request parameters, retries, resume, credit reserve and that a dry run or a missing key makes no odds request; `test_odds_api.py` the load (counts, duplicate listings, refusals that publish nothing), the matcher (roles, tiers, swapped orientation, aliases, unmapped names) and the close (last snapshot before tip-off, in-play prices never a close, outliers, home and away by the schedule, coverage gate).
+`test_reporting.py` the notebook's tables and plots; `test_odds_api_pull.py` the odds pull's game days, hourly grid (23 and 25 instants on clock-change days), cost, request parameters, retries, resume, credit reserve and that a dry run or a missing key makes no odds request; `test_odds_api.py` the load (counts, duplicate listings, refusals that publish nothing), the matcher (roles, tiers, swapped orientation, aliases, unmapped names) and the close (last snapshot before tip-off, in-play prices never a close, outliers, home and away by the schedule, coverage gate); `test_backtest.py` the betting rule (side, edge, band, settlement, ROI and its error), the bet-every-home baseline, the dropped games without a close, and choose-then-bet (a losing setting is not carried forward; the bet season never informs its setting).
 
 ## 3. Warehouse inventory
 
@@ -303,6 +305,20 @@ commands in §8.
   scores Brier 0.19956, the adopted model's walk-forward predictions (recorded run) 0.20903 and
   Elo 0.21288. Every season, the market is about 0.009 better than the model: it knows tonight's
   injuries and rest, which the model does not (§9 item 1).
+- **The betting backtest** (`python -m src.modeling.backtest`, 2026-10-26). The honest test,
+  choosing the band and edge on the season before and betting the next untouched, lost both
+  seasons it could bet: 2024-25 chose band 0.35–0.65, edge 0.10 (+1.28% on 2023-24) and returned
+  −6.09% on 167 bets (51-116; standard error 11.7); 2025-26 chose band 0.30–0.70, edge 0
+  (+0.17% on 2024-25) and returned −4.68% on 646 bets (253-393; standard error 5.1). Pooled over
+  the three seasons, every full-range edge loses 6.6–10.0%, and inside the 0.35–0.65 band every
+  edge up to 0.08 loses; the one positive row (+3.69% at edge 0.10, 458 bets, standard error 7.0)
+  is the best of twelve rows read after the fact, not evidence. Betting every home team returned
+  −7.06% (home teams won 54.9% against the market's 55.5%; with the 4.4% margin a fair market
+  gives about −4.2%). The model's bets are mostly underdogs (win rate about 38%): it shrinks
+  favourites toward 50% (§4 of the notebook's calibration), and the market's favourites are
+  right. Conclusion: as BaseballModel found, the model does not beat the closing line; it needs
+  information the market has (player availability, §9 item 1) before betting is worth testing
+  again.
 
 ## 8. Common commands
 
@@ -327,6 +343,7 @@ $PY -m src.odds.odds_api_pull                            # the pull itself (spen
 $PY -m src.odds.odds_api_load                            # pull file -> bronze and silver
 $PY -m src.odds.odds_api_match                           # events -> game_id
 $PY -m src.odds.odds_api_close                           # closing lines -> platinum.game_odds
+$PY -m src.modeling.backtest                             # value-bet backtest vs the closing line
 $PY -m src.warehouse.warehouse --list
 $PY -m src.warehouse.warehouse --check
 $PY -m src.warehouse.warehouse --validate
@@ -354,7 +371,8 @@ $PY -m ruff check src tests && $PY -m ruff format --check src tests
 6. Team identity changes over the period are not mapped (IDs are stable; names and
    abbreviations can change).
 7. Odds cover 2023-24 to 2025-26 only, moneylines only, with no opening line; 2026-27 needs a
-   new pull. No value-bet backtest yet (BaseballModel's `backtest.py`).
+   new pull. With three odds seasons, choose-then-bet has only two bet seasons, too few to
+   tell a small edge from noise either way.
 8. The NBA Cup finals have no close: the pull requests only `silver.games` days, which leave the
    finals out.
 9. The schedule leaves `isNeutral` false for 2023-24 neutral-site games (the Paris game, the
