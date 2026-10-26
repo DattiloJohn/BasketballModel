@@ -29,9 +29,11 @@ posted lineup:
 * ``missing_minutes``: their expected minutes
 * ``missing_players``: their count
 
-An upcoming game's appearances are not known yet, so every pool player counts as available
-(``missing_* = 0``): predictions assume full health until an injury-report source is added
-(README §9).
+An upcoming game's appearances are not known yet. The injury report stands in for them
+(``silver.injury_absences``, from :mod:`src.espn.injury_report`): a rotation player expected to
+miss the game (ESPN ``Out``, or out or doubtful for that game) counts as not appearing, exactly as
+in training; everyone else, questionable and probable included, counts as available. Without an
+injury report every pool player counts as available.
 
 CLI
 ---
@@ -47,7 +49,7 @@ from typing import Final
 import duckdb
 
 from src.core.config import get_logger
-from src.core.sql_helpers import SqlText, count_rows, fetch_count
+from src.core.sql_helpers import SqlText, count_rows, fetch_count, table_exists
 from src.warehouse.warehouse import connect, game_spine_sql
 from src.warehouse.warehouse_meta import (
     QualityRule,
@@ -114,8 +116,21 @@ def player_state_sql() -> SqlText:
     """
 
 
-def team_availability_sql(spine: SqlText) -> SqlText:
-    """``gold.team_availability`` for every team-game of ``spine`` (played and upcoming)."""
+def team_availability_sql(spine: SqlText, with_injuries: bool = False) -> SqlText:
+    """``gold.team_availability`` for every team-game of ``spine`` (played and upcoming).
+
+    A played game's availability is who appeared. An upcoming game's is everyone but the players
+    ``silver.injury_absences`` rules out (``with_injuries``), or everyone.
+    """
+    upcoming_available = (
+        """NOT EXISTS (
+                       SELECT 1 FROM silver.injury_absences AS i
+                       WHERE i.game_id = lt.game_id AND i.team_id = lt.team_id
+                         AND i.player_id = lt.player_id
+                   )"""
+        if with_injuries
+        else "TRUE"
+    )
     return f"""
         WITH spine AS ({spine}),
         team_games AS (
@@ -140,11 +155,11 @@ def team_availability_sql(spine: SqlText) -> SqlText:
         ),
         rotation AS (
             SELECT lt.*,
-                   NOT lt.played OR EXISTS (
+                   CASE WHEN lt.played THEN EXISTS (
                        SELECT 1 FROM bronze.nba_player_game_log AS p
                        WHERE p.game_id = lt.game_id AND p.team_id = lt.team_id
                          AND p.player_id = lt.player_id
-                   ) AS available,
+                   ) ELSE {upcoming_available} END AS available,
                    lt.exp_min / 48.0 * (lt.rating - {REPLACEMENT_GAME_SCORE}) AS value
             FROM latest AS lt
             WHERE lt.last_team_id = lt.team_id AND lt.exp_min >= {ROTATION_MINUTES}
@@ -180,6 +195,7 @@ def build_team_availability(connection: duckdb.DuckDBPyConnection) -> int:
     spine = game_spine_sql()
     if not has_upcoming:
         spine = spine.split("UNION ALL")[0]
+    with_injuries = bool(has_upcoming) and table_exists(connection, "silver", "injury_absences")
     build = TableBuild(
         table=TABLE,
         layer="gold",
@@ -188,16 +204,19 @@ def build_team_availability(connection: duckdb.DuckDBPyConnection) -> int:
             "silver.games",
             "bronze.nba_player_game_log",
             *(("silver.upcoming_games",) if has_upcoming else ()),
+            *(("silver.injury_absences",) if with_injuries else ()),
         ),
         builder=BUILDER_COMMAND,
     )
-    rows = materialize_table(connection, build, team_availability_sql(spine))
-    enforce_quality_rules(connection, TABLE, quality_rules(connection, spine))
+    rows = materialize_table(connection, build, team_availability_sql(spine, with_injuries))
+    enforce_quality_rules(connection, TABLE, quality_rules(connection, spine, with_injuries))
     return rows
 
 
-def quality_rules(connection: duckdb.DuckDBPyConnection, spine: SqlText) -> list[QualityRule]:
-    """Two rows per game, a rotation for most games, nothing missing in upcoming games."""
+def quality_rules(
+    connection: duckdb.DuckDBPyConnection, spine: SqlText, with_injuries: bool = False
+) -> list[QualityRule]:
+    """Two rows per game, a rotation for most games, and upcoming absences only from the report."""
     spine_games = fetch_count(connection, f"SELECT count(*) FROM ({spine})")
     rows = count_rows(connection, TABLE)
     played_rows = fetch_count(
@@ -209,10 +228,16 @@ def quality_rules(connection: duckdb.DuckDBPyConnection, spine: SqlText) -> list
         f"SELECT count(*) FROM {TABLE} WHERE rotation_size > 0 "
         "AND game_id IN (SELECT game_id FROM silver.games)",
     )
+    reported = (
+        "(SELECT count(DISTINCT player_id) FROM silver.injury_absences i "
+        "WHERE i.game_id = t.game_id AND i.team_id = t.team_id)"
+        if with_injuries
+        else "0"
+    )
     upcoming_missing = fetch_count(
         connection,
-        f"SELECT count(*) FROM {TABLE} WHERE missing_players > 0 "
-        "AND game_id NOT IN (SELECT game_id FROM silver.games)",
+        f"SELECT count(*) FROM {TABLE} t WHERE t.missing_players > {reported} "
+        "AND t.game_id NOT IN (SELECT game_id FROM silver.games)",
     )
     share = with_rotation / played_rows if played_rows else 0.0
     return [
@@ -227,9 +252,9 @@ def quality_rules(connection: duckdb.DuckDBPyConnection, spine: SqlText) -> list
             detail=f"{share:.3f} of played team-games have a rotation (season openers do not)",
         ),
         QualityRule(
-            check_name="upcoming_games_assume_full_health",
+            check_name="upcoming_absences_only_from_the_injury_report",
             passed=upcoming_missing == 0,
-            detail=f"{upcoming_missing} upcoming team-games with a missing player",
+            detail=f"{upcoming_missing} upcoming team-games missing more players than reported",
         ),
     ]
 

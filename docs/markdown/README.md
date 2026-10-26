@@ -12,7 +12,7 @@ row in §2 and its tables in §3.
 **Status (2026-10-26):** every layer is built. The adopted model (`availability C=0.1`, an
 Elo-anchored logistic regression with tonight's player availability) beat Elo alone and the
 earlier compact model in 7/7 selection seasons and 7/7 confirmation seasons (§7), and predicts
-upcoming games with `python -m src.modeling.predict` (assuming every rotation player plays, §9).
+upcoming games with `python -m src.modeling.predict`, using ESPN's injury report for who is out.
 It does not beat the closing line (§7, the betting backtest).
 
 ## 1. Data flow
@@ -31,7 +31,10 @@ silver.upcoming_games   the schedule's games not played yet
 gold.team_strength      Elo before each game (played and upcoming)
 gold.team_form          each team's form entering each game (played and upcoming)
 gold.team_availability  the strength of each team's available and missing rotation players
-                        (src/features/player_availability.py)
+                        (src/features/player_availability.py); for upcoming games, who is out comes
+                        from the injury report:
+ESPN injuries feed ── src/espn/fetch_injuries.py ──► bronze.espn_injury_reports (snapshots)
+                   └─ src/espn/injury_report.py  ──► silver.injury_report, silver.injury_absences
         │  src/warehouse/warehouse.py --layers platinum
         ▼
 platinum.game_features  one row per game: identifiers, Elo, home/away form and differences
@@ -59,6 +62,7 @@ The Odds API (historical moneylines, 2023-24 to 2025-26)
 | 3 | `$PY -m src.warehouse.warehouse --layers silver` | `silver.games`, `silver.team_game`, `silver.upcoming_games` |
 | 4 | `$PY -m src.features.team_strength` | `gold.team_strength` |
 | 5 | `$PY -m src.features.team_form` | `gold.team_form` |
+| 5a | `$PY -m src.espn.fetch_injuries`, then `$PY -m src.espn.injury_report` | `bronze.espn_injury_reports` (a new snapshot), `silver.injury_report`, `silver.injury_absences` |
 | 5b | `$PY -m src.features.player_availability` | `gold.team_availability` |
 | 6 | `$PY -m src.warehouse.warehouse --layers platinum` | `platinum.game_features`, the allowlist and the views |
 | 7 | `$PY -m src.warehouse.warehouse --check` and `--validate` | read-only checks |
@@ -74,7 +78,7 @@ into a copy first when changing a builder: `NBA_WAREHOUSE=/path/copy.duckdb`.
 
 ### Daily update
 
-Steps 1 (`--seasons 2026`), 2, 3, 4, 5, 5b and 6 in order, then
+Steps 1 (`--seasons 2026`), 2, 3, 4, 5, 5a, 5b and 6 in order, then
 `$PY -m src.modeling.predict`. The game logs only add new games; the schedule is replaced, so
 results, postponements and playoff games appear as they happen. `--check` names anything stale
 with the command that rebuilds it.
@@ -123,13 +127,20 @@ downstream fresh.
 | `odds_api_match.py` | Matches each event to a `game_id` against `bronze.nba_schedule` (regular season, play-in, playoffs and the NBA Cup final): teams mapped to ids by name (`TEAM_NAME_ALIASES`: the Odds API's "Los Angeles Clippers" is the NBA's "LA Clippers") and compared as an unordered pair, the event's New York date first and one day either side second, one event per game (closest start, then the agreeing orientation, then the most listings). Roles: primary, secondary (a further event of a taken game), unplayed, unmatched (with a reason). Writes `silver.odds_api_event_games`. |
 | `odds_api_close.py` | Closing moneylines (BaseballModel's rule on an hourly grid): cutoff = the scheduled tip-off; the primary event's latest snapshot before it, another event's if that is more than 90 minutes early; each book's latest row, or its last valid row within 90 minutes (`fallback`); valid = both prices American and implied probabilities summing to 1.00–1.10; usable = valid, at the game's close snapshot, within 90 minutes, and within 0.05 of the median no-vig probability of the game's books (with at least three books). Home and away by team identity. Consensus = median across usable books of the no-vig home probability and of each side's decimal odds. Writes `silver.odds_api_close_h2h`, `gold.odds_api_close_by_game` and `platinum.game_odds`. Gates: at least 99% of the covered seasons' played games have a close, one row per game and book, probabilities inside (0, 1), every usable close before the cutoff. |
 
+### ESPN (`src/espn/`)
+
+| Module | Role |
+|---|---|
+| `fetch_injuries.py` | Fetches ESPN's public NBA injuries feed (the NBA's official report refuses plain requests) into `bronze.espn_injury_reports`, one snapshot per fetch (`fetched_at`; a snapshot is stored once). Per player: ESPN's status (`Out` or `Day-To-Day`), note date, expected return date, the comment, and the designation parsed from the comment for a named game (`designation_for`: out / doubtful / questionable / probable, the one nearest a weekday mention; "did not return" and "will not return", about a game already played, give none). |
+| `injury_report.py` | Matches the latest snapshot to NBA players (`normalize_name`: no accents, punctuation or suffixes; first among players whose latest appearance was for that team, then a unique name league-wide) and decides the upcoming games each entry rules a player out of: `Out` — every game before the return date (all if none); out or doubtful for a named weekday — the team's game on the first such day on or after the note's New York date, if not yet played; out or doubtful with no weekday — the next game if within a day. Questionable and probable count as playing. Writes `silver.injury_report` and `silver.injury_absences`. |
+
 ### Features (`src/features/`)
 
 | Module | Role |
 |---|---|
 | `team_strength.py` | `gold.team_strength`: FiveThirtyEight-style NBA Elo (K 20, home advantage 80, none at a neutral site, margin-of-victory multiplier, one-quarter reversion to 1500 between seasons). One pass in game order: values are read before each game and updated after a played one; upcoming games update nothing. `--tune` sweeps the settings on 2011-2018 only. Gates: one row per game, probabilities inside (0, 1), mean rating near 1500. |
 | `team_form.py` | `gold.team_form`: SQL windows over each team's games (frames end at `1 PRECEDING`; season windows reset each season). Season-to-date games, win %, net/offensive/defensive rating, a shrunk net rating (1,000 league-average possessions added), last-10 net rating, the four factors on offence and defence, pace, last season's net rating, rest days (capped at 7), back-to-back and games in the six days before. Rates come from summed counts; possessions are the average of both teams' estimates. Gates: two rows per game, rest in range, rates inside [0, 1], season openers have no history. |
-| `player_availability.py` | `gold.team_availability`: one row per team-game (played and upcoming). Who plays is the players who appeared in the game (known at tip-off, as BaseballModel's posted lineups); how good and how much come only from earlier appearances: expected minutes (previous 10 appearances) and rating (Hollinger Game Score per 36 over the previous 82 appearances, any team, shrunk toward replacement 8.0 with 500 minutes). The pool is players whose latest appearance was for this team, this season, within 30 days; the rotation is pool players expected to play 15+ minutes, and only they count as missing (a deep-bench appearance depends on garbage time, hence on the score). Columns `rotation_size`, `available_strength` and `missing_strength` (Σ expected minutes / 48 × (rating − 8.0)), `missing_minutes`, `missing_players`. Upcoming games assume every rotation player plays. All settings fixed in advance, not tuned. Gates: two rows per game, a rotation for 98% of played team-games (all but season openers), nothing missing in upcoming games. |
+| `player_availability.py` | `gold.team_availability`: one row per team-game (played and upcoming). Who plays is the players who appeared in the game (known at tip-off, as BaseballModel's posted lineups); how good and how much come only from earlier appearances: expected minutes (previous 10 appearances) and rating (Hollinger Game Score per 36 over the previous 82 appearances, any team, shrunk toward replacement 8.0 with 500 minutes). The pool is players whose latest appearance was for this team, this season, within 30 days; the rotation is pool players expected to play 15+ minutes, and only they count as missing (a deep-bench appearance depends on garbage time, hence on the score). Columns `rotation_size`, `available_strength` and `missing_strength` (Σ expected minutes / 48 × (rating − 8.0)), `missing_minutes`, `missing_players`. For an upcoming game, the players in `silver.injury_absences` count as not appearing (everyone, if there is no report). All settings fixed in advance, not tuned. Gates: two rows per game, a rotation for 98% of played team-games (all but season openers), no upcoming team-game missing more players than the injury report names. |
 | `feature_sets.py` | Named input sets (`elo_only`, `compact`, `four_factors`, `availability`, `missing_only`, `full`) and `require_pre_game_features`, which refuses any column outside `meta.feature_columns` or any identifier. |
 
 ### Modeling (`src/modeling/`)
@@ -155,7 +166,7 @@ and recording the run. Parameters at the top:
 `RUN_CANDIDATE_SEARCH` (on; about a minute), `PREDICTION_DAYS` (1), `SAVE_PREDICTIONS` and
 `RECORD_RUN` (off). It is saved with its outputs; re-run it after the daily update.
 
-### Tests (`tests/`, 143 tests)
+### Tests (`tests/`, 158 tests)
 
 Synthetic payloads and in-memory DuckDB only: no network, no warehouse. `test_fetch_game_logs.py`
 covers payload validation, request planning, retries and idempotent loading;
@@ -165,7 +176,7 @@ the Elo updates (zero-sum, no self-sight, neutral sites, reversion, unplayed gam
 `test_team_form.py` the lag-1 windows, season resets, rest, upcoming games and that hiding a
 result changes no earlier row; `test_modeling.py` the feature-set guard, walk-forward folds,
 median fills, the candidates, the platinum allowlist and views, saved runs and the picks;
-`test_reporting.py` the notebook's tables and plots; `test_odds_api_pull.py` the odds pull's game days, hourly grid (23 and 25 instants on clock-change days), cost, request parameters, retries, resume, credit reserve and that a dry run or a missing key makes no odds request; `test_odds_api.py` the load (counts, duplicate listings, refusals that publish nothing), the matcher (roles, tiers, swapped orientation, aliases, unmapped names) and the close (last snapshot before tip-off, in-play prices never a close, outliers, home and away by the schedule, coverage gate); `test_backtest.py` the betting rule (side, edge, band, settlement, ROI and its error), the bet-every-home baseline, the dropped games without a close, and choose-then-bet (a losing setting is not carried forward; the bet season never informs its setting); `test_player_availability.py` the pool, the rotation (season openers have none; the deep bench never counts as missing), a missing star at his expected minutes, a traded player leaving the old pool, a newcomer near replacement, upcoming games assuming full health, and that tonight's minutes and box score never change the features.
+`test_reporting.py` the notebook's tables and plots; `test_odds_api_pull.py` the odds pull's game days, hourly grid (23 and 25 instants on clock-change days), cost, request parameters, retries, resume, credit reserve and that a dry run or a missing key makes no odds request; `test_odds_api.py` the load (counts, duplicate listings, refusals that publish nothing), the matcher (roles, tiers, swapped orientation, aliases, unmapped names) and the close (last snapshot before tip-off, in-play prices never a close, outliers, home and away by the schedule, coverage gate); `test_backtest.py` the betting rule (side, edge, band, settlement, ROI and its error), the bet-every-home baseline, the dropped games without a close, and choose-then-bet (a losing setting is not carried forward; the bet season never informs its setting); `test_player_availability.py` the pool, the rotation (season openers have none; the deep bench never counts as missing), a missing star at his expected minutes, a traded player leaving the old pool, a newcomer near replacement, upcoming games assuming full health without a report and counting a reported absence as not appearing, and that tonight's minutes and box score never change the features; `test_injuries.py` the designation parser (weekdays, nearest designation, past-game notes), snapshot loading, name matching (accents, suffixes, team then league, unmatched) and the games each entry covers (return dates, the named day only, notes about games already played, questionable and probable playing).
 
 ## 3. Warehouse inventory
 
@@ -179,6 +190,9 @@ median fills, the candidates, the platinum allowlist and views, saved runs and t
 | `silver.upcoming_games` | `game_id` | `warehouse --layers silver` | Counted games (regular season, play-in, playoffs) on the schedule that are not final, with both teams set and not already in `silver.games`. `neutral_site` is the schedule's `is_neutral`. |
 | `gold.team_strength` | `game_id` | `team_strength` | 21,693 games (played and upcoming). `home_elo_pre`, `away_elo_pre`, `elo_prob_home`. |
 | `gold.team_form` | `game_id, team_id` | `team_form` | 43,386 team-games (played and upcoming); the columns in §2. |
+| `bronze.espn_injury_reports` | `fetched_at, espn_team, player_name` | `fetch_injuries` | One snapshot per fetch (89 players on 2026-10-26: 62 `Out`, 27 `Day-To-Day`). |
+| `silver.injury_report` | `espn_team, player_name` | `injury_report` | The latest snapshot with `team_id`, `player_id` and `match_method` (2026-10-26: 66 team, 11 league, 12 unmatched — rookies and two-way players with no NBA appearance, who cannot be in a pool). |
+| `silver.injury_absences` | `game_id, team_id, player_id` | `injury_report` | One row per upcoming game a reported player is expected to miss, with the `reason` (`out until return`, `doubtful for monday`, …). |
 | `gold.team_availability` | `game_id, team_id` | `player_availability` | 43,386 team-games. Played games average 9.6 rotation players and 1.6 missing; the largest `missing_strength` values are end-of-season rest days and injury runs. |
 | `platinum.game_features` | `game_id` | `warehouse --layers platinum` | Identifiers, `played` (bookkeeping), `neutral_site`, `is_playoffs`, `home_/away_elo_pre`, `elo_diff`, `elo_prob_home`, `elo_logit`, and for each `gold.team_form` column `home_*`, `away_*` and `*_diff`. Gates: every played game once, Elo present. |
 | `platinum.training_set` (view) | `game_id` | same | Allowlisted columns of played games, plus `home_win`, `home_score`, `away_score`. |
@@ -239,6 +253,9 @@ sum of its players' points in every game; the third digit of `game_id` matches `
   (2026-10-26):** rebuilding `gold.team_availability` with every player row after a cutoff
   deleted left every value through the cutoff unchanged, at 8 cutoffs from 2012-02-01 to
   2026-03-01 (0 differences).
+- **The injury report touches only games not played yet.** A played game's availability is
+  always who appeared; the report stands in for that list before tip-off, with the same meaning
+  (a reported absence counts as not appearing). Nothing trained or scored reads it.
 - Closing lines are benchmarks and backtest prices, never model inputs: the odds tables feed
   neither `platinum.game_features` nor `meta.feature_columns`.
 
@@ -261,6 +278,9 @@ sum of its players' points in every game; the third digit of `game_id` matches `
 - **Moneyline outliers are judged against the median of all the game's books** (and only with at
   least three), not the other books' median as in BaseballModel: with three books and one bad
   price, the others' median would flag the good books too.
+- **Doubtful counts as out; questionable and probable as playing.** The model knows only appeared
+  or not, so the injury report is reduced to the same yes/no: doubtful players usually sit,
+  questionable ones usually play.
 - **Every game of a test season is scored**, play-in and playoffs included (BaseballModel scores
   June–September only). Early-season games are kept: Elo carries each team across seasons.
 
@@ -365,6 +385,8 @@ $PY -m src.nba.fetch_schedule --seasons 2026             # refresh the schedule
 $PY -m src.warehouse.warehouse --layers silver
 $PY -m src.features.team_strength
 $PY -m src.features.team_form
+$PY -m src.espn.fetch_injuries                           # injury report snapshot (before predicting)
+$PY -m src.espn.injury_report                            # who misses which upcoming game
 $PY -m src.features.player_availability
 $PY -m src.warehouse.warehouse --layers platinum
 $PY -m src.modeling.predict                              # the next day with games
@@ -392,12 +414,13 @@ $PY -m ruff check src tests && $PY -m ruff format --check src tests
 
 ## 9. Known gaps and technical debt
 
-1. **Upcoming games assume full health.** The model is trained on who actually played, but for a
-   game not played yet every rotation player counts as available, so a team missing a star
-   tonight is rated too high by `predict` and the notebook's picks. An injury-report source
-   (players out or doubtful, before tip-off) would close it; until then, check the injury
-   report by hand. The availability rating is simple (Game Score, no defence or on/off), and
-   its settings were fixed in advance, not tuned.
+1. **The injury report is good, not perfect.** It is ESPN's feed, not the NBA's official report;
+   designations for Day-To-Day players are read from free-text comments; it has no history, so
+   predictions made with it cannot be backtested (the model was trained and scored on who
+   actually appeared). A player out since opening night has not played this season, so he is in
+   no pool and his absence is not counted (Elo carries last season's strength). Fetch it close
+   to tip-off: lineups and late scratches change after it. The availability rating itself is
+   simple (Game Score, no defence or on/off), with settings fixed in advance, not tuned.
 2. **Home advantage drifts.** Elo's home bonus is fixed (80 points, tuned on 2011-2018) while
    the home-win rate fell from about 59% to about 55% after 2018. A season-varying home
    advantage, estimated from earlier seasons only, is the natural next candidate.

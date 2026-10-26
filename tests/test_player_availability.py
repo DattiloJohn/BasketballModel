@@ -124,6 +124,27 @@ class TestUpcoming(unittest.TestCase):
         self.assertEqual(int(row["rotation_size"].iloc[0]), 2)
         self.assertEqual(int(row["missing_players"].iloc[0]), 0)
 
+    def test_a_reported_absence_counts_as_not_appearing(self) -> None:
+        connection = _league([row for game in ("001", "003") for row in _regulars(game)])
+        connection.execute("""
+            CREATE OR REPLACE TABLE silver.upcoming_games AS
+            SELECT '009' AS game_id, DATE '2024-11-09' AS game_date, TIMESTAMP '2024-11-10 00:00'
+                   AS tipoff_utc, CAST(2024 AS SMALLINT) AS season, 'Regular Season' AS season_type,
+                   1610612737 AS home_team_id, 1610612738 AS away_team_id, 'T37' AS home_team,
+                   'T38' AS away_team, FALSE AS neutral_site
+        """)
+        connection.execute(
+            "CREATE TABLE silver.injury_absences AS SELECT '009' AS game_id, "
+            "CAST(1610612737 AS BIGINT) AS team_id, CAST(1 AS BIGINT) AS player_id"
+        )
+        sql = pa.team_availability_sql(warehouse.game_spine_sql(), with_injuries=True)
+        frame = connection.execute(sql).df()
+        row = frame[(frame["game_id"] == "009") & (frame["team_id"] == A)]
+        self.assertEqual(int(row["missing_players"].iloc[0]), 1)
+        self.assertEqual(float(row["missing_minutes"].iloc[0]), 36.0)
+        played = frame[(frame["game_id"] == "003") & (frame["team_id"] == A)]
+        self.assertEqual(int(played["missing_players"].iloc[0]), 0)
+
 
 if __name__ == "__main__":
     unittest.main()

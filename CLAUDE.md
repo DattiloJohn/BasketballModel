@@ -5,7 +5,8 @@ on BaseballModel's structure. Models are judged by **Brier score** under season-
 walk-forward validation: chosen on 2012-2018, confirmed on 2019-2025. The adopted model
 (`win_model.ADOPTED_MODEL`, an Elo-anchored logistic regression with tonight's player
 availability) beats Elo alone in 7/7 seasons of each; `python -m src.modeling.predict` predicts
-the upcoming games, assuming every rotation player plays (no injury feed yet).
+the upcoming games, with ESPN's injury report standing in for who appears (run
+`src.espn.fetch_injuries` and `src.espn.injury_report` before predicting).
 
 **Full documentation is in `docs/markdown/README.md`.** Read the relevant section before working
 on a module: §1 data flow and build order, §2 modules, §3 warehouse inventory, §4 leakage rules,
