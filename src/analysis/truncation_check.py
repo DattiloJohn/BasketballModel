@@ -1,0 +1,160 @@
+"""Leakage check: rebuild the gold tables with every later result hidden; nothing earlier may move.
+
+For each cutoff date, an in-memory copy of the warehouse is made in which every game after the
+cutoff becomes a game not played yet: it moves from ``silver.games`` to ``silver.upcoming_games``
+(no score), and its box scores (``silver.team_game``) and player rows
+(``bronze.nba_player_game_log``) are removed. The gold tables are rebuilt there with their own
+builders and compared with the live warehouse tables, cell by cell:
+
+* tables built only from earlier results must match through the day after the cutoff (a game on
+  that day sees only results up to the cutoff);
+* ``gold.team_availability`` uses who appeared in the game itself, so it must match through the
+  cutoff.
+
+Read-only for the warehouse (the rebuilds happen in memory). Any difference is a leak.
+
+    python -m src.analysis.truncation_check
+    python -m src.analysis.truncation_check --cutoffs 2015-01-10 2024-03-01 --tables gold.team_schedule
+"""
+
+from __future__ import annotations
+
+import argparse
+import sys
+from collections.abc import Callable, Sequence
+from datetime import date, timedelta
+from typing import Final
+
+import duckdb
+import numpy as np
+import pandas as pd
+
+from src.core.config import get_settings
+from src.features import (
+    game_context,
+    player_availability,
+    schedule_context,
+    standings,
+    strength_variants,
+    team_form,
+    team_strength,
+)
+
+Builder = Callable[[duckdb.DuckDBPyConnection], int]
+
+BUILDERS: Final[dict[str, tuple[Builder, int]]] = {
+    "gold.team_strength": (team_strength.build_team_strength, 1),
+    "gold.team_form": (team_form.build_team_form, 1),
+    "gold.team_availability": (player_availability.build_team_availability, 0),
+    "gold.team_schedule": (schedule_context.build_team_schedule, 1),
+    "gold.team_strength_variants": (strength_variants.build_strength_variants, 1),
+    "gold.team_standings": (standings.build_standings, 1),
+    "gold.game_context": (game_context.build_game_context, 1),
+}
+"""Table -> (builder, days after the cutoff that must still match), in build order."""
+DEFAULT_CUTOFFS: Final[tuple[str, ...]] = (
+    "2012-02-01", "2014-03-15", "2016-12-20", "2019-04-10", "2020-08-05", "2022-01-15",
+    "2024-05-01", "2026-02-10",
+)  # fmt: skip
+COPIED: Final[tuple[str, ...]] = (
+    "silver.games", "silver.team_game", "silver.upcoming_games", "bronze.nba_player_game_log",
+    "bronze.nba_team_game_log", "bronze.nba_schedule",
+)  # fmt: skip
+
+
+def truncated_copy(cutoff: date) -> duckdb.DuckDBPyConnection:
+    """An in-memory warehouse in which no game after ``cutoff`` has been played."""
+    connection = duckdb.connect()
+    path = get_settings().paths.warehouse_path
+    connection.execute(f"ATTACH '{path}' AS wh (READ_ONLY)")
+    for schema in ("bronze", "silver", "gold", "platinum", "meta"):
+        connection.execute(f"CREATE SCHEMA {schema}")
+    for table in COPIED:
+        connection.execute(f"CREATE TABLE {table} AS SELECT * FROM wh.{table}")
+    after = f"(SELECT game_id FROM silver.games WHERE game_date > DATE '{cutoff}')"
+    connection.execute(f"""
+        INSERT INTO silver.upcoming_games
+        SELECT game_id, game_date, NULL, season, season_type, home_team_id, away_team_id,
+               home_team, away_team, neutral_site
+        FROM silver.games WHERE game_date > DATE '{cutoff}'
+    """)
+    for table in ("silver.team_game", "bronze.nba_player_game_log"):
+        connection.execute(f"DELETE FROM {table} WHERE game_id IN {after}")
+    connection.execute(f"DELETE FROM silver.games WHERE game_date > DATE '{cutoff}'")
+    connection.execute("DETACH wh")
+    return connection
+
+
+def differing_cells(live: pd.DataFrame, rebuilt: pd.DataFrame, through: date) -> int:
+    """Cells that differ between the two versions on rows dated on or before ``through``."""
+    keys = [column for column in ("game_id", "team_id") if column in live.columns]
+    if "game_date" not in live.columns:
+        dates = live[["game_id"]].assign(game_date=live["game_id"].map(_GAME_DATES))
+        live = live.assign(game_date=dates["game_date"])
+    live = live[pd.to_datetime(live["game_date"]).dt.date <= through]
+    merged = live.merge(rebuilt, on=keys, how="left", suffixes=("", "__cut"))
+    bad = 0
+    for column in rebuilt.columns:
+        if column in keys or column == "game_date" or f"{column}__cut" not in merged:
+            continue
+        a, b = merged[column], merged[f"{column}__cut"]
+        if pd.api.types.is_numeric_dtype(a) and pd.api.types.is_numeric_dtype(b):
+            same = np.isclose(a.astype(float), b.astype(float), equal_nan=True, atol=1e-9)
+        else:
+            same = (a.astype(str) == b.astype(str)).to_numpy()
+        bad += int((~same).sum())
+    return bad
+
+
+_GAME_DATES: dict[str, date] = {}
+
+
+def run(cutoffs: Sequence[date], tables: Sequence[str]) -> int:
+    """Check every table at every cutoff; print one line each and return the number of leaks."""
+    live = duckdb.connect(str(get_settings().paths.warehouse_path), read_only=True)
+    _GAME_DATES.update(
+        {
+            str(g): d
+            for g, d in live.execute("SELECT game_id, game_date FROM silver.games").fetchall()
+        }
+    )
+    _GAME_DATES.update(
+        {
+            str(g): d
+            for g, d in live.execute(
+                "SELECT game_id, game_date FROM silver.upcoming_games"
+            ).fetchall()
+        }
+    )
+    leaks = 0
+    for cutoff in cutoffs:
+        copy = truncated_copy(cutoff)
+        for table, (builder, horizon) in BUILDERS.items():
+            builder(copy)  # every table is rebuilt in order: later ones read earlier ones
+            if table not in tables:
+                continue
+            bad = differing_cells(
+                live.execute(f"SELECT * FROM {table}").df(),
+                copy.execute(f"SELECT * FROM {table}").df(),
+                cutoff + timedelta(days=horizon),
+            )
+            leaks += int(bad > 0)
+            print(f"{cutoff}  {table:32} through +{horizon} day: {bad} differing cells", flush=True)
+        copy.close()
+    live.close()
+    return leaks
+
+
+def main(argv: list[str] | None = None) -> int:
+    """Run the check; exit 1 on any leak."""
+    parser = argparse.ArgumentParser(description="Truncation leakage check for the gold tables")
+    parser.add_argument("--cutoffs", nargs="+", default=list(DEFAULT_CUTOFFS))
+    parser.add_argument("--tables", nargs="+", default=list(BUILDERS), choices=list(BUILDERS))
+    arguments = parser.parse_args(argv)
+    leaks = run([date.fromisoformat(day) for day in arguments.cutoffs], arguments.tables)
+    print("PASS: no leaks" if leaks == 0 else f"FAIL: {leaks} table-cutoffs differ")
+    return 1 if leaks else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

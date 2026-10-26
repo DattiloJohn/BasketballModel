@@ -37,6 +37,7 @@ import pandas as pd
 from pydantic import BaseModel, ConfigDict
 
 from src.features.feature_sets import (
+    FAMILY_COLUMNS,
     FeatureSet,
     FeatureSetName,
     build_feature_set,
@@ -53,6 +54,7 @@ from src.modeling.run_models import (
 )
 from src.warehouse.warehouse import connect
 
+FAMILY_INVERSE_REGULARIZATION: Final[tuple[float, ...]] = (0.01, 0.1, 1.0)
 FIRST_TRAINING_SEASON: Final[int] = 2011
 """2010-11 is Elo's burn-in (every team starts at the mean), so it is never trained on."""
 SELECTION_SEASONS: Final[tuple[int, ...]] = tuple(range(2012, 2019))
@@ -121,9 +123,27 @@ CANDIDATES: Final[tuple[Candidate, ...]] = (
         feature_set="missing_only",
         inverse_regularization=0.1,
     ),
+    # the 12 research-report families on top of the adopted availability model, registered
+    # 2026-10-26 before any was scored (src.modeling.model_experiments runs them)
+    *(
+        Candidate(
+            name=f"availability+{family} C={c}",
+            kind="logistic",
+            feature_set=f"availability+{family}",
+            inverse_regularization=c,
+        )
+        for family in FAMILY_COLUMNS
+        for c in FAMILY_INVERSE_REGULARIZATION
+    ),
+    Candidate(
+        name="lightgbm availability+all families",
+        kind="lightgbm",
+        feature_set="availability+" + "+".join(FAMILY_COLUMNS),
+    ),
 )
 """The first nine were registered 2026-10-26 before any was scored; the four availability
-candidates were registered later that day, before they were scored."""
+candidates later that day, before they were scored; then the 37 family candidates, before any of
+them was scored."""
 
 ADOPTED_MODEL: Final[str] = "availability C=0.1"
 """The adopted model (README §7). ``--confirm``, the backtest and the predictions use it.

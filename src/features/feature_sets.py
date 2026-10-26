@@ -26,14 +26,17 @@ outside ``meta.feature_columns``, the allowlist the platinum build derives from 
 from __future__ import annotations
 
 from collections.abc import Iterable, Sequence
-from typing import Final, Literal
+from typing import Final, TypeAlias
 
 import duckdb
 from pydantic import BaseModel, ConfigDict
 
-FeatureSetName = Literal[
-    "elo_only", "compact", "four_factors", "availability", "missing_only", "full"
-]
+FeatureSetName: TypeAlias = str
+"""A base set (:data:`BASE_SETS`), optionally followed by ``+family`` for each family added, e.g.
+``availability+schedule+travel``."""
+BASE_SETS: Final[tuple[str, ...]] = (
+    "elo_only", "compact", "four_factors", "availability", "missing_only", "full",
+)  # fmt: skip
 
 COMPACT_COLUMNS: Final[tuple[str, ...]] = (
     "elo_logit",
@@ -63,6 +66,66 @@ AVAILABILITY_COLUMNS: Final[tuple[str, ...]] = (
     "missing_strength_diff",
     "missing_minutes_diff",
 )
+FAMILY_COLUMNS: Final[dict[str, tuple[str, ...]]] = {
+    # research report "100 potential datapoints 2026-10-26": registered before any was scored.
+    # Team values enter as home − away differences; a value that only matters for one side, or is
+    # the same for both (the venue), enters per side or as a game-level column.
+    "schedule": (
+        "three_in_four_diff", "four_in_six_diff", "games_last_14_days_diff", "road_trip_game_diff",
+        "home_stand_game_diff", "season_game_number_diff", "after_long_break_diff",
+        "b2b_with_travel_diff", "ot_minutes_last_3_diff", "season_end_stretch_diff",
+    ),
+    "travel": (
+        "travel_miles_diff", "travel_miles_7d_diff", "tz_shift_diff", "body_clock_tip_hour_diff",
+        "home_venue_altitude_ft", "altitude_change_ft_diff", "road_trip_cities_diff",
+        "home_after_long_trip_diff", "home_team_home_edge", "league_home_rate_prior",
+    ),
+    "strength": (
+        "elo_logit_hfa", "elo_change_10_diff", "marcel_net_rating_diff", "blended_net_rating_diff",
+        "srs_diff", "srs_off_diff", "srs_def_diff", "sos_elo_diff",
+    ),
+    "form": (
+        "net_rating_r5_diff", "net_rating_r20_diff", "streak_diff", "margin_sd_diff",
+        "close_game_win_pct_diff", "pythag_luck_diff", "net_rating_trend_diff",
+        "blowout_win_share_diff",
+    ),
+    "style": (
+        "pie_diff", "ts_pct_diff", "opp_ts_pct_diff", "ast_pct_diff", "ast_to_diff",
+        "pct_pts_paint_diff", "opp_pts_paint_diff", "pts_fb_diff", "opp_pts_fb_diff",
+        "pts_2nd_chance_diff", "pts_off_tov_diff", "opp_pts_off_tov_diff", "pct_fga_3pt_diff",
+        "opp_fg3a_rate_diff", "opp_fg3_pct_diff", "pct_uast_fgm_diff",
+    ),
+    "luck": (
+        "fg3_pct_above_league_diff", "opp_fg3_pct_above_league_diff", "ft_pct_diff",
+        "fg3_pct_trend_diff", "efg_luck_diff",
+    ),
+    "roster": (
+        "star_missing_diff", "top2_missing_strength_diff", "star_rating_diff",
+        "top3_available_strength_diff", "bench_strength_diff", "starters_strength_diff",
+        "available_onoff_strength_diff", "available_usage_ortg_diff", "minutes_continuity_diff",
+        "new_player_minutes_diff", "rookie_minutes_diff", "rotation_age_diff",
+        "rotation_height_diff", "returning_strength_diff",
+    ),
+    "fatigue": (
+        "starters_minutes_last_diff", "starters_minutes_3d_diff", "heavy_minute_players_diff",
+        "star_b2b_minutes_diff", "rotation_ot_minutes_diff",
+    ),
+    "matchup": (
+        "pace_product", "home_3pt_matchup", "away_3pt_matchup", "oreb_matchup", "tov_matchup",
+        "paint_matchup", "h2h_margin_season", "h2h_margin_prior", "revenge_home", "revenge_away",
+        "division_game", "conference_game", "both_b2b",
+    ),
+    "standings": (
+        "games_back_playoffs_diff", "conference_rank_diff", "home_clinched", "away_clinched",
+        "home_eliminated", "away_eliminated", "home_tank_mode", "away_tank_mode",
+        "games_remaining_diff", "play_in_race_diff", "series_game", "series_lead",
+        "elimination_game",
+    ),
+    "splits": ("venue_split_net_rating_diff", "home_road_gap_diff"),
+    "environment": ("league_ortg_30d", "rotation_experience_diff", "last_margin_diff"),
+}  # fmt: skip
+"""The 12 families of the research report, by name."""
+
 IDENTIFIER_COLUMNS: Final[frozenset[str]] = frozenset(
     {
         "game_id",
@@ -114,11 +177,33 @@ def require_pre_game_features(feature_set: FeatureSet, allowed_columns: Iterable
         raise FeatureLeakageError(f"{feature_set.name} uses identifiers as inputs: {identifiers}")
 
 
+class UnknownFeatureSetError(ValueError):
+    """Raised for a set name that is neither a base set nor a base set plus known families."""
+
+
 def build_feature_set(name: FeatureSetName, allowed_columns: Sequence[str]) -> FeatureSet:
     """The named set; ``full`` is every allowlisted column that is not an identifier.
 
+    ``base+family+…`` is the base set followed by each family's columns (duplicates kept once).
     ``allowed_columns`` is the allowlist in table order, so ``full`` keeps that order.
+
+    Raises:
+        UnknownFeatureSetError: For an unknown base set or family.
+        FeatureLeakageError: If a column is not on the allowlist (a family not built yet).
     """
+    base, *families = name.split("+")
+    if base not in BASE_SETS or any(family not in FAMILY_COLUMNS for family in families):
+        raise UnknownFeatureSetError(f"unknown feature set {name!r}")
+    base_columns = _base_columns(base, allowed_columns)
+    columns = tuple(
+        dict.fromkeys([*base_columns, *(c for family in families for c in FAMILY_COLUMNS[family])])
+    )
+    feature_set = FeatureSet(name=name, columns=columns)
+    require_pre_game_features(feature_set, allowed_columns)
+    return feature_set
+
+
+def _base_columns(name: str, allowed_columns: Sequence[str]) -> tuple[str, ...]:
     if name == "elo_only":
         columns: tuple[str, ...] = ("elo_logit",)
     elif name == "compact":
@@ -131,6 +216,4 @@ def build_feature_set(name: FeatureSetName, allowed_columns: Sequence[str]) -> F
         columns = (*COMPACT_COLUMNS, "missing_strength_diff")
     else:
         columns = tuple(column for column in allowed_columns if column not in IDENTIFIER_COLUMNS)
-    feature_set = FeatureSet(name=name, columns=columns)
-    require_pre_game_features(feature_set, allowed_columns)
-    return feature_set
+    return columns

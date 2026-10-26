@@ -452,10 +452,20 @@ def build_silver(connection: duckdb.DuckDBPyConnection, run_id: int) -> None:
 # PLATINUM — model-ready features, pre-game information only
 # ---------------------------------------------------------------------------
 PLATINUM_UPSTREAMS: Final[tuple[str, ...]] = ("silver.games", "gold.team_strength")
-TEAM_FEATURE_TABLES: Final[tuple[str, ...]] = ("gold.team_form", "gold.team_availability")
+TEAM_FEATURE_TABLES: Final[tuple[str, ...]] = (
+    "gold.team_form",
+    "gold.team_availability",
+    "gold.team_schedule",
+    "gold.team_strength_variants",
+    "gold.team_standings",
+    "gold.team_style",
+    "gold.team_roster_detail",
+)
 """Team-grain gold tables (one row per team per game) whose numeric columns enter
 ``platinum.game_features`` as ``home_*``, ``away_*`` and ``*_diff``. ``gold.team_form`` is
 required; a later table is joined when it has been built."""
+GAME_FEATURE_TABLES: Final[tuple[str, ...]] = ("gold.game_context",)
+"""Game-grain gold tables (one row per game) whose numeric columns enter as they are."""
 SAFE_ID_COLUMNS: Final[tuple[str, ...]] = (
     "game_id",
     "game_date",
@@ -475,10 +485,12 @@ NUMERIC_TYPES: Final[tuple[str, ...]] = (
 )  # fmt: skip
 
 
-def team_feature_columns(connection: duckdb.DuckDBPyConnection) -> dict[str, list[str]]:
-    """Each built team-grain table's numeric non-key columns, in table order."""
+def team_feature_columns(
+    connection: duckdb.DuckDBPyConnection, tables: Sequence[str] = TEAM_FEATURE_TABLES
+) -> dict[str, list[str]]:
+    """Each built table's numeric non-key columns, in table order (tables not built are skipped)."""
     columns: dict[str, list[str]] = {}
-    for table in TEAM_FEATURE_TABLES:
+    for table in tables:
         schema, name = table.split(".")
         if not table_exists(connection, schema, name):
             continue
@@ -491,8 +503,15 @@ def team_feature_columns(connection: duckdb.DuckDBPyConnection) -> dict[str, lis
     return columns
 
 
-def game_features_select(table_columns: Mapping[str, Sequence[str]], has_upcoming: bool) -> SqlText:
-    """One row per game: identifiers, Elo, and each team table's columns per side and differenced."""
+def game_features_select(
+    table_columns: Mapping[str, Sequence[str]],
+    has_upcoming: bool,
+    game_columns: Mapping[str, Sequence[str]] | None = None,
+) -> SqlText:
+    """One row per game: identifiers, Elo, and the gold tables' columns.
+
+    Each team table's columns enter per side and differenced; each game table's as they are.
+    """
     sides: list[str] = []
     joins: list[str] = []
     for position, (table, columns) in enumerate(table_columns.items()):
@@ -508,6 +527,10 @@ def game_features_select(table_columns: Mapping[str, Sequence[str]], has_upcomin
             f"{home}.{column} - {away}.{column} AS {column}_diff"
             for column in columns
         )
+    for position, (table, columns) in enumerate((game_columns or {}).items()):
+        alias = f"g{position}"
+        joins.append(f"LEFT JOIN {table} AS {alias} ON {alias}.game_id = s.game_id")
+        sides.extend(f"{alias}.{column}" for column in columns)
     selected = ",\n               ".join(sides)
     joined = "\n        ".join(joins)
     spine = game_spine_sql()
@@ -581,12 +604,13 @@ def build_platinum(connection: duckdb.DuckDBPyConnection, run_id: int) -> None:
     """
     logger.info("\nPLATINUM (model-ready, pre-game only)")
     table_columns = team_feature_columns(connection)
+    game_columns = team_feature_columns(connection, GAME_FEATURE_TABLES)
     has_upcoming = table_exists(connection, "silver", "upcoming_games")
 
     def create() -> None:
         connection.execute(
             "CREATE OR REPLACE TABLE platinum.game_features AS "
-            + game_features_select(table_columns, has_upcoming)
+            + game_features_select(table_columns, has_upcoming, game_columns)
         )
         enforce_quality_rules(
             connection, "platinum.game_features", platinum_quality_rules(connection)
@@ -595,6 +619,7 @@ def build_platinum(connection: duckdb.DuckDBPyConnection, run_id: int) -> None:
     upstreams = [
         *PLATINUM_UPSTREAMS,
         *table_columns,
+        *game_columns,
         *(["silver.upcoming_games"] if has_upcoming else []),
     ]
     build = TableBuild(
@@ -675,6 +700,10 @@ WAREHOUSE_CONTRACTS: Final[tuple[TableContract, ...]] = (
     _contract("gold.team_strength", "game_id"),
     _contract("gold.team_form", "game_id, team_id"),
     _contract("gold.team_availability", "game_id, team_id"),
+    _contract("gold.team_schedule", "game_id, team_id"),
+    _contract("gold.team_strength_variants", "game_id, team_id"),
+    _contract("gold.team_standings", "game_id, team_id"),
+    _contract("gold.game_context", "game_id"),
     _contract("bronze.espn_injury_reports", "fetched_at, espn_team, player_name"),
     _contract("silver.injury_report", "espn_team, player_name"),
     _contract("silver.injury_absences", "game_id, team_id, player_id"),

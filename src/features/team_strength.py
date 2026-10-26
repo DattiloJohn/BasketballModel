@@ -22,6 +22,7 @@ from __future__ import annotations
 import argparse
 import itertools
 import sys
+from collections.abc import Mapping
 from typing import Final
 
 import duckdb
@@ -102,15 +103,21 @@ def _reverted_to_mean(ratings: dict[int, float], settings: EloSettings) -> dict[
     }
 
 
-def elo_ratings(games: pd.DataFrame, settings: EloSettings = ELO) -> pd.DataFrame:
+def elo_ratings(
+    games: pd.DataFrame,
+    settings: EloSettings = ELO,
+    home_advantage_by_season: Mapping[int, float] | None = None,
+) -> pd.DataFrame:
     """Pre-game Elo and home-win probability for every game, in the frame's order.
 
     ``games`` must be in game order and carry ``season``, ``home_team_id``, ``away_team_id``,
     ``neutral_site``, ``home_score``, ``away_score`` and ``played``. Before each game the stored
     ratings are read; after a played game they are updated. An unplayed game updates nothing.
+    ``home_advantage_by_season`` replaces ``settings.home_advantage`` in the seasons it lists.
     """
     ratings: dict[int, float] = {}
     season: int | None = None
+    home_advantage = settings.home_advantage
     output = np.empty((len(games), 3))
     rows = zip(
         games["season"], games["home_team_id"], games["away_team_id"], games["neutral_site"],
@@ -120,9 +127,10 @@ def elo_ratings(games: pd.DataFrame, settings: EloSettings = ELO) -> pd.DataFram
         if game_season != season:
             season = int(game_season)
             ratings = _reverted_to_mean(ratings, settings)
+            home_advantage = (home_advantage_by_season or {}).get(season, settings.home_advantage)
         home_rating = ratings.setdefault(int(home), settings.mean_rating)
         away_rating = ratings.setdefault(int(away), settings.mean_rating)
-        gap = home_rating - away_rating + (0.0 if neutral else settings.home_advantage)
+        gap = home_rating - away_rating + (0.0 if neutral else home_advantage)
         home_probability = 1 / (1 + 10 ** (-gap / 400))
         output[position] = (home_rating, away_rating, home_probability)
         if not played:
