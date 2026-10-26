@@ -31,6 +31,9 @@ on a module: §1 data flow and build order, §2 modules, §3 warehouse inventory
 - Gold builders compute played and upcoming games in one pass over the game spine
   (`warehouse.game_spine_sql`), so an upcoming game gets the features a played one did.
 - 2010-11 is Elo's burn-in: never trained on or scored.
+- `src/odds/`: the Odds API moneyline pull (spends credits; run by hand with `ODDS_API_KEY`),
+  then load → match → close into `platinum.game_odds` (2023-24 to 2025-26). The closing line is a
+  benchmark only: it beats the model (Brier 0.1996 vs 0.2090).
 - Data comes from stats.nba.com through the `nba_api` package. Seasons are named by their start
   year (`2024` = 2024-25). `game_id` is text (ten digits with leading zeros).
 - 2019-20 (COVID suspension and bubble) and 2020-21 (72 games) are short seasons; decide how to

@@ -652,6 +652,15 @@ WAREHOUSE_CONTRACTS: Final[tuple[TableContract, ...]] = (
     _contract("gold.team_strength", "game_id"),
     _contract("gold.team_form", "game_id, team_id"),
     _contract("platinum.game_features", "game_id"),
+    _contract("bronze.odds_api_snapshots", "requested_ts"),
+    _contract("silver.odds_api_events", "requested_ts, event_id, copy_no"),
+    _contract(
+        "silver.odds_api_h2h_prices", "requested_ts, event_id, copy_no, bookmaker_key, outcome_side"
+    ),
+    _contract("silver.odds_api_event_games", "event_id"),
+    _contract("silver.odds_api_close_h2h", "game_id, bookmaker_key"),
+    _contract("gold.odds_api_close_by_game", "game_id"),
+    _contract("platinum.game_odds", "game_id"),
     TableContract(table="platinum.training_set", kind="view"),
     TableContract(table="platinum.inference_set", kind="view"),
 )

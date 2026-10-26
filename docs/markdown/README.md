@@ -37,9 +37,13 @@ platinum.inference_set  upcoming games (view)
         ▼
 meta.model_runs …       saved walk-forward runs;  meta.game_predictions  saved predictions
 
-The Odds API (historical, credits)
-  src/odds/odds_api_pull.py ──► data/raw/odds_api/nba_h2h_moneyline_2023_2025.jsonl (raw file only;
-                                hourly moneyline snapshots on silver.games' game days)
+The Odds API (historical moneylines, 2023-24 to 2025-26)
+  src/odds/odds_api_pull.py  ──► data/raw/odds_api/nba_h2h_moneyline_2023_2025.jsonl (spends credits)
+  src/odds/odds_api_load.py  ──► bronze.odds_api_snapshots, silver.odds_api_events,
+                                 silver.odds_api_h2h_prices
+  src/odds/odds_api_match.py ──► silver.odds_api_event_games   (event -> game_id, by bronze.nba_schedule)
+  src/odds/odds_api_close.py ──► silver.odds_api_close_h2h → gold.odds_api_close_by_game
+                                 → platinum.game_odds   (benchmarks only, never model inputs)
 ```
 
 ### Build order (runbook)
@@ -53,6 +57,12 @@ The Odds API (historical, credits)
 | 5 | `$PY -m src.features.team_form` | `gold.team_form` |
 | 6 | `$PY -m src.warehouse.warehouse --layers platinum` | `platinum.game_features`, the allowlist and the views |
 | 7 | `$PY -m src.warehouse.warehouse --check` and `--validate` | read-only checks |
+
+The odds, after a pull (and after step 2 for every season the pull covers, since matching reads
+the schedule): `$PY -m src.nba.fetch_schedule --seasons 2023 2024 2025 2026`, then
+`$PY -m src.odds.odds_api_load`, `$PY -m src.odds.odds_api_match` and
+`$PY -m src.odds.odds_api_close`. None spends credits; the load rebuilds its tables from the file
+(about 15 seconds).
 
 Each build takes about a second; quality gates run on every build and a failure stops it. Build
 into a copy first when changing a builder: `NBA_WAREHOUSE=/path/copy.duckdb`.
@@ -103,7 +113,10 @@ downstream fresh.
 
 | Module | Role |
 |---|---|
-| `odds_api_pull.py` | Pulls historical moneyline odds from The Odds API (`basketball_nba`, market `h2h`) at seven US books (DraftKings, FanDuel, BetMGM, Caesars, BetRivers, Fanatics, Hard Rock: one region, 10 credits a request), one snapshot every hour of the New York day on every game day in `silver.games` for `--seasons` (default 2023-24 to 2025-26: 631 game days, 15,144 requests, 151,440 credits; the NBA Cup finals and All-Star games are not in `silver.games`, so their days are skipped). Writes `data/raw/odds_api/nba_h2h_moneyline_2023_2025.jsonl`, one `{requested, remaining, snapshot}` record per hour. Spends credits and is run by hand with `ODDS_API_KEY` set in the terminal; `--dry-run` prints the cost. Resumable, with a credit reserve (`--reserve`, default 1,000) and a bounded number of requests in flight. Not loaded into the warehouse yet. Moved from BaseballModel on 2026-10-26. |
+| `odds_api_pull.py` | Pulls historical moneyline odds from The Odds API (`basketball_nba`, market `h2h`) at seven US books (DraftKings, FanDuel, BetMGM, Caesars, BetRivers, Fanatics, Hard Rock: one region, 10 credits a request), one snapshot every hour of the New York day on every game day in `silver.games` for `--seasons` (default 2023-24 to 2025-26: 631 game days, 15,144 requests, 151,440 credits; the NBA Cup finals and All-Star games are not in `silver.games`, so their days are skipped). Writes `data/raw/odds_api/nba_h2h_moneyline_2023_2025.jsonl`, one `{requested, remaining, snapshot}` record per hour. Spends credits and is run by hand with `ODDS_API_KEY` set in the terminal; `--dry-run` prints the cost. Resumable, with a credit reserve (`--reserve`, default 1,000) and a bounded number of requests in flight. Moved from BaseballModel on 2026-10-26. |
+| `odds_api_load.py` | Loads the pull file into `bronze.odds_api_snapshots` (one row per instant, snapshot JSON as text), `silver.odds_api_events` (one row per event listing) and `silver.odds_api_h2h_prices` (one row per instant, listing, book and outcome; `outcome_side` home/away by the feed's names). A listing repeated in one snapshot is kept, numbered by `copy_no`. Rebuilt from the file on every run. Staging checks refuse a duplicate key, a missing or non-American price, an outcome naming neither team, a book without one home and one away outcome, or listing counts that disagree with the snapshots; nothing is published then. |
+| `odds_api_match.py` | Matches each event to a `game_id` against `bronze.nba_schedule` (regular season, play-in, playoffs and the NBA Cup final): teams mapped to ids by name (`TEAM_NAME_ALIASES`: the Odds API's "Los Angeles Clippers" is the NBA's "LA Clippers") and compared as an unordered pair, the event's New York date first and one day either side second, one event per game (closest start, then the agreeing orientation, then the most listings). Roles: primary, secondary (a further event of a taken game), unplayed, unmatched (with a reason). Writes `silver.odds_api_event_games`. |
+| `odds_api_close.py` | Closing moneylines (BaseballModel's rule on an hourly grid): cutoff = the scheduled tip-off; the primary event's latest snapshot before it, another event's if that is more than 90 minutes early; each book's latest row, or its last valid row within 90 minutes (`fallback`); valid = both prices American and implied probabilities summing to 1.00–1.10; usable = valid, at the game's close snapshot, within 90 minutes, and within 0.05 of the median no-vig probability of the game's books (with at least three books). Home and away by team identity. Consensus = median across usable books of the no-vig home probability and of each side's decimal odds. Writes `silver.odds_api_close_h2h`, `gold.odds_api_close_by_game` and `platinum.game_odds`. Gates: at least 99% of the covered seasons' played games have a close, one row per game and book, probabilities inside (0, 1), every usable close before the cutoff. |
 
 ### Features (`src/features/`)
 
@@ -134,7 +147,7 @@ the season in progress, the upcoming games' picks, and recording the run. Parame
 `RUN_CANDIDATE_SEARCH` (on; about a minute), `PREDICTION_DAYS` (1), `SAVE_PREDICTIONS` and
 `RECORD_RUN` (off). It is saved with its outputs; re-run it after the daily update.
 
-### Tests (`tests/`, 113 tests)
+### Tests (`tests/`, 124 tests)
 
 Synthetic payloads and in-memory DuckDB only: no network, no warehouse. `test_fetch_game_logs.py`
 covers payload validation, request planning, retries and idempotent loading;
@@ -144,7 +157,7 @@ the Elo updates (zero-sum, no self-sight, neutral sites, reversion, unplayed gam
 `test_team_form.py` the lag-1 windows, season resets, rest, upcoming games and that hiding a
 result changes no earlier row; `test_modeling.py` the feature-set guard, walk-forward folds,
 median fills, the candidates, the platinum allowlist and views, saved runs and the picks;
-`test_reporting.py` the notebook's tables and plots; `test_odds_api_pull.py` the odds pull's game days, hourly grid (23 and 25 instants on clock-change days), cost, request parameters, retries, resume, credit reserve and that a dry run or a missing key makes no odds request.
+`test_reporting.py` the notebook's tables and plots; `test_odds_api_pull.py` the odds pull's game days, hourly grid (23 and 25 instants on clock-change days), cost, request parameters, retries, resume, credit reserve and that a dry run or a missing key makes no odds request; `test_odds_api.py` the load (counts, duplicate listings, refusals that publish nothing), the matcher (roles, tiers, swapped orientation, aliases, unmapped names) and the close (last snapshot before tip-off, in-play prices never a close, outliers, home and away by the schedule, coverage gate).
 
 ## 3. Warehouse inventory
 
@@ -163,6 +176,13 @@ median fills, the candidates, the platinum allowlist and views, saved runs and t
 | `platinum.inference_set` (view) | `game_id` | same | Allowlisted columns of upcoming games. |
 | `meta.feature_columns` | `column_name` | same | The pre-tip-off allowlist (75 columns): identifiers plus every column the gold builders create; never `played`, scores or results. |
 | `meta.model_runs`, `meta.model_run_seasons`, `meta.model_run_predictions` | run; run, season; run, game | `win_model --record` | Saved walk-forward runs. |
+| `bronze.odds_api_snapshots` | `requested_ts` | `odds_api_load` | 15,144 hourly instants, 2023-10-24 to 2026-06-14; snapshot JSON as text. |
+| `silver.odds_api_events` | `requested_ts, event_id, copy_no` | `odds_api_load` | 155,772 listings of 4,025 events. |
+| `silver.odds_api_h2h_prices` | `requested_ts, event_id, copy_no, bookmaker_key, outcome_side` | `odds_api_load` | 1,576,556 prices from DraftKings, FanDuel, BetMGM, Caesars (`williamhill_us`), BetRivers, Fanatics and Hard Rock; in-play snapshots kept. |
+| `silver.odds_api_event_games` | `event_id` | `odds_api_match` | 3,962 primary (every played game of 2023-24 to 2025-26 and the three NBA Cup finals), 51 secondary, 12 unmatched (postponed to a much later date, such as the January 2025 Los Angeles fire games, and a speculative 2026 Finals listing). No swapped orientation. |
+| `silver.odds_api_close_h2h` | `game_id, bookmaker_key` | `odds_api_close` | 25,723 book closes with `lead_minutes`, prices, `overround`, `home_prob_novig` and the flags `invalid`, `fallback`, `at_game_close`, `outlier` (2), `usable` (25,507). |
+| `gold.odds_api_close_by_game` | `game_id` | `odds_api_close` | 3,959 games: `n_books` (4–7), `home_prob_novig`, `away_prob_novig`, decimal and American consensus odds, `overround` (mean 1.043), `home_prob_spread` across books, `lead_minutes` (about 4 for games tipping on the hour, 34 on the half hour). The NBA Cup finals have no close: the pull skipped their days. |
+| `platinum.game_odds` | `game_id` | `odds_api_close` | Every played game of the covered seasons (3,959) with `has_close` and the consensus (`close_home_prob_novig`, `close_home_american`, …). A benchmark: no feature reads it. |
 | `meta.game_predictions` | prediction | `predict` | Every saved prediction with the model, `fitted_through` date and Elo's probability. |
 | `meta.build_state`, `meta.ingest_log`, `meta.dq_results`, `meta.pipeline_run` | | `warehouse_meta.py` | Provenance and history. |
 
@@ -202,7 +222,8 @@ sum of its players' points in every game; the third digit of `game_id` matches `
   cutoff hidden left every value on or before the day after the cutoff unchanged, at 12 cutoffs
   from 2012-01-15 to 2026-10-22 (0 differences across about 300,000 team-game rows).
   `test_team_form.py` repeats the check on synthetic data.
-- Closing lines, when added, are benchmarks and backtest prices, never model inputs.
+- Closing lines are benchmarks and backtest prices, never model inputs: the odds tables feed
+  neither `platinum.game_features` nor `meta.feature_columns`.
 
 ## 5. Definitions that are intentionally different
 
@@ -217,6 +238,12 @@ sum of its players' points in every game; the third digit of `game_id` matches `
   out every game without a result.
 - **Silver keeps counts, not rates.** Shooting percentages and plus-minus are derivable from the
   counts and points, so silver leaves them out.
+- **The close is cut at the scheduled tip-off.** BaseballModel cuts at the actual first pitch;
+  the NBA schedule has no actual tip-off, and games tip a few minutes after the scheduled time,
+  so the scheduled time keeps every close before the game.
+- **Moneyline outliers are judged against the median of all the game's books** (and only with at
+  least three), not the other books' median as in BaseballModel: with three books and one bad
+  price, the others' median would flag the good books too.
 - **Every game of a test season is scored**, play-in and playoffs included (BaseballModel scores
   June–September only). Early-season games are kept: Elo carries each team across seasons.
 
@@ -272,6 +299,10 @@ commands in §8.
   non-neutral games through 2018-19 and about 55% since, while Elo's fixed 80 points assume about
   60% every season. The compact model's intercept is refit on every fold, so it follows the
   decline a season behind (§9).
+- **The market benchmark.** On the 3,959 games of 2023-24 to 2025-26, the consensus closing line
+  scores Brier 0.19956, the adopted model's walk-forward predictions (recorded run) 0.20903 and
+  Elo 0.21288. Every season, the market is about 0.009 better than the model: it knows tonight's
+  injuries and rest, which the model does not (§9 item 1).
 
 ## 8. Common commands
 
@@ -293,6 +324,9 @@ $PY -m src.features.team_strength --tune                 # Elo sweep, 2011-2018
 $PY -m jupyter nbconvert --to notebook --execute --inplace src/notebooks/NBAModel.ipynb
 $PY -m src.odds.odds_api_pull --dry-run                  # NBA moneyline pull: plan and credits
 $PY -m src.odds.odds_api_pull                            # the pull itself (spends credits)
+$PY -m src.odds.odds_api_load                            # pull file -> bronze and silver
+$PY -m src.odds.odds_api_match                           # events -> game_id
+$PY -m src.odds.odds_api_close                           # closing lines -> platinum.game_odds
 $PY -m src.warehouse.warehouse --list
 $PY -m src.warehouse.warehouse --check
 $PY -m src.warehouse.warehouse --validate
@@ -319,4 +353,9 @@ $PY -m ruff check src tests && $PY -m ruff format --check src tests
    requests no play-in before 2020-21, and the regular-season and playoff logs leave it out.
 6. Team identity changes over the period are not mapped (IDs are stable; names and
    abbreviations can change).
-7. No betting lines yet, so no market benchmark or backtest as in BaseballModel.
+7. Odds cover 2023-24 to 2025-26 only, moneylines only, with no opening line; 2026-27 needs a
+   new pull. No value-bet backtest yet (BaseballModel's `backtest.py`).
+8. The NBA Cup finals have no close: the pull requests only `silver.games` days, which leave the
+   finals out.
+9. The schedule leaves `isNeutral` false for 2023-24 neutral-site games (the Paris game, the
+   2023 NBA Cup semifinals), as for every earlier season.
