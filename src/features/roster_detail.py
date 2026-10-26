@@ -169,12 +169,16 @@ def _weighted(values: pd.Series[float], minutes: pd.Series[float]) -> float:
 def team_values(group: pd.DataFrame) -> dict[str, float]:
     """The columns for one team-game from its rotation players."""
     available = group[group["available"]]
-    by_value = group.sort_values("value", ascending=False)
-    starters = available.sort_values("exp_min", ascending=False).head(STARTERS)
-    bench = available.sort_values("exp_min", ascending=False).iloc[STARTERS:]
+    # ties broken by value, then player id, so the same rows always give the same split
+    by_value = group.sort_values(["value", "player_id"], ascending=[False, True])
+    by_minutes = available.sort_values(
+        ["exp_min", "value", "player_id"], ascending=[False, False, True]
+    )
+    starters = by_minutes.head(STARTERS)
+    bench = by_minutes.iloc[STARTERS:]
     day = group["game_date"].iloc[0]
     season = int(group["season"].iloc[0])
-    star = available.sort_values("value", ascending=False).head(1)
+    star = available.sort_values(["value", "player_id"], ascending=[False, True]).head(1)
     rookie = (available["draft_year"] == season) | (
         available["draft_year"].isna() & (available["first_season"] == season) & (season > 2010)
     )

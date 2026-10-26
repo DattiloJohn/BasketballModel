@@ -230,7 +230,7 @@ class TestRosterDetail(unittest.TestCase):
                 "prev_minutes": [40.0, 32.0, 0.0], "prev_date": [date(2024, 11, 4)] * 3,
                 "prev_overtimes": [1, 1, 1], "minutes_3d": [40.0, 32.0, 20.0], "missed_team_games": [0, 0, 4],
                 "age": [28.0, 22.0, 30.0], "height": [80.0, 77.0, 75.0], "draft_year": [2015, 2024, np.nan],
-                "first_season": [2015, 2024, 2013],
+                "first_season": [2015, 2024, 2013], "player_id": [1, 2, 3],
             }
         )  # fmt: skip
         values = roster_detail.team_values(group)
@@ -243,6 +243,21 @@ class TestRosterDetail(unittest.TestCase):
         self.assertEqual(values["heavy_minute_players"], 1.0)
         self.assertEqual(values["star_b2b_minutes"], 32.0)
         self.assertEqual(values["rotation_ot_minutes"], 10.0)
+
+    def test_ties_split_the_same_way_whatever_the_row_order(self) -> None:
+        group = pd.DataFrame(
+            {"game_date": [date(2024, 11, 5)] * 7, "season": [2024] * 7, "exp_min": [30.0] * 7,
+             "rating": [10.0] * 7, "value": [1.0, 2, 3, 4, 5, 6, 7], "available": [True] * 7,
+             "onoff": [0.0] * 7, "ortg": [100.0] * 7, "usg": [0.2] * 7, "team_apps": [30] * 7,
+             "first_team_date": [date(2023, 1, 1)] * 7, "prev_minutes": [30.0, 0, 0, 0, 0, 0, 10],
+             "prev_date": [date(2024, 11, 3)] * 7, "prev_overtimes": [0] * 7, "minutes_3d": [0.0] * 7,
+             "missed_team_games": [0] * 7, "age": [25.0] * 7, "height": [78.0] * 7,
+             "draft_year": [2018.0] * 7, "first_season": [2018] * 7, "player_id": list(range(7))}
+        )  # fmt: skip
+        forward = roster_detail.team_values(group)
+        backward = roster_detail.team_values(group.iloc[::-1])
+        self.assertEqual(forward, backward)
+        self.assertEqual(forward["starters_strength"], 25.0)
 
 
 class TestAdvancedLogs(unittest.TestCase):
