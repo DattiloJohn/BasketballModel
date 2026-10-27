@@ -28,7 +28,7 @@ import warnings
 from collections.abc import Mapping, Sequence
 from datetime import datetime
 from pathlib import Path
-from typing import Final, NamedTuple, TypeAlias
+from typing import Any, Final, NamedTuple, TypeAlias
 
 import joblib
 import numpy as np
@@ -39,7 +39,7 @@ from numpy.typing import NDArray
 from pydantic import BaseModel, ConfigDict, PositiveInt
 from scipy.optimize import minimize, minimize_scalar
 from scipy.special import expit
-from sklearn.base import BaseEstimator, ClassifierMixin
+from sklearn.base import BaseEstimator, ClassifierMixin, clone
 from sklearn.calibration import CalibratedClassifierCV
 from sklearn.discriminant_analysis import LinearDiscriminantAnalysis
 from sklearn.ensemble import (
@@ -66,6 +66,7 @@ from src.modeling import win_model
 from src.modeling.model_runs import environment, input_hash
 from src.modeling.run_models import (
     SEED,
+    EstimatorBuilder,
     Features,
     Labels,
     Probabilities,
@@ -805,6 +806,84 @@ def load_search(
     if saved.environment != environment():
         raise ModelLoadError(f"{path.name} was saved with other library versions")
     return saved.result
+
+
+# ---------------------------------------------------------------------------
+# Refitting the winner (for walk-forward and the betting backtest)
+# ---------------------------------------------------------------------------
+class TunedMember(NamedTuple):
+    """One searched family with its tuned hyper-parameters and the calibration it kept."""
+
+    estimator: Any
+    """An unfitted scikit-learn-style estimator (the libraries ship no types)."""
+    calibration_method: str
+
+
+def tuned_members(result: ModelSearchResult) -> dict[str, TunedMember]:
+    """The winner's families (the three boosters for the ensemble), unfitted, as tuned.
+
+    Raises:
+        ValueError: If a family's calibrated model is missing from the search.
+    """
+    name = result.best_model_name
+    families = ENSEMBLE_MEMBERS if name == ENSEMBLE_NAME else (name,)
+    registry = build_model_registry()
+    members: dict[str, TunedMember] = {}
+    for family in families:
+        calibrated = result.models.get(family)
+        if not isinstance(calibrated, CalibratedClassifierCV):
+            raise ValueError(f"the search has no calibrated {family} model")
+        estimator = clone(registry[family].estimator)
+        estimator.set_params(**result.search_scores[family].best_params)
+        members[family] = TunedMember(estimator, str(calibrated.method))
+    return members
+
+
+def winner_builder(result: ModelSearchResult) -> EstimatorBuilder:
+    """Refit the search winner on new training rows, exactly as the search built it.
+
+    The training rows are cut into the search's fit / calibration / selection slices; each
+    tuned family is fit on the fit slice and calibrated (with the method the search kept) on the
+    calibration slice; the ensemble's weights and any shrinkage are fit on the selection slice.
+    Only the hyper-parameters and the calibration method are carried over, and they were chosen
+    on 2011-2018, so a fold of a later season learns nothing from the season it predicts.
+    """
+    name = result.best_model_name
+    members = tuned_members(result)
+    shrinks = result.shrinkage[name].weight < SHRINKAGE_IDENTITY_THRESHOLD
+
+    def build(x_fit: Features, y_fit: Labels, x_cal: Features, y_cal: Labels) -> ProbabilityModel:
+        x_train = pd.concat([x_fit, x_cal]).reset_index(drop=True)
+        y_train = pd.concat([y_fit, y_cal]).reset_index(drop=True)
+        splits = split_for_selection(x_train, y_train)
+        fitted: dict[str, ProbabilityModel] = {}
+        for family, member in members.items():
+            with warnings.catch_warnings():
+                warnings.simplefilter("ignore", category=ConvergenceWarning)
+                estimator = clone(member.estimator).fit(splits.x_fit, splits.y_fit)
+            fitted[family] = calibrate_prefit(
+                estimator, member.calibration_method, splits.x_cal, splits.y_cal
+            )
+        model: ProbabilityModel
+        if name == ENSEMBLE_NAME:
+            ensemble = weighted_booster_ensemble(fitted, splits)
+            if ensemble is None:
+                raise ValueError("the ensemble needs at least two boosters")
+            model = ensemble
+        else:
+            model = fitted[name]
+        if not shrinks:
+            return model
+        base_rate = float(np.asarray(y_train).mean())
+        weight = optimize_shrinkage(
+            home_win_probability(model, splits.x_sel), splits.y_sel, base_rate
+        )
+        wrapped: ProbabilityModel = ShrinkageWrapper(model, weight, base_rate).fit(
+            splits.x_sel, splits.y_sel
+        )
+        return wrapped
+
+    return build
 
 
 # ---------------------------------------------------------------------------

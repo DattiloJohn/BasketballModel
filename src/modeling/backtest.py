@@ -18,9 +18,13 @@ Two readings, as in BaseballModel:
 
 The odds cover 2023-24 to 2025-26, so the honest test bets 2024-25 and 2025-26.
 
+The same backtest runs on the model search's winner (:func:`search_winner_predictions`), refit
+for each season on the earlier seasons only.
+
 CLI
 ---
     python -m src.modeling.backtest
+    python -m src.modeling.backtest --search-winner
 """
 
 from __future__ import annotations
@@ -35,7 +39,8 @@ import numpy as np
 import pandas as pd
 from pydantic import BaseModel, ConfigDict
 
-from src.modeling import win_model
+from src.modeling import model_search, win_model
+from src.modeling.run_models import walk_forward_predictions
 from src.warehouse.warehouse import connect
 
 ODDS_COLUMNS: Final[list[str]] = [
@@ -98,6 +103,36 @@ def out_of_sample_predictions(
     return predictions.rename(columns={"probability": "p_home", "label": "home_win"})[
         ["game_id", "game_date", "season", "home_win", "p_home"]
     ]
+
+
+def search_winner_predictions(
+    connection: duckdb.DuckDBPyConnection,
+    result: model_search.ModelSearchResult,
+    seasons: Sequence[int] = ODDS_SEASONS,
+) -> pd.DataFrame:
+    """The model search winner's probability for every game of ``seasons``, out of sample.
+
+    The winner (:func:`model_search.winner_builder`: its tuned families, calibration, ensemble
+    weights and shrinkage) is refit for each season on the earlier seasons only, on the same
+    inputs as the search.
+
+    Returns:
+        Columns ``game_id, game_date, season, home_win, p_home``, like
+        :func:`out_of_sample_predictions`.
+    """
+    frame = win_model.load_training_frame(connection)
+    inputs = model_search.load_search_inputs()
+    predictions = walk_forward_predictions(
+        frame[list(inputs.features.columns)],
+        frame[win_model.LABEL],
+        frame["season"],
+        model_search.winner_builder(result),
+        seasons,
+    )
+    games = frame.loc[predictions.index, ["game_id", "game_date", "season"]]
+    return games.assign(home_win=predictions["label"], p_home=predictions["probability"])[
+        ["game_id", "game_date", "season", "home_win", "p_home"]
+    ].reset_index(drop=True)
 
 
 def load_game_odds(connection: duckdb.DuckDBPyConnection) -> pd.DataFrame:
@@ -373,12 +408,18 @@ def choose_then_bet(
 # CLI
 # ---------------------------------------------------------------------------
 def load_bettable(
-    connection: duckdb.DuckDBPyConnection, seasons: Sequence[int] = ODDS_SEASONS
+    connection: duckdb.DuckDBPyConnection,
+    seasons: Sequence[int] = ODDS_SEASONS,
+    predictions: pd.DataFrame | None = None,
 ) -> dict[int, pd.DataFrame]:
-    """Each season's bettable games, predicted out of sample."""
-    games = bettable_games(
-        out_of_sample_predictions(connection, seasons), load_game_odds(connection)
-    )
+    """Each season's bettable games, predicted out of sample.
+
+    ``predictions`` (columns as :func:`out_of_sample_predictions`) replace the adopted model's,
+    e.g. :func:`search_winner_predictions`.
+    """
+    if predictions is None:
+        predictions = out_of_sample_predictions(connection, seasons)
+    games = bettable_games(predictions, load_game_odds(connection))
     return {
         int(season): games[games["season"] == season].reset_index(drop=True)
         for season in sorted(games["season"].unique())
@@ -406,11 +447,22 @@ def print_report(bettable: Mapping[int, pd.DataFrame], settings: BacktestSetting
 
 def main(argv: list[str] | None = None) -> int:
     """Run the backtest on every season with closing lines."""
-    argparse.ArgumentParser(description="Value-bet backtest against the closing line").parse_args(
-        argv
+    parser = argparse.ArgumentParser(description="Value-bet backtest against the closing line")
+    parser.add_argument(
+        "--search-winner",
+        action="store_true",
+        help="bet the saved model search's winner (python -m src.modeling.model_search)",
     )
+    arguments = parser.parse_args(argv)
+    predictions = None
+    if arguments.search_winner:
+        inputs = model_search.load_search_inputs()
+        result = model_search.load_search(inputs.features, inputs.labels)
+        print(f"model: {result.best_model_name} (the model search's winner)")
+        with connect(read_only=True) as connection:
+            predictions = search_winner_predictions(connection, result)
     with connect(read_only=True) as connection:
-        bettable = load_bettable(connection)
+        bettable = load_bettable(connection, predictions=predictions)
     print_report(bettable, BacktestSettings())
     return 0
 

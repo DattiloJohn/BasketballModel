@@ -13,7 +13,10 @@ matplotlib.use("Agg")
 import numpy as np
 import pandas as pd
 from lightgbm import LGBMClassifier
+from numpy.typing import NDArray
 from sklearn.linear_model import LogisticRegression
+from sklearn.pipeline import Pipeline
+from sklearn.preprocessing import StandardScaler
 from xgboost import XGBClassifier
 
 from src.modeling import model_search as ms
@@ -126,6 +129,56 @@ class TestRunAllModels(unittest.TestCase):
         self.assertIn("Test Brier", reporting.search_summary(result, labels.iloc[600:]))
         reporting.plot_roc_curves(models, features.iloc[600:], labels.iloc[600:])
         reporting.plot_calibration_curves(models, features.iloc[600:], labels.iloc[600:])
+
+
+class TestWinnerBuilder(unittest.TestCase):
+    def _search(self, registry: dict[str, ms.ModelSpec]) -> ms.ModelSearchResult:
+        features, labels = _synthetic(800)
+        features = features.fillna(0.0)
+        return ms.run_all_models(
+            features.iloc[:600], features.iloc[600:], labels.iloc[:600], labels.iloc[600:],
+            registry=registry, show_progress=False,
+        )  # fmt: skip
+
+    def _refit_and_predict(self, result: ms.ModelSearchResult) -> NDArray[np.float64]:
+        features, labels = _synthetic(500, seed=1)
+        features = features.fillna(0.0)
+        model = ms.winner_builder(result)(
+            features.iloc[:320], labels.iloc[:320], features.iloc[320:400], labels.iloc[320:400]
+        )
+        probabilities: NDArray[np.float64] = model.predict_proba(features.iloc[400:])[:, 1]
+        return probabilities
+
+    def test_an_ensemble_winner_refits_its_three_tuned_boosters(self) -> None:
+        registry = _small_registry()
+        registry.pop("Logistic")
+        registry["CatBoost"] = ms.ModelSpec(
+            estimator=ms.build_model_registry()["CatBoost"].estimator,
+            parameter_space={"iterations": [30], "depth": [1]},
+            search_iterations=None,
+        )
+        result = self._search(registry)
+        result = result.model_copy(update={"best_model_name": ms.ENSEMBLE_NAME})
+        members = ms.tuned_members(result)
+        self.assertEqual(list(members), list(ms.ENSEMBLE_MEMBERS))
+        self.assertEqual(members["CatBoost"].estimator.get_params()["iterations"], 30)
+        probabilities = self._refit_and_predict(result)
+        self.assertEqual(len(probabilities), 100)
+        self.assertTrue(((probabilities > 0) & (probabilities < 1)).all())
+
+    def test_a_single_winner_keeps_its_tuned_parameters_and_calibration(self) -> None:
+        registry = {
+            "Logistic": ms.ModelSpec(
+                estimator=Pipeline([("scaler", StandardScaler()), ("lr", LogisticRegression())]),
+                parameter_space={"lr__C": [0.01]},
+                search_iterations=None,
+            )
+        }
+        result = self._search(registry)
+        member = ms.tuned_members(result)["Logistic"]
+        self.assertEqual(member.estimator.get_params()["lr__C"], 0.01)
+        self.assertIn(member.calibration_method, ms.CALIBRATION_METHODS)
+        self.assertEqual(len(self._refit_and_predict(result)), 100)
 
 
 class TestSavedSearch(unittest.TestCase):
