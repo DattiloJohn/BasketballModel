@@ -56,6 +56,8 @@ ENVIRONMENT_PACKAGES: Final[tuple[str, ...]] = (
     "pandas",
     "scikit-learn",
     "lightgbm",
+    "xgboost",
+    "catboost",
     "duckdb",
 )
 

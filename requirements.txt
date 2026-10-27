@@ -3,6 +3,7 @@
 # Install with: python3 -m pip install -r requirements.txt
 
 # --- Runtime ---
+catboost==1.2.10
 duckdb==1.5.4
 lightgbm==4.6.0
 matplotlib==3.10.3
@@ -14,6 +15,8 @@ pydantic==2.13.5
 requests==2.32.3
 scikit-learn==1.6.1
 scipy==1.16.3
+tqdm==4.67.1
+xgboost==3.1.2
 
 # --- Development: tests, static type checking, linting/formatting ---
 mypy==2.3.1

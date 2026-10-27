@@ -6,20 +6,29 @@ the plotting functions return their figure), so the notebook can keep working wi
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from typing import Final
 
 import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
 from matplotlib.figure import Figure
+from sklearn.calibration import calibration_curve
+from sklearn.metrics import accuracy_score, brier_score_loss, log_loss, roc_auc_score, roc_curve
 from sklearn.pipeline import Pipeline
 
+from src.modeling.model_search import DECISION_THRESHOLD, ModelSearchResult
+from src.modeling.run_models import Features, Labels, ProbabilityModel, home_win_probability
 from src.modeling.win_model import ADOPTED_MODEL, CandidateScore
 
 MODEL_COLOR: Final[str] = "#2a6fdb"
 ELO_COLOR: Final[str] = "#9aa0a6"
 HIGHLIGHT_COLOR: Final[str] = "#e8710a"
+CALIBRATION_PLOT_BINS: Final[int] = 20
+LEADERBOARD_COLUMNS: Final[tuple[str, ...]] = (
+    "model", "test_brier", "test_logloss", "test_acc", "test_auc",
+    "train_brier", "train_logloss", "train_acc", "brier_gap", "acc_gap",
+)  # fmt: skip
 
 
 def candidate_table(scores: Sequence[CandidateScore]) -> pd.DataFrame:
@@ -141,3 +150,121 @@ def picks_table(predictions: pd.DataFrame) -> pd.DataFrame:
         1 - table["home_win_probability"],
     )
     return table.round(3).reset_index(drop=True)
+
+
+# ---------------------------------------------------------------------------
+# Model search (BaseballModel's leaderboard, ROC and calibration curves)
+# ---------------------------------------------------------------------------
+def _classification_metrics(
+    model: ProbabilityModel, features: Features, labels: Labels
+) -> dict[str, float]:
+    probabilities = home_win_probability(model, features)
+    calls = (probabilities >= DECISION_THRESHOLD).astype(int)
+    return {
+        "brier": float(brier_score_loss(labels, probabilities)),
+        "logloss": float(log_loss(labels, probabilities)),
+        "acc": float(accuracy_score(labels, calls)),
+        "auc": float(roc_auc_score(labels, probabilities)),
+    }
+
+
+def model_leaderboard(
+    models: Mapping[str, ProbabilityModel],
+    x_test: Features,
+    y_test: Labels,
+    x_train: Features | None = None,
+    y_train: Labels | None = None,
+) -> pd.DataFrame:
+    """Every model ranked by test Brier, with in-sample metrics and gaps when given training data.
+
+    Both gaps are oriented so that positive means better on train than test (overfitting).
+    """
+    rows: list[dict[str, object]] = []
+    for name, model in models.items():
+        test = _classification_metrics(model, x_test, y_test)
+        row: dict[str, object] = {"model": name, **{f"test_{k}": v for k, v in test.items()}}
+        if x_train is not None and y_train is not None:
+            train = _classification_metrics(model, x_train, y_train)
+            row.update(
+                train_brier=train["brier"],
+                train_logloss=train["logloss"],
+                train_acc=train["acc"],
+                brier_gap=test["brier"] - train["brier"],
+                acc_gap=train["acc"] - test["acc"],
+            )
+        rows.append(row)
+    table = pd.DataFrame(rows).sort_values("test_brier").reset_index(drop=True)
+    return table[[column for column in LEADERBOARD_COLUMNS if column in table.columns]]
+
+
+def search_summary(result: ModelSearchResult, y_test: Labels) -> str:
+    """The winner, its shrinkage and Brier scores, the search time and the base-rate baseline."""
+    best = result.best_model_name
+    base_rate = float(np.asarray(y_test).mean())
+    lines = [
+        "===== BEST MODEL OVERALL (by selection-slice Brier) =====",
+        f"Model: {best}  (shrinkage weight={result.shrinkage[best].weight:.3f}, "
+        f"base_rate={result.base_rate:.3f})",
+        f"Test Brier: {result.test_brier[best]:.5f}   "
+        f"(selection-set Brier: {result.shrinkage[best].selection_brier:.5f})",
+        "  Chosen on the selection slice (end of 2011-2018), so the test Brier (2019-2025) is an "
+        "honest holdout score.",
+    ]
+    if best in result.search_scores:
+        lines.append(f"Params: {result.search_scores[best].best_params}")
+    lines += [
+        f"\n===== TOTAL TRAINING TIME =====\n{result.training_seconds:.2f} seconds",
+        f"\nBaseline test Brier (always predict base rate {base_rate:.3f}): "
+        f"{base_rate * (1 - base_rate):.4f}",
+    ]
+    return "\n".join(lines)
+
+
+def searched_models(
+    result: ModelSearchResult, references: Mapping[str, ProbabilityModel] | None = None
+) -> dict[str, ProbabilityModel]:
+    """The search's calibrated models (and the ensemble), then any reference models."""
+    models: dict[str, ProbabilityModel] = {
+        name: model for name, model in result.models.items() if isinstance(model, ProbabilityModel)
+    }
+    return {**models, **(references or {})}
+
+
+def plot_roc_curves(
+    models: Mapping[str, ProbabilityModel], x_test: Features, y_test: Labels
+) -> Figure:
+    """ROC curve of every model on the test rows, with its AUC in the legend."""
+    figure, axis = plt.subplots(figsize=(10, 6))
+    for name, model in models.items():
+        probabilities = home_win_probability(model, x_test)
+        false_positive_rate, true_positive_rate, _ = roc_curve(y_test, probabilities)
+        auc = roc_auc_score(y_test, probabilities)
+        axis.plot(false_positive_rate, true_positive_rate, label=f"{name} (AUC = {auc:.3f})")
+    axis.plot([0, 1], [0, 1], linestyle="--", color="red", label="Random")
+    axis.set_xlabel("False Positive Rate")
+    axis.set_ylabel("True Positive Rate")
+    axis.set_title("ROC Curves for All Models (test seasons 2019-2025)")
+    axis.legend(loc="center left", bbox_to_anchor=(1.02, 0.5))
+    figure.tight_layout()
+    return figure
+
+
+def plot_calibration_curves(
+    models: Mapping[str, ProbabilityModel], x_test: Features, y_test: Labels
+) -> Figure:
+    """Reliability diagram of every model on the test rows, with its Brier in the legend."""
+    figure, axis = plt.subplots(figsize=(10, 6))
+    axis.plot([0, 1], [0, 1], linestyle="--", color="gray", label="Perfectly calibrated")
+    for name, model in models.items():
+        probabilities = home_win_probability(model, x_test)
+        fraction_positive, mean_prediction = calibration_curve(
+            y_test, probabilities, n_bins=CALIBRATION_PLOT_BINS
+        )
+        brier = brier_score_loss(y_test, probabilities)
+        axis.plot(mean_prediction, fraction_positive, marker="o", label=f"{name} (BS={brier:.4f})")
+    axis.set_xlabel("Mean Predicted Probability")
+    axis.set_ylabel("Fraction of Positives")
+    axis.set_title("Calibration Curves (Reliability Diagrams)")
+    axis.legend(loc="center left", bbox_to_anchor=(1.02, 0.5))
+    figure.tight_layout()
+    return figure

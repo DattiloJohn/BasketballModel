@@ -17,10 +17,13 @@ mypy_path = "."
 [[tool.mypy.overrides]]
 # Third-party libraries that ship no type information.
 module = [
+    "catboost.*",
+    "joblib.*",
     "lightgbm.*",
     "nba_api.*",
     "scipy.*",
     "sklearn.*",
+    "xgboost.*",
 ]
 ignore_missing_imports = true
 
