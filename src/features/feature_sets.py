@@ -261,6 +261,18 @@ RESEARCH_FAMILIES: Final[tuple[str, ...]] = (
     "standings", "splits", "environment",
 )  # fmt: skip
 """The research report's 12 families (the LightGBM candidate registered with them uses these)."""
+ALL_COLUMNS_SET: Final[FeatureSetName] = "availability+" + "+".join(FAMILY_COLUMNS)
+"""Every column in the research plan: the adopted model's 12 inputs and all 13 families."""
+INPUT_GROUPS: Final[dict[str, tuple[str, ...]]] = {
+    "elo": ("elo_logit",),
+    "team_form": ("net_rating_shrunk_diff", "net_rating_r10_diff"),
+    "rest": ("rest_days_diff", "home_back_to_back", "away_back_to_back", "games_last_7_days_diff"),
+    "game_type": ("is_playoffs", "neutral_site"),
+    "availability": AVAILABILITY_COLUMNS,
+    **FAMILY_COLUMNS,
+}
+"""The all-columns model's inputs in groups, for "which inputs help": the adopted model's inputs
+split by kind, then the families in the research report's order."""
 
 IDENTIFIER_COLUMNS: Final[frozenset[str]] = frozenset(
     {

@@ -37,6 +37,7 @@ import pandas as pd
 from pydantic import BaseModel, ConfigDict
 
 from src.features.feature_sets import (
+    ALL_COLUMNS_SET,
     FAMILY_COLUMNS,
     RESEARCH_FAMILIES,
     FeatureSet,
@@ -144,6 +145,17 @@ CANDIDATES: Final[tuple[Candidate, ...]] = (
             name=f"compact+lineup14 C={c}",
             kind="logistic",
             feature_set="compact+lineup14",
+            inverse_regularization=c,
+        )
+        for c in FAMILY_INVERSE_REGULARIZATION
+    ),
+    # every column in the research plan (the adopted inputs and all 13 families), registered
+    # 2026-10-26 before it was scored
+    *(
+        Candidate(
+            name=f"all columns C={c}",
+            kind="logistic",
+            feature_set=ALL_COLUMNS_SET,
             inverse_regularization=c,
         )
         for c in FAMILY_INVERSE_REGULARIZATION

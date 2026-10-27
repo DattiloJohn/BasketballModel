@@ -331,6 +331,22 @@ class TestFamilies(unittest.TestCase):
         with self.assertRaises(KeyError):
             model_experiments.family_candidates("roster", base="compact")
 
+    def test_the_all_columns_model_and_its_input_groups(self) -> None:
+        groups = feature_sets.INPUT_GROUPS
+        grouped = [column for columns in groups.values() for column in columns]
+        self.assertEqual(len(grouped), len(set(grouped)))  # every input in exactly one group
+        self.assertEqual(len(grouped), 135)
+        adopted = [*feature_sets.COMPACT_COLUMNS, *feature_sets.AVAILABILITY_COLUMNS]
+        self.assertEqual(set(grouped[: len(adopted)]), set(adopted))
+        built = feature_sets.build_feature_set(feature_sets.ALL_COLUMNS_SET, grouped)
+        self.assertEqual(set(built.columns), set(grouped))
+        names = [
+            c.name for c in win_model.CANDIDATES if c.feature_set == feature_sets.ALL_COLUMNS_SET
+        ]
+        self.assertEqual(
+            names, [f"all columns C={c}" for c in win_model.FAMILY_INVERSE_REGULARIZATION]
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

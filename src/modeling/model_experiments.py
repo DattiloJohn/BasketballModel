@@ -19,6 +19,7 @@ CLI
 ---
     python -m src.modeling.model_experiments --suite schedule
     python -m src.modeling.model_experiments --suite schedule travel strength --record
+    python -m src.modeling.model_experiments --all-columns --record
     python -m src.modeling.model_experiments --history
 """
 
@@ -35,7 +36,7 @@ import pandas as pd
 from pydantic import BaseModel, ConfigDict
 
 from src.core.sql_helpers import table_exists
-from src.features.feature_sets import FAMILY_COLUMNS
+from src.features.feature_sets import ALL_COLUMNS_SET, FAMILY_COLUMNS
 from src.modeling import win_model
 from src.modeling.calibration_metrics import PairedBrierComparison
 from src.modeling.model_runs import code_state
@@ -90,22 +91,48 @@ def family_candidates(family: str, base: str | None = None) -> list[win_model.Ca
     return found
 
 
+ALL_COLUMNS_LABEL: Final[str] = "all columns"
+"""How the all-columns model's verdict is labelled in :data:`TABLE`."""
+
+
+def all_columns_candidates() -> list[win_model.Candidate]:
+    """The registered logistic candidates on every column in the research plan."""
+    return [
+        registered
+        for registered in win_model.CANDIDATES
+        if registered.feature_set == ALL_COLUMNS_SET and registered.kind == "logistic"
+    ]
+
+
 def run_family(
     frame: pd.DataFrame, allowed: Sequence[str], family: str, base: str | None = None
 ) -> FamilyResult:
     """Score a family's candidates, then compare the best with the adopted model.
 
-    The candidates are scored on the selection seasons; the comparison covers both season sets.
     With ``base`` the family is added to that set instead of the adopted model's (``compact``:
     lineup14 in place of the availability inputs), and the result is labelled
     ``family on base``.
     """
-    scores = win_model.choose(frame, allowed, family_candidates(family, base))
+    label = family if base is None else f"{family} on {base}"
+    return run_candidates(frame, allowed, label, family_candidates(family, base))
+
+
+def run_candidates(
+    frame: pd.DataFrame,
+    allowed: Sequence[str],
+    label: str,
+    candidates: Sequence[win_model.Candidate],
+) -> FamilyResult:
+    """Score registered candidates, then compare the best with the adopted model.
+
+    The candidates are scored on the selection seasons; the comparison covers both season sets.
+    """
+    scores = win_model.choose(frame, allowed, candidates)
     best = scores[0]
     baseline = win_model.choose(frame, allowed, [win_model.candidate(win_model.ADOPTED_MODEL)])[0]
     verdict = win_model.compare(frame, allowed, best.name)
     return FamilyResult(
-        family=family if base is None else f"{family} on {base}",
+        family=label,
         candidate=best.name,
         baseline=win_model.ADOPTED_MODEL,
         selection_brier=best.brier,
@@ -177,6 +204,11 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Feature-family experiments")
     parser.add_argument("--suite", nargs="+", choices=[*FAMILY_COLUMNS, "all"])
     parser.add_argument(
+        "--all-columns",
+        action="store_true",
+        help="score the model on every column in the research plan against the adopted model",
+    )
+    parser.add_argument(
         "--base", help="add the families to this set instead of the adopted model's (e.g. compact)"
     )
     parser.add_argument("--record", action="store_true", help="save to meta.model_experiments")
@@ -186,14 +218,18 @@ def main(argv: list[str] | None = None) -> int:
         with connect(read_only=True) as connection:
             print(history(connection).to_string(index=False))
         return 0
-    if not arguments.suite:
-        parser.error("give --suite or --history")
-    families = list(FAMILY_COLUMNS) if "all" in arguments.suite else arguments.suite
+    if not arguments.suite and not arguments.all_columns:
+        parser.error("give --suite, --all-columns or --history")
+    families = list(FAMILY_COLUMNS) if "all" in (arguments.suite or []) else arguments.suite or []
     with connect(read_only=not arguments.record) as connection:
         frame, allowed = win_model.load_training_frame(connection), win_model._allowed(connection)
         results = []
         for family in families:
             result = run_family(frame, allowed, family, arguments.base)
+            print(describe(result), flush=True)
+            results.append(result)
+        if arguments.all_columns:
+            result = run_candidates(frame, allowed, ALL_COLUMNS_LABEL, all_columns_candidates())
             print(describe(result), flush=True)
             results.append(result)
         if arguments.record:
