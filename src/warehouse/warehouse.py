@@ -38,6 +38,7 @@ import duckdb
 import pandas as pd
 from pydantic import BaseModel, ConfigDict
 
+from src.core.arenas import NEUTRAL_VENUE_HOSTS, NEUTRAL_VENUES
 from src.core.config import get_logger, get_settings
 from src.core.sql_helpers import SqlText, count_rows, fetch_count, table_exists
 from src.warehouse.warehouse_meta import (
@@ -173,15 +174,35 @@ def _side_sql(alias: str) -> SqlText:
     )
 
 
-def silver_games_select() -> SqlText:
+def schedule_city_sql(arena_city: str) -> SqlText:
+    """SQL for the schedule's city without a country (``src.core.arenas.schedule_city``)."""
+    return f"trim(split_part({arena_city}, ',', 1))"
+
+
+def neutral_city_sql(city: str, home_team_id: str) -> SqlText:
+    """SQL that is true when ``city`` is a neutral venue for the home team ``home_team_id``."""
+    conditions = []
+    for name in NEUTRAL_VENUES:
+        host = NEUTRAL_VENUE_HOSTS.get(name)
+        exception = f" AND {home_team_id} <> {host}" if host is not None else ""
+        conditions.append(f"({city} = '{name}'{exception})")
+    return f"coalesce({' OR '.join(conditions)}, FALSE)"
+
+
+def silver_games_select(has_schedule: bool = False) -> SqlText:
     """Game spine: one row per ``game_id``, home and away side by side.
 
     The home side is the team whose matchup reads ``vs.``. A game with no such team (both read
     ``@``: international games and NBA Cup semifinals since 2024-25) is a neutral-site game, and
-    its lower ``team_id`` is filed as home. ``neutral_site`` also covers the 2020 Orlando bubble,
-    where the API still names a designated home team. A game without a result (cancelled, such as
-    Indiana at Boston on 2013-04-16) is left out.
+    its lower ``team_id`` is filed as home. ``neutral_site`` also covers the 2020 Orlando bubble
+    and, with ``has_schedule``, every game the schedule places in a neutral city (London, Mexico
+    City, Paris, the Las Vegas Cup games): before 2024-25 the API names a designated home team for
+    these. A game without a result (cancelled, such as Indiana at Boston on 2013-04-16) is left out.
     """
+    city = schedule_city_sql("s.arena_city") if has_schedule else "CAST(NULL AS VARCHAR)"
+    schedule_join = (
+        "LEFT JOIN bronze.nba_schedule AS s ON s.game_id = h.game_id" if has_schedule else ""
+    )
     return f"""
         WITH sides AS (
             SELECT t.*, {_side_sql("t")} AS side,
@@ -212,9 +233,11 @@ def silver_games_select() -> SqlText:
                CAST((h.min - {REGULATION_MINUTES}) / {OVERTIME_MINUTES} AS SMALLINT) AS overtimes,
                h.no_home_listed
                    OR h.game_date BETWEEN DATE '{BUBBLE_FIRST_DATE}' AND DATE '{BUBBLE_LAST_DATE}'
+                   OR {neutral_city_sql(city, "h.team_id")}
                                                                   AS neutral_site
         FROM ranked AS h
         JOIN ranked AS a ON a.game_id = h.game_id AND NOT a.filed_home
+        {schedule_join}
         WHERE h.filed_home
         ORDER BY h.game_date, h.game_id
     """
@@ -238,12 +261,12 @@ def build_silver_games(connection: duckdb.DuckDBPyConnection, run_id: int) -> No
                 overtimes SMALLINT,
                 neutral_site BOOLEAN
             )""")
-        connection.execute(f"INSERT INTO silver.games {silver_games_select()}")
+        connection.execute(f"INSERT INTO silver.games {silver_games_select(has_schedule)}")
         enforce_quality_rules(connection, "silver.games", silver_games_quality_rules(connection))
 
-    _materialise(
-        connection, run_id, _silver_build("silver.games", ["bronze.nba_team_game_log"]), create
-    )
+    has_schedule = table_exists(connection, "bronze", "nba_schedule")
+    sources = ["bronze.nba_team_game_log", *(["bronze.nba_schedule"] if has_schedule else [])]
+    _materialise(connection, run_id, _silver_build("silver.games", sources), create)
 
 
 def silver_games_quality_rules(connection: duckdb.DuckDBPyConnection) -> list[QualityRule]:
@@ -358,9 +381,10 @@ SEASON_TYPE_BY_GAME_ID_DIGIT: Final[dict[str, str]] = {
     "2": "Regular Season",
     "4": "Playoffs",
     "5": "PlayIn",
+    "6": "IST",
 }
-"""Third digit of ``game_id`` -> season type, for the counted games (``6`` is the NBA Cup
-final, which does not count in the standings, and ``1`` is pre-season)."""
+"""Third digit of ``game_id`` -> season type for the games kept (``6`` is the NBA Cup final, a
+real game that does not count in the standings; ``1`` is pre-season, ``3`` All-Star)."""
 
 
 def silver_upcoming_games_select() -> SqlText:
@@ -382,7 +406,8 @@ def silver_upcoming_games_select() -> SqlText:
                CAST(s.home_team_id AS INTEGER)                    AS home_team_id,
                CAST(s.away_team_id AS INTEGER)                    AS away_team_id,
                s.home_team, s.away_team,
-               s.is_neutral                                       AS neutral_site
+               s.is_neutral OR {neutral_city_sql(schedule_city_sql("s.arena_city"), "s.home_team_id")}
+                                                                  AS neutral_site
         FROM bronze.nba_schedule AS s
         WHERE substr(s.game_id, 3, 1) IN ({digits})
           AND s.game_status <> {SCHEDULE_FINAL_STATUS}

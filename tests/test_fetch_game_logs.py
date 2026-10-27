@@ -15,7 +15,7 @@ from pydantic import ValidationError
 
 from src.nba import fetch_game_logs as fgl
 from src.nba.fetch_game_logs import GameLogRequest, GameLogShapeError
-from src.nba.stats_api import season_label, season_types_for
+from src.nba.stats_api import is_season_type_game, season_label, season_types_for
 from src.warehouse import warehouse_meta
 from tests.support import query_int, query_value
 
@@ -66,16 +66,39 @@ class TestStatsApi(unittest.TestCase):
         self.assertEqual(season_label(1999), "1999-00")
         self.assertEqual(season_label(2009), "2009-10")
 
-    def test_no_play_in_before_2020_21(self) -> None:
-        self.assertEqual(season_types_for(2019), ("Regular Season", "Playoffs"))
+    def test_play_in_from_2020_21_and_once_in_the_bubble(self) -> None:
+        self.assertEqual(season_types_for(2018), ("Regular Season", "Playoffs"))
+        self.assertEqual(season_types_for(2019), ("Regular Season", "PlayIn", "Playoffs"))
         self.assertIn("PlayIn", season_types_for(2020))
+
+    def test_cup_final_from_2023_24(self) -> None:
+        self.assertNotIn("IST", season_types_for(2022))
+        self.assertEqual(season_types_for(2023), ("Regular Season", "IST", "PlayIn", "Playoffs"))
+
+    def test_a_log_keeps_only_its_own_season_type(self) -> None:
+        self.assertTrue(is_season_type_game("0062300001", "IST"))
+        self.assertFalse(is_season_type_game("0022300001", "IST"))
+        self.assertTrue(is_season_type_game("0051900111", "PlayIn"))
 
 
 class TestRequestsFor(unittest.TestCase):
     def test_one_request_per_kind_season_and_existing_season_type(self) -> None:
-        planned = fgl.requests_for([2019, 2024])
-        self.assertEqual(len(planned), 2 * (2 + 3))
-        self.assertNotIn(GameLogRequest(season=2019, season_type="PlayIn", kind="team"), planned)
+        planned = fgl.requests_for([2018, 2024])
+        self.assertEqual(len(planned), 2 * (2 + 4))
+        self.assertNotIn(GameLogRequest(season=2018, season_type="PlayIn", kind="team"), planned)
+        self.assertIn(GameLogRequest(season=2024, season_type="IST", kind="team"), planned)
+
+    def test_cup_log_drops_the_repeated_regular_season_games(self) -> None:
+        request = GameLogRequest(season=2024, season_type="IST", kind="team")
+        payload = _payload(
+            TEAM_HEADERS,
+            [
+                _team_row("0022400001", 1610612738, "BOS", 100),
+                _team_row("0062400001", 1610612738, "BOS", 100),
+            ],
+        )
+        frame = fgl.fetch_game_log(request, lambda _request: payload)
+        self.assertEqual(frame["game_id"].tolist(), ["0062400001"])
 
     def test_filters_kinds_and_season_types(self) -> None:
         planned = fgl.requests_for([2024], kinds=["player"], season_types=["Playoffs"])

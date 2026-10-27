@@ -30,7 +30,13 @@ from pydantic import BaseModel, ConfigDict, Field
 from src.core.config import get_logger
 from src.core.http_client import RetryPolicy, with_retries
 from src.core.sql_helpers import SqlText, count_rows
-from src.nba.stats_api import SEASON_TYPES, SeasonType, season_label, season_types_for
+from src.nba.stats_api import (
+    SEASON_TYPES,
+    SeasonType,
+    is_season_type_game,
+    season_label,
+    season_types_for,
+)
 from src.warehouse.warehouse import bootstrap, connect
 from src.warehouse.warehouse_meta import TableBuild, record_build, record_ingest
 
@@ -226,8 +232,10 @@ def fetch_game_log(
 def game_log_frame(result_set: ResultSet, request: GameLogRequest) -> pd.DataFrame:
     """The declared columns of ``result_set`` (lower-cased) plus ``season`` and ``season_type``.
 
-    Columns the API sends beyond the declared ones are dropped (and logged): bronze keeps a
-    fixed schema so a new API column cannot change a table's shape between loads.
+    Only the request's own season type's games are kept (``stats_api.SEASON_TYPE_CODES``): the
+    Cup log repeats the Cup's regular-season games. Columns the API sends beyond the declared
+    ones are dropped (and logged): bronze keeps a fixed schema so a new API column cannot change
+    a table's shape between loads.
 
     Raises:
         GameLogShapeError: If a declared column is missing.
@@ -243,7 +251,10 @@ def game_log_frame(result_set: ResultSet, request: GameLogRequest) -> pd.DataFra
     frame.columns = [header.lower() for header in declared]
     frame["season"] = request.season
     frame["season_type"] = request.season_type
-    return frame
+    own_games = [
+        is_season_type_game(str(game_id), request.season_type) for game_id in frame["game_id"]
+    ]
+    return frame[own_games].reset_index(drop=True)
 
 
 def requests_for(

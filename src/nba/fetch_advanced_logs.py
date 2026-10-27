@@ -33,7 +33,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from src.core.config import get_logger
 from src.core.http_client import RetryPolicy, with_retries
 from src.core.sql_helpers import SqlText, count_rows
-from src.nba.stats_api import SeasonType, season_label, season_types_for
+from src.nba.stats_api import SeasonType, is_season_type_game, season_label, season_types_for
 from src.warehouse.warehouse import bootstrap, connect
 from src.warehouse.warehouse_meta import TableBuild, record_build, record_ingest
 
@@ -237,7 +237,10 @@ def log_frame(request: LogRequest, result: ResultSet) -> pd.DataFrame:
     frame["game_date"] = pd.to_datetime(frame["game_date"]).dt.date
     frame["season"] = request.season
     frame["season_type"] = request.season_type
-    return frame
+    own_games = [
+        is_season_type_game(str(game_id), request.season_type) for game_id in frame["game_id"]
+    ]
+    return frame[own_games].reset_index(drop=True)
 
 
 def stored_columns(chosen: Measure) -> dict[str, str]:
@@ -328,7 +331,7 @@ def load_bio(connection: duckdb.DuckDBPyConnection, frame: pd.DataFrame) -> int:
 def requests_for(
     seasons: Sequence[int], measures: Sequence[str] = MEASURE_NAMES
 ) -> list[LogRequest]:
-    """Every request for ``seasons`` (no play-in before 2020-21)."""
+    """Every request for ``seasons``, skipping season types a season did not have."""
     return [
         LogRequest(measure=name, season=season, season_type=season_type)
         for name in measures

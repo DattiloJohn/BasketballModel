@@ -12,12 +12,14 @@ import duckdb
 import pandas as pd
 
 from src.nba import fetch_game_logs as fgl
+from src.nba import fetch_schedule
 from src.warehouse import warehouse
 from src.warehouse.warehouse_meta import DataQualityError, TableFreshness
 from tests.support import query_int, query_value
 
 BOS, NYK, LAL = 1610612738, 1610612752, 1610612747
-ABBREVIATIONS = {BOS: "BOS", NYK: "NYK", LAL: "LAL"}
+IND = 1610612754
+ABBREVIATIONS = {BOS: "BOS", NYK: "NYK", LAL: "LAL", IND: "IND"}
 
 
 def _row(
@@ -130,6 +132,42 @@ class TestSilverGames(_SilverTestCase):
         self.build()
         self.assertIs(self.game("neutral_site", "001"), True)
         self.assertEqual(self.game("home_team", "001"), "NYK")
+
+    def place(self, game_id: str, home: int, arena_city: str) -> None:
+        """A schedule row putting ``game_id`` in ``arena_city`` (designated home ``home``)."""
+        self.connection.execute(fetch_schedule.create_table_sql())
+        self.connection.execute(
+            "INSERT INTO bronze.nba_schedule (game_id, season, home_team_id, arena_city) "
+            "VALUES (?, 2024, ?, ?)",
+            [game_id, home, arena_city],
+        )
+
+    def test_schedule_neutral_city_makes_a_designated_home_game_neutral(self) -> None:
+        self.load(_game("001", home=NYK, away=BOS, home_points=90, away_points=95))
+        self.place("001", NYK, "Mexico City, Mexico")
+        self.build()
+        self.assertIs(self.game("neutral_site", "001"), True)
+        self.assertEqual(self.game("home_team", "001"), "NYK")
+
+    def test_a_neutral_city_is_a_home_game_for_its_own_team(self) -> None:
+        self.load(
+            _game("001", home=IND, away=BOS, home_points=90, away_points=95),
+            _game("002", home=NYK, away=BOS, home_points=90, away_points=95),
+        )
+        self.place("001", IND, "Indianapolis")
+        self.connection.execute(
+            "INSERT INTO bronze.nba_schedule (game_id, season, home_team_id, arena_city) "
+            f"VALUES ('002', 2024, {NYK}, 'Indianapolis')"
+        )
+        self.build()
+        self.assertIs(self.game("neutral_site", "001"), False)
+        self.assertIs(self.game("neutral_site", "002"), True)
+
+    def test_home_city_on_the_schedule_stays_a_home_game(self) -> None:
+        self.load(_game("001", home=NYK, away=BOS, home_points=90, away_points=95))
+        self.place("001", NYK, "New York")
+        self.build()
+        self.assertIs(self.game("neutral_site", "001"), False)
 
     def test_two_home_teams_fail_the_quality_gate(self) -> None:
         game = _game("001", BOS, NYK, 100, 99)

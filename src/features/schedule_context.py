@@ -137,7 +137,8 @@ def load_games(connection: duckdb.DuckDBPyConnection) -> pd.DataFrame:
     spine = spine.merge(overtimes, on="game_id", how="left")
     if table_exists(connection, "bronze", "nba_schedule"):
         schedule = connection.execute(
-            "SELECT game_id, tipoff_utc, arena_city FROM bronze.nba_schedule"
+            "SELECT game_id, tipoff_utc, trim(split_part(arena_city, ',', 1)) AS arena_city "
+            "FROM bronze.nba_schedule"
         ).df()
         spine = spine.merge(schedule, on="game_id", how="left")
     else:

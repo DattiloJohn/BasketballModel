@@ -116,7 +116,10 @@ NEUTRAL_VENUES: Final[dict[str, Venue]] = {
     "Indianapolis": _venue("Gainbridge Fieldhouse", 39.764, -86.156, NY, 715),
     "Manchester": _venue("Co-op Live", 53.484, -2.199, "Europe/London", 120),
 }
-"""Neutral venues by the schedule's ``arena_city``."""
+"""Neutral venues by the schedule's city (``arena_city`` up to its first comma: older schedules
+write ``"Mexico City, Mexico"``). A game in one of these cities is a neutral-site game (README §5)."""
+NEUTRAL_VENUE_HOSTS: Final[dict[str, int]] = {"Indianapolis": 1610612754}
+"""A neutral-venue city that is also a team's home: that team's games there are home games."""
 ORLANDO_BUBBLE: Final[Venue] = _venue("ESPN Wide World of Sports", 28.337, -81.556, NY, 100)
 
 _ATLANTIC = (1610612738, 1610612751, 1610612752, 1610612755, 1610612761)
@@ -143,6 +146,11 @@ TEAM_GROUPS: Final[dict[int, TeamGroup]] = {
 
 class UnknownArenaError(KeyError):
     """Raised when a team has no home arena listed for a season."""
+
+
+def schedule_city(arena_city: str) -> str:
+    """The schedule's ``arena_city`` without a country or province (``"Paris, France"`` -> ``"Paris"``)."""
+    return arena_city.split(",")[0].strip()
 
 
 def home_arena(team_id: int, season: int) -> Venue:
