@@ -152,8 +152,6 @@ def player_rows_sql(spine: SqlText, with_injuries: bool) -> SqlText:
         LEFT JOIN silver.games AS pg ON pg.game_id = ts.prev_game_id
         LEFT JOIN bio ON bio.player_id = r.player_id AND bio.season = ts.season
         LEFT JOIN first_season AS fs ON fs.player_id = r.player_id
-        -- a fixed row order: the roll-up's float sums depend on it
-        ORDER BY r.game_id, r.team_id, r.player_id
     """
 
 
@@ -257,7 +255,14 @@ def build_roster_detail(connection: duckdb.DuckDBPyConnection) -> int:
     if not has_upcoming:
         spine = spine.split("UNION ALL")[0]
     with_injuries = has_upcoming and table_exists(connection, "silver", "injury_absences")
-    players = connection.execute(player_rows_sql(spine, with_injuries)).df()
+    # a fixed row order (sorted here, not in SQL, where ORDER BY slows the query badly): the
+    # roll-up's float sums depend on it, and a build must be bit-for-bit reproducible
+    players = (
+        connection.execute(player_rows_sql(spine, with_injuries))
+        .df()
+        .sort_values(["game_id", "team_id", "player_id"], kind="stable")
+        .reset_index(drop=True)
+    )
     team_games = connection.execute(f"""
         WITH spine AS ({spine})
         SELECT game_id, home_team_id AS team_id, game_date, season FROM spine
