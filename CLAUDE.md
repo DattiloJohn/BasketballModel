@@ -31,8 +31,10 @@ on a module: §1 data flow and build order, §2 modules, §3 warehouse inventory
 - `src/` is organised in folders by purpose: `core/`, `warehouse/`, `nba/`, `features/`,
   `modeling/`. Imports are absolute (`from src.core.config import …`), and commands run as
   modules (`$PY -m src.nba.fetch_game_logs`).
-- Notebooks are thin: all logic lives in `src/`. `src/notebooks/NBAModel.ipynb` shows the
-  candidates, the confirmation against Elo, calibration, the model's weights and the picks.
+- Notebooks are thin: all logic lives in `src/`. `src/notebooks/NBAModel.ipynb` runs in order:
+  data and features (the inputs, every column in the plan), then models and AUC curves
+  (candidates, families, which inputs help, confirmation, calibration, the model search), then
+  the backtests, then the predictions.
 - Gold builders compute played and upcoming games in one pass over the game spine
   (`warehouse.game_spine_sql`), so an upcoming game gets the features a played one did.
 - 2010-11 is Elo's burn-in: never trained on or scored.
@@ -40,7 +42,9 @@ on a module: §1 data flow and build order, §2 modules, §3 warehouse inventory
   families in `gold.team_schedule`, `team_strength_variants`, `team_standings`, `team_style`,
   `team_roster_detail` and `game_context`, tested by `src.modeling.model_experiments`; none was
   adopted. `gold.team_lineup_metrics` (family `lineup14`: the projected lineup's last-14-game PER,
-  TS%, eFG%, USG%, WS/48, net rating, AST/TO, PIE and four factors) was added later; not adopted. New gold tables must pass `python -m src.analysis.truncation_check` (add the builder
+  TS%, eFG%, USG%, WS/48, net rating, AST/TO, PIE and four factors) was added later; not adopted.
+  The model on every column (135 inputs, `all columns` candidates) was not adopted either;
+  `src.modeling.input_groups` measures which input groups help. New gold tables must pass `python -m src.analysis.truncation_check` (add the builder
   to its `BUILDERS`).
 - `src/odds/`: the Odds API moneyline pull (spends credits; run by hand with `ODDS_API_KEY`),
   then load → match → close into `platinum.game_odds` (2023-24 to 2025-26). The closing line is a

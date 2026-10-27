@@ -13,11 +13,20 @@ under the project's rules (lag-1 or known before tip-off; chosen on 2012-2018, c
 - Every family, the follow-up included, helps only on 2019-2025, the seasons that confirm a
   choice, never clearly on 2012-2018, where choices are made. The largest effects: roster
   (−0.00053 / −0.00111) and lineup14 (−0.00017 / −0.00091).
+- **All the columns at once** (the adopted 12 inputs and all 13 families: 135 inputs, section 15):
+  clearly worse than the adopted model on 2012-2018 (+0.00230, interval above zero, 2/7
+  seasons) and better on 2019-2025 (−0.00152, 5/7), so not adopted. "Which inputs help" (the
+  strikeout model's group ablation) shows the gain is all in the adopted 12 inputs: grown from
+  Elo, the model is best once availability is in (0.20538 on 2012-2018) and every family after
+  schedule makes 2012-2018 worse; matchup and travel hurt most.
 - Replacing the availability inputs with lineup14 is worse in every season. The 10-model search
   (LightGBM, XGBoost, CatBoost, MLP and others) finds nothing better than the adopted logistic
   model on its 12 inputs.
-- Betting: no model beats the closing line. Adding lineup14 closes about a quarter of the Brier
-  gap to the market (0.20325 against 0.20453 and 0.19956) in a comparison-only backtest.
+- Betting: no model beats the closing line reliably. In comparison-only backtests, adding lineup14
+  closes about a quarter of the Brier gap to the market (0.20325 against 0.20453 and 0.19956)
+  and the model on every column about half (0.20178), with positive honest-test returns in both
+  bet seasons (+9.55% and +9.28%) that are each under one standard error. These odds seasons lie
+  inside 2019-2025, where every addition looks better, so none of it overrides 2012-2018.
 - Every number here was checked: the leakage check finds 0 differences in all 10 gold tables at
   8 cutoffs, and an independent re-implementation reproduces every feature, model score and
   backtest figure (section 14).
@@ -345,12 +354,14 @@ seasons only; the honest test chooses the band and edge on season N−1 and bets
 | Adopted (`availability C=0.1`) | 0.20453 | 0.19956 | −4.99% (1,277 bets) | −19.17% (87 bets) |
 | Adopted + lineup14 (comparison only) | 0.20325 | 0.19956 | +1.43% (1,307 bets, SE 3.22) | −1.73% (265 bets) |
 | Search winner (ensemble) | 0.20548 | 0.19956 | −6.65% (1,354 bets) | +21.29% (123 bets, SE 15.06) |
+| Every column (`all columns C=0.01`, comparison only) | 0.20178 | 0.19956 | +0.18% (1,344 bets, SE 3.22) | +9.28% (188 bets, SE 9.77); 2024-25 +9.55% (136 bets, SE 12.72) |
 
 No model beats the market. The positive figures are within noise (well under two standard
 errors), and the odds seasons lie inside the confirmation seasons, so none of them is a reason to
-change the model. Neither honest test placed bets on 2024-25 (no setting made money on 2023-24).
+change the model. Of these, only the model on every column placed bets on 2024-25 in its honest test (the others
+found no setting that made money on 2023-24).
 
-**Validation** (2026-10-26): lint, strict types and 203 tests pass in both environments. An
+**Validation** (2026-10-26): lint, strict types and the full test suite pass in both environments. An
 independent re-implementation, written from the definitions and sharing no code with the
 builders, reproduces with 0 mismatches: Elo (21,697 games), every team-form column (43,394
 team-games), the platinum home/away/difference wiring and labels, availability and all 16 lineup14
@@ -358,6 +369,69 @@ columns on a 500-game sample (PER and Win Shares by a second implementation), th
 Brier (0.21200 against Elo's 0.22022) and its per-game probabilities, the paired comparison and
 its bootstrap interval, every backtest table row, the model search's stored test scores and all
 1,157 upcoming predictions.
+
+### 15. Every column in the model, and which inputs help
+
+**The model on every column.** The adopted model's 12 inputs and all 13 families (135 inputs,
+`feature_sets.ALL_COLUMNS_SET`), registered as 3 logistic candidates before scoring
+(`model_experiments --all-columns --record`). Best on 2012-2018: C = 0.01 (Brier 0.20770; C = 0.1
+0.21155, C = 1 0.21382; the adopted model 0.20539).
+
+| Candidate | 2012-2018 (95% CI, seasons better) | 2019-2025 (95% CI, seasons better) | Adopted |
+|---|---|---|---|
+| `all columns C=0.01` | +0.00230 (+0.00084 to +0.00372, 2/7) | -0.00152 (-0.00288 to -0.00021, 5/7) | no |
+
+The strongest version of the pattern every family showed: clearly worse where choices are made,
+better on the confirming seasons. Notebook section 5 lists it with the families; section 11
+backtests it for comparison.
+
+**Which inputs help** (`python -m src.modeling.input_groups`, notebook section 6): BaseballModel's
+strikeout group ablation. The model on every column (C = 0.01) refitted walk-forward without each
+of the 18 input groups (`feature_sets.INPUT_GROUPS`) and grown group by group from Elo; each value
+is the mean of the season Brier scores, 2012-2018 / 2019-2025, and `change` is a row minus the
+full set (**positive = the group helps**).
+
+| Without | Inputs | Brier 2012-2018 | Brier 2019-2025 | Change 2012-2018 | Change 2019-2025 |
+|---|---|---|---|---|---|
+| (all groups) | 135 | 0.20770 | 0.21073 | 0 | 0 |
+| roster | 121 | 0.20782 | 0.21116 | +0.00012 | +0.00043 |
+| fatigue | 130 | 0.20776 | 0.21071 | +0.00007 | -0.00001 |
+| splits | 133 | 0.20775 | 0.21078 | +0.00006 | +0.00006 |
+| rest | 131 | 0.20775 | 0.21068 | +0.00005 | -0.00005 |
+| elo | 134 | 0.20771 | 0.21075 | +0.00001 | +0.00003 |
+| game_type | 133 | 0.20769 | 0.21081 | -0.00001 | +0.00009 |
+| team_form | 133 | 0.20767 | 0.21072 | -0.00003 | -0.00001 |
+| lineup14 | 119 | 0.20767 | 0.21079 | -0.00003 | +0.00006 |
+| availability | 132 | 0.20765 | 0.21078 | -0.00004 | +0.00005 |
+| schedule | 125 | 0.20764 | 0.21056 | -0.00005 | -0.00017 |
+| standings | 122 | 0.20759 | 0.21079 | -0.00011 | +0.00007 |
+| form | 127 | 0.20757 | 0.21072 | -0.00012 | -0.00001 |
+| environment | 132 | 0.20755 | 0.21069 | -0.00014 | -0.00004 |
+| style | 119 | 0.20755 | 0.21034 | -0.00015 | -0.00039 |
+| strength | 127 | 0.20752 | 0.21057 | -0.00017 | -0.00016 |
+| luck | 130 | 0.20740 | 0.21067 | -0.00030 | -0.00006 |
+| travel | 125 | 0.20689 | 0.21064 | -0.00081 | -0.00009 |
+| matchup | 122 | 0.20671 | 0.21078 | -0.00099 | +0.00005 |
+
+| Grown from Elo | Inputs | Brier 2012-2018 | Brier 2019-2025 |
+|---|---|---|---|
+| elo | 1 | 0.20995 | 0.21912 |
+| + team_form | 3 | 0.20943 | 0.21834 |
+| + rest | 7 | 0.20881 | 0.21719 |
+| + game_type | 9 | 0.20888 | 0.21721 |
+| + availability (the adopted model's inputs) | 12 | **0.20538** | 0.21200 |
+| + schedule | 22 | 0.20534 | 0.21213 |
+| + travel | 32 | 0.20627 | 0.21203 |
+| … + roster (11 groups) | 83 | 0.20646 | 0.21097 |
+| all 18 groups | 135 | 0.20770 | 0.21073 |
+
+**Reading.** Inside the all-columns model, with so many overlapping inputs, no single group moves
+2012-2018 by more than 0.0001 in its favour; only roster helps on both season sets. Two groups
+hurt on 2012-2018 by about 0.001 each — matchup and travel — and dropping them would still leave
+the model behind the adopted one. Grown from Elo, the error falls until availability is in (the
+adopted model's 12 inputs; the ablation reproduces its 0.20538 / 0.21200), schedule adds 0.00004,
+and from travel on every family makes 2012-2018 worse while 2019-2025 keeps improving. The gain is
+in the adopted 12 inputs; the families carry the post-2019 lift seen throughout this report.
 
 **What is left.** A separate, pre-registered re-test of roster (the one family with a sizeable
 2012-2018 gain). BPM and VORP, if Basketball-Reference's shooting-context baseline becomes

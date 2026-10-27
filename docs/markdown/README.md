@@ -172,7 +172,8 @@ downstream fresh.
 | `reporting.py` | Tables and plots for the notebook: `feature_table` (each model input with its meaning and source from `feature_sets.COLUMN_DESCRIPTIONS`, and its mean, spread, range and missing share), `candidate_table` / `plot_candidates`, `plot_season_briers`, `plot_reliability`, `model_weights` / `plot_weights` (standardised coefficients), `home_advantage_table` / `plot_home_advantage`, `picks_table`; for the model search (BaseballModel's): `model_leaderboard` (test and train Brier, log loss, accuracy, AUC and the overfitting gaps), `search_summary`, `searched_models`, `plot_roc_curves` (AUC per model), `plot_calibration_curves`. |
 | `model_search.py` | BaseballModel's `run_all_models` on the adopted model's 12 inputs: LDA, Logistic, XGBoost, LightGBM, CatBoost, Random Forest, Gradient Boosting, HistGradientBoosting, AdaBoost and an MLP with BaseballModel's search spaces and budgets (time-series CV on Brier), the better of sigmoid and isotonic calibration, base-rate shrinkage and the Brier-weighted XGBoost + LightGBM + CatBoost ensemble; the winner is picked on the selection slice. Trains on 2011-2018, tests on 2019-2025 (`season_split`). `reference_models` adds the adopted model fit on the same rows and Elo alone. A comparison of model families, not the model choice. Saved searches (`data/models/searches/`, by the hash of the data) let the notebook skip the search. `python -m src.modeling.model_search`. |
 | `lineup_metrics.py` | `gold.team_lineup_metrics`: tonight's projected lineup (the availability rotation: who plays, with expected minutes) rated over each player's last 14 appearances before tonight, from his box scores and his teams' and opponents' totals in those games — PER (uPER, pace adjustment, league average 15), TS%, eFG%, USG%, WS/48 (Oliver's points produced, possessions and defensive rating; marginal offence/defence over marginal points per win), the NBA's net rating and PIE, AST/TO, ORB%, DRB% and the offensive four factors (projected box score or minutes-weighted) — plus the team's defensive four factors over its last 14 games. Basketball-Reference's formulas on 14-game sums; league constants from the previous season (none for 2010-11, so no PER or WS/48 there). Season-level PER, WS, WS/48, TS%, USG%, ORB% and DRB% from these formulas match Basketball-Reference to its rounding (Jokić 2016-17 to 2024-25, Draymond Green 2015-16 to 2024-25). PIE uses the NBA's published formula over whole-game totals; the NBA's per-game advanced log uses on-court totals instead (it matches ours exactly for the 76 player-games played start to finish). BPM and VORP are left out: BPM 2.0's team shooting-context baseline is not published. Family `lineup14`. |
-| `model_experiments.py` | The feature-family suites: each family's 3 registered candidates (adopted inputs + family, C 0.01/0.1/1) scored on 2012-2018, the best compared with the adopted model on both season sets, verdicts in `meta.model_experiments`. `--suite FAMILY…|all [--base SET] [--record]` (`--base compact` adds the family to `compact` instead), `--history`. |
+| `input_groups.py` | "Which inputs help", BaseballModel's strikeout group ablation: the model on every column (`feature_sets.ALL_COLUMNS_SET`, C = 0.01) refitted walk-forward without each of the 18 groups of `feature_sets.INPUT_GROUPS` (the adopted inputs split into Elo, team form, rest, game type and availability, then the 13 families) and grown group by group from Elo. Each set's mean season Brier on 2012-2018 and 2019-2025 and its change against the full set (positive = the group helps); `helping_groups` ranks the groups. Sets run in parallel. `python -m src.modeling.input_groups [--c C]`. |
+| `model_experiments.py` | The feature-family suites: each family's 3 registered candidates (adopted inputs + family, C 0.01/0.1/1) scored on 2012-2018, the best compared with the adopted model on both season sets, verdicts in `meta.model_experiments`. `--suite FAMILY…|all [--base SET] [--record]` (`--base compact` adds the family to `compact` instead), `--all-columns` (the model on every column in the plan), `--history`. |
 | `predict.py` | Fits the adopted model on every played game and predicts `platinum.inference_set` for the next date with games (`--date`, `--days`); saves to `meta.game_predictions` unless `--no-save`. |
 
 ### Analysis (`src/analysis/`)
@@ -183,16 +184,21 @@ downstream fresh.
 
 ### Notebooks (`src/notebooks/`)
 
-Thin, like BaseballModel's: all logic lives in `src/`. `NBAModel.ipynb` walks the model in
-nine sections — the data and feature set, the candidates on the selection seasons (table and
-chart), confirmation against Elo (per-season table, paired comparison, chart), calibration
-(summary, reliability table and curve), what the model weighs, home-court advantage by season,
-the season in progress, the upcoming games' picks, the betting backtest against the closing line,
-the research report's feature families (the latest verdict of each), and recording the run. Parameters at the top:
-`RUN_CANDIDATE_SEARCH` (on; about a minute), `PREDICTION_DAYS` (1), `SAVE_PREDICTIONS` and
-`RECORD_RUN` (off). It is saved with its outputs; re-run it after the daily update.
+Thin, like BaseballModel's: all logic lives in `src/`. `NBAModel.ipynb` runs in four parts.
+**Part A — data and features** (sections 1-3): the adopted model's 12 inputs (`feature_table`),
+every column in the research plan (135 columns in 18 groups, with meaning, source and statistics)
+and home-court advantage by season. **Part B — models and AUC curves** (sections 4-10): the
+candidates on the selection seasons (table and chart), the feature families and the model on
+every column (latest verdicts), which inputs help (`input_groups.group_ablation`), confirmation
+against Elo, calibration, what the model weighs, and the model search with its ROC and
+calibration curves. **Part C — backtests** (section 11): the adopted model against the closing
+line, then for comparison the lineup-14 model, the model on every column and the search winner.
+**Part D — predictions** (sections 12-14): the season in progress, the upcoming games' picks and
+recording the run. Parameters at the top: `RUN_CANDIDATE_SEARCH` (on), `RUN_INPUT_ABLATION` (on;
+a few minutes), `USE_SAVED_SEARCH` (on), `PREDICTION_DAYS` (1), `SAVE_PREDICTIONS` and
+`RECORD_RUN` (off).
 
-### Tests (`tests/`, 203 tests)
+### Tests (`tests/`, 207 tests)
 
 Synthetic payloads and in-memory DuckDB only: no network, no warehouse. `test_fetch_game_logs.py`
 covers payload validation, request planning, retries and idempotent loading;
@@ -202,7 +208,7 @@ the Elo updates (zero-sum, no self-sight, neutral sites, reversion, unplayed gam
 `test_team_form.py` the lag-1 windows, season resets, rest, upcoming games and that hiding a
 result changes no earlier row; `test_modeling.py` the feature-set guard, walk-forward folds,
 median fills, the candidates, the platinum allowlist and views, saved runs and the picks;
-`test_reporting.py` the notebook's tables and plots; `test_lineup_metrics.py` the projected lineup (the opener has no history, later games read earlier ones, tonight's box score never enters, a missing player leaves the lineup, only each player's last 14 games count, no PER or WS/48 without a previous season), the team's last-14 defence and the possession and PIE formulas; `test_model_search.py` the ten families, the season split (training medians, 2010-11 left out), the selection slices, shrinkage, ensemble weights, a small search end to end (calibration, ensemble, winner on the selection slice, leaderboard, ROC and calibration plots) the search winner refit (an ensemble refits its three tuned boosters; a single winner keeps its parameters and calibration) and that a saved search is found only for the same data; `test_odds_api_pull.py` the odds pull's game days, hourly grid (23 and 25 instants on clock-change days), cost, request parameters, retries, resume, credit reserve and that a dry run or a missing key makes no odds request; `test_odds_api.py` the load (counts, duplicate listings, refusals that publish nothing), the matcher (roles, tiers, swapped orientation, aliases, unmapped names) and the close (last snapshot before tip-off, in-play prices never a close, outliers, home and away by the schedule, coverage gate); `test_backtest.py` the betting rule (side, edge, band, settlement, ROI and its error), the bet-every-home baseline, the dropped games without a close, and choose-then-bet (a losing setting is not carried forward; the bet season never informs its setting); `test_player_availability.py` the pool, the rotation (season openers have none; the deep bench never counts as missing), a missing star at his expected minutes, a traded player leaving the old pool, a newcomer near replacement, upcoming games assuming full health without a report and counting a reported absence as not appearing, and that tonight's minutes and box score never change the features; `test_injuries.py` the designation parser (weekdays, nearest designation, past-game notes), snapshot loading, name matching (accents, suffixes, team then league, unmatched) and the games each entry covers (return dates, the named day only, notes about games already played, questionable and probable playing).
+`test_reporting.py` the notebook's tables and plots; `test_lineup_metrics.py` the projected lineup (the opener has no history, later games read earlier ones, tonight's box score never enters, a missing player leaves the lineup, only each player's last 14 games count, no PER or WS/48 without a previous season), the team's last-14 defence and the possession and PIE formulas; `test_input_groups.py` the input sets (full, without each group, grown) and that a useful group shows a positive change and ranks first; `test_model_search.py` the ten families, the season split (training medians, 2010-11 left out), the selection slices, shrinkage, ensemble weights, a small search end to end (calibration, ensemble, winner on the selection slice, leaderboard, ROC and calibration plots) the search winner refit (an ensemble refits its three tuned boosters; a single winner keeps its parameters and calibration) and that a saved search is found only for the same data; `test_odds_api_pull.py` the odds pull's game days, hourly grid (23 and 25 instants on clock-change days), cost, request parameters, retries, resume, credit reserve and that a dry run or a missing key makes no odds request; `test_odds_api.py` the load (counts, duplicate listings, refusals that publish nothing), the matcher (roles, tiers, swapped orientation, aliases, unmapped names) and the close (last snapshot before tip-off, in-play prices never a close, outliers, home and away by the schedule, coverage gate); `test_backtest.py` the betting rule (side, edge, band, settlement, ROI and its error), the bet-every-home baseline, the dropped games without a close, and choose-then-bet (a losing setting is not carried forward; the bet season never informs its setting); `test_player_availability.py` the pool, the rotation (season openers have none; the deep bench never counts as missing), a missing star at his expected minutes, a traded player leaving the old pool, a newcomer near replacement, upcoming games assuming full health without a report and counting a reported absence as not appearing, and that tonight's minutes and box score never change the features; `test_injuries.py` the designation parser (weekdays, nearest designation, past-game notes), snapshot loading, name matching (accents, suffixes, team then league, unmatched) and the games each entry covers (return dates, the named day only, notes about games already played, questionable and probable playing).
 
 ## 3. Warehouse inventory
 
@@ -427,15 +433,26 @@ commands in §8.
   0/7). Worse in every season: the lineup's last-14 efficiency recovers about 60% of what the
   availability inputs (82-game ratings of who is missing) add to compact, so it complements them
   at best and cannot replace them.
-  **In the betting backtest** (comparison only: notebook section 9, `backtest --candidate
+  **In the betting backtest** (comparison only: notebook section 11, `backtest --candidate
   "availability+lineup14 C=0.01"`; each season fit on earlier seasons only): Brier 0.20325 on the
   3,959 bettable games against 0.20453 for the adopted model and 0.19956 for the market, a quarter
   of the gap closed. Pooled value bets in the band at edge 0: +1.43% on 1,307 bets (standard error
   3.22); the honest test placed no bets on 2024-25 and returned −1.73% on 265 bets of 2025-26
   (band 0.30–0.70, edge 0.04). These odds seasons lie inside the confirmation seasons, so none of
   this is a reason to adopt it.
+- **The model on every column: not adopted** (2026-10-26; the adopted 12 inputs and all 13
+  families, 135 inputs; `all columns C=0.01 / 0.1 / 1` registered before scoring). Best C = 0.01:
+  0.20770 on 2012-2018 against 0.20539 for the adopted model; paired +0.00230 (+0.00084 to
+  +0.00372, 2/7 seasons better) and −0.00152 on 2019-2025 (−0.00288 to −0.00021, 5/7). **Which
+  inputs help** (`input_groups`): grown from Elo, the error falls until availability is in (the
+  adopted inputs, 0.20538 / 0.21200), schedule adds 0.00004, and every later family makes
+  2012-2018 worse; inside the full model only roster helps on both season sets, while matchup
+  (−0.00099) and travel (−0.00081) hurt most. In the betting backtest (comparison only) it scores
+  Brier 0.20178 on the 3,959 bettable games (adopted 0.20453, market 0.19956), +0.18% pooled at
+  edge 0 in the band, and +9.55% (136 bets) and +9.28% (188 bets) in the honest test — each under
+  one standard error, on seasons inside 2019-2025. The research report's section 15 has the tables.
 - **BaseballModel's model search: the adopted logistic model still wins** (2026-10-26,
-  `python -m src.modeling.model_search`, notebook section 11). The ten BaseballModel families and
+  `python -m src.modeling.model_search`, notebook section 10). The ten BaseballModel families and
   their ensemble, on the adopted model's 12 inputs, trained on 2011-2018 and scored on the 8,919
   games of 2019-2025: the adopted model fit once on 2011-2018 scores Brier 0.2125 (AUC 0.718),
   then LDA 0.2131, the XGBoost + LightGBM + CatBoost ensemble 0.2133 (the search's pick on its
@@ -473,7 +490,7 @@ commands in §8.
   is the best of twelve rows read after the fact, not evidence. Betting every home team returned
   −7.06% (home teams won 54.9% against the market's 55.5%; with the 4.4% margin a fair market
   gives about −4.2%). The model's bets are mostly underdogs (win rate about 38%): it shrinks
-  favourites toward 50% (§4 of the notebook's calibration), and the market's favourites are
+  favourites toward 50% (the notebook's calibration section), and the market's favourites are
   right. Conclusion: as BaseballModel found, the model does not beat the closing line; it needs
   information the market has (player availability, §9 item 1) before betting is worth testing
   again.
@@ -513,6 +530,8 @@ $PY -m src.features.lineup_metrics                       # gold.team_lineup_metr
 $PY -m src.modeling.model_experiments --suite all        # every feature family vs the adopted model
 $PY -m src.modeling.model_experiments --history
 $PY -m src.modeling.model_search                         # BaseballModel's model search (saved for the notebook)
+$PY -m src.modeling.model_experiments --all-columns --record   # the model on every column vs the adopted model
+$PY -m src.modeling.input_groups                         # which inputs help (group ablation)
 $PY -m src.analysis.truncation_check                     # leakage check of every gold table
 $PY -m src.warehouse.warehouse --list
 $PY -m src.warehouse.warehouse --check

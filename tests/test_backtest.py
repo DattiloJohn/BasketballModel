@@ -6,6 +6,7 @@ import unittest
 
 import pandas as pd
 
+from src.features import feature_sets
 from src.modeling import backtest, win_model
 from src.modeling.backtest import BacktestSettings, BetSetting
 
@@ -111,6 +112,8 @@ class TestComparisonCandidate(unittest.TestCase):
         adopted = win_model.candidate(win_model.ADOPTED_MODEL)
         self.assertEqual(compared.feature_set, f"{adopted.feature_set}+lineup14")
         self.assertNotEqual(backtest.LINEUP_COMPARISON, win_model.ADOPTED_MODEL)
+        everything = win_model.candidate(backtest.ALL_COLUMNS_COMPARISON)
+        self.assertEqual(everything.feature_set, feature_sets.ALL_COLUMNS_SET)
 
 
 if __name__ == "__main__":

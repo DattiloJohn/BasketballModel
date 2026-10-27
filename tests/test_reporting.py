@@ -43,6 +43,11 @@ class TestReporting(unittest.TestCase):
         self.assertEqual(table["mean"].iloc[0], 2.0)
         self.assertAlmostEqual(table["missing_pct"].iloc[0], 100 / 3)
 
+    def test_every_column_in_the_plan_is_described(self) -> None:
+        planned = [c for columns in feature_sets.INPUT_GROUPS.values() for c in columns]
+        missing = [c for c in planned if c not in feature_sets.COLUMN_DESCRIPTIONS]
+        self.assertEqual(missing, [])
+
     def test_weights_are_sorted_by_size(self) -> None:
         x = pd.DataFrame({"big": [0.0, 1.0, 2.0, 3.0] * 25, "small": [1.0, 0.0, 1.0, 0.0] * 25})
         y = pd.Series([0, 0, 1, 1] * 25)

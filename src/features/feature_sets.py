@@ -182,9 +182,307 @@ COLUMN_DESCRIPTIONS: Final[dict[str, ColumnDescription]] = {
         "Home − away opponents' free-throw rate over each team's last 14 games",
         "gold.team_lineup_metrics",
     ),
+    # the research report's 12 families (descriptions from the report's rows)
+    "three_in_four_diff": ColumnDescription(
+        "Home − away: third game in four nights", "gold.team_schedule"
+    ),
+    "four_in_six_diff": ColumnDescription(
+        "Home − away: fourth game in six nights", "gold.team_schedule"
+    ),
+    "games_last_14_days_diff": ColumnDescription(
+        "Home − away: games in the last 14 days", "gold.team_schedule"
+    ),
+    "road_trip_game_diff": ColumnDescription(
+        "Home − away: road-trip game number", "gold.team_schedule"
+    ),
+    "home_stand_game_diff": ColumnDescription(
+        "Home − away: home-stand game number", "gold.team_schedule"
+    ),
+    "season_game_number_diff": ColumnDescription(
+        "Home − away: game number of the season", "gold.team_schedule"
+    ),
+    "after_long_break_diff": ColumnDescription(
+        "Home − away: first game after a 4+ day break (All-Star, opener)", "gold.team_schedule"
+    ),
+    "b2b_with_travel_diff": ColumnDescription(
+        "Home − away: back-to-back with travel (second night in another city)", "gold.team_schedule"
+    ),
+    "ot_minutes_last_3_diff": ColumnDescription(
+        "Home − away: overtime minutes in the last 3 games", "gold.team_schedule"
+    ),
+    "season_end_stretch_diff": ColumnDescription(
+        "Home − away: last 10 games of the regular season", "gold.team_schedule"
+    ),
+    "travel_miles_diff": ColumnDescription(
+        "Home − away: miles travelled since the last game", "gold.team_schedule"
+    ),
+    "travel_miles_7d_diff": ColumnDescription(
+        "Home − away: miles travelled in the last 7 days", "gold.team_schedule"
+    ),
+    "tz_shift_diff": ColumnDescription(
+        "Home − away: time zones crossed since the last game (signed east/west)",
+        "gold.team_schedule",
+    ),
+    "body_clock_tip_hour_diff": ColumnDescription(
+        "Home − away: body-clock tip time (tip-off in the team's home time zone)",
+        "gold.team_schedule",
+    ),
+    "home_venue_altitude_ft": ColumnDescription(
+        "Home team: altitude of the venue", "gold.team_schedule"
+    ),
+    "altitude_change_ft_diff": ColumnDescription(
+        "Home − away: altitude change since the last game", "gold.team_schedule"
+    ),
+    "road_trip_cities_diff": ColumnDescription(
+        "Home − away: cities on the current road trip", "gold.team_schedule"
+    ),
+    "home_after_long_trip_diff": ColumnDescription(
+        "Home − away: first home game after a 3+ game trip", "gold.team_schedule"
+    ),
+    "home_team_home_edge": ColumnDescription(
+        "Home team: team-specific home advantage (home minus road net rating, prior 2 seasons, shrunk)",
+        "gold.team_schedule",
+    ),
+    "league_home_rate_prior": ColumnDescription(
+        "League home-win rate over earlier seasons", "gold.game_context"
+    ),
+    "elo_logit_hfa": ColumnDescription(
+        "Elo with a season-varying home advantage", "gold.game_context"
+    ),
+    "elo_change_10_diff": ColumnDescription(
+        "Home − away: elo change over the last 10 games", "gold.team_strength_variants"
+    ),
+    "marcel_net_rating_diff": ColumnDescription(
+        "Home − away: marcel prior net rating (3 seasons, 5/4/3, regressed)",
+        "gold.team_strength_variants",
+    ),
+    "blended_net_rating_diff": ColumnDescription(
+        "Home − away: prior and season net rating blended (prior fades over 20 games)",
+        "gold.team_strength_variants",
+    ),
+    "srs_diff": ColumnDescription(
+        "Home − away: opponent-adjusted net rating (SRS-style, lagged)",
+        "gold.team_strength_variants",
+    ),
+    "srs_off_diff": ColumnDescription(
+        "Home − away: opponent-adjusted offensive rating", "gold.team_strength_variants"
+    ),
+    "srs_def_diff": ColumnDescription(
+        "Home − away: opponent-adjusted defensive rating", "gold.team_strength_variants"
+    ),
+    "sos_elo_diff": ColumnDescription(
+        "Home − away: strength of schedule to date (mean opponent Elo faced)",
+        "gold.team_strength_variants",
+    ),
+    "net_rating_r5_diff": ColumnDescription(
+        "Home − away: net rating, last 5 games", "gold.team_strength_variants"
+    ),
+    "net_rating_r20_diff": ColumnDescription(
+        "Home − away: net rating, last 20 games", "gold.team_strength_variants"
+    ),
+    "streak_diff": ColumnDescription(
+        "Home − away: win/loss streak (signed)", "gold.team_strength_variants"
+    ),
+    "margin_sd_diff": ColumnDescription(
+        "Home − away: season margin standard deviation", "gold.team_strength_variants"
+    ),
+    "close_game_win_pct_diff": ColumnDescription(
+        "Home − away: record in games decided by 5 or fewer", "gold.team_strength_variants"
+    ),
+    "pythag_luck_diff": ColumnDescription(
+        "Home − away: pythagorean minus actual win %", "gold.team_strength_variants"
+    ),
+    "net_rating_trend_diff": ColumnDescription(
+        "Home − away: net-rating trend (last 5 minus season)", "gold.team_strength_variants"
+    ),
+    "blowout_win_share_diff": ColumnDescription(
+        "Home − away: share of wins by 15+", "gold.team_strength_variants"
+    ),
+    "pie_diff": ColumnDescription("Home − away: player Impact Estimate (team)", "gold.team_style"),
+    "ts_pct_diff": ColumnDescription("Home − away: true shooting %", "gold.team_style"),
+    "opp_ts_pct_diff": ColumnDescription(
+        "Home − away: opponent true shooting %", "gold.team_style"
+    ),
+    "ast_pct_diff": ColumnDescription("Home − away: assist %", "gold.team_style"),
+    "ast_to_diff": ColumnDescription("Home − away: assist to turnover", "gold.team_style"),
+    "pct_pts_paint_diff": ColumnDescription(
+        "Home − away: share of points in the paint", "gold.team_style"
+    ),
+    "opp_pts_paint_diff": ColumnDescription(
+        "Home − away: opponent paint points per game", "gold.team_style"
+    ),
+    "pts_fb_diff": ColumnDescription("Home − away: fast-break points", "gold.team_style"),
+    "opp_pts_fb_diff": ColumnDescription(
+        "Home − away: opponent fast-break points", "gold.team_style"
+    ),
+    "pts_2nd_chance_diff": ColumnDescription(
+        "Home − away: second-chance points", "gold.team_style"
+    ),
+    "pts_off_tov_diff": ColumnDescription("Home − away: points off turnovers", "gold.team_style"),
+    "opp_pts_off_tov_diff": ColumnDescription(
+        "Home − away: opponent points off turnovers", "gold.team_style"
+    ),
+    "pct_fga_3pt_diff": ColumnDescription("Home − away: 3-point attempt rate", "gold.team_style"),
+    "opp_fg3a_rate_diff": ColumnDescription(
+        "Home − away: opponent 3-point attempt rate", "gold.team_style"
+    ),
+    "opp_fg3_pct_diff": ColumnDescription(
+        "Home − away: opponent 3-point % allowed", "gold.team_style"
+    ),
+    "pct_uast_fgm_diff": ColumnDescription(
+        "Home − away: unassisted share of made field goals", "gold.team_style"
+    ),
+    "fg3_pct_above_league_diff": ColumnDescription(
+        "Home − away: own 3P% minus league 3P% (season)", "gold.team_style"
+    ),
+    "opp_fg3_pct_above_league_diff": ColumnDescription(
+        "Home − away: opponent 3P% minus league", "gold.team_style"
+    ),
+    "ft_pct_diff": ColumnDescription("Home − away: free-throw %", "gold.team_style"),
+    "fg3_pct_trend_diff": ColumnDescription(
+        "Home − away: 3P% last 10 minus season", "gold.team_style"
+    ),
+    "efg_luck_diff": ColumnDescription(
+        "Home − away: actual minus expected eFG (from shot mix at league rates)", "gold.team_style"
+    ),
+    "star_missing_diff": ColumnDescription(
+        "Home − away: best player missing", "gold.team_roster_detail"
+    ),
+    "top2_missing_strength_diff": ColumnDescription(
+        "Home − away: strength of the two best missing players", "gold.team_roster_detail"
+    ),
+    "star_rating_diff": ColumnDescription(
+        "Home − away: best available player's rating", "gold.team_roster_detail"
+    ),
+    "top3_available_strength_diff": ColumnDescription(
+        "Home − away: top-3 available strength", "gold.team_roster_detail"
+    ),
+    "bench_strength_diff": ColumnDescription(
+        "Home − away: bench strength (rotation beyond the top 5)", "gold.team_roster_detail"
+    ),
+    "starters_strength_diff": ColumnDescription(
+        "Home − away: starters' strength (top 5 by expected minutes)", "gold.team_roster_detail"
+    ),
+    "available_onoff_strength_diff": ColumnDescription(
+        "Home − away: available strength rated by on-court net rating (shrunk)",
+        "gold.team_roster_detail",
+    ),
+    "available_usage_ortg_diff": ColumnDescription(
+        "Home − away: usage-weighted offensive rating available", "gold.team_roster_detail"
+    ),
+    "minutes_continuity_diff": ColumnDescription(
+        "Home − away: minutes continuity (share from players with 20+ games on the team)",
+        "gold.team_roster_detail",
+    ),
+    "new_player_minutes_diff": ColumnDescription(
+        "Home − away: minute share of players acquired in the last 30 days",
+        "gold.team_roster_detail",
+    ),
+    "rookie_minutes_diff": ColumnDescription(
+        "Home − away: rookie minute share", "gold.team_roster_detail"
+    ),
+    "rotation_age_diff": ColumnDescription(
+        "Home − away: minutes-weighted age", "gold.team_roster_detail"
+    ),
+    "rotation_height_diff": ColumnDescription(
+        "Home − away: minutes-weighted height", "gold.team_roster_detail"
+    ),
+    "returning_strength_diff": ColumnDescription(
+        "Home − away: strength of players back from a 3+ game absence", "gold.team_roster_detail"
+    ),
+    "starters_minutes_last_diff": ColumnDescription(
+        "Home − away: starters' minutes last game", "gold.team_roster_detail"
+    ),
+    "starters_minutes_3d_diff": ColumnDescription(
+        "Home − away: starters' minutes in the last 3 days", "gold.team_roster_detail"
+    ),
+    "heavy_minute_players_diff": ColumnDescription(
+        "Home − away: players with 40+ minutes last game", "gold.team_roster_detail"
+    ),
+    "star_b2b_minutes_diff": ColumnDescription(
+        "Home − away: best player's minutes last game, when on a back-to-back",
+        "gold.team_roster_detail",
+    ),
+    "rotation_ot_minutes_diff": ColumnDescription(
+        "Home − away: rotation overtime minutes last game", "gold.team_roster_detail"
+    ),
+    "pace_product": ColumnDescription("Pace × pace", "gold.game_context"),
+    "home_3pt_matchup": ColumnDescription(
+        "Home team's 3-point attempt rate × the away team's opponent 3P% allowed",
+        "gold.game_context",
+    ),
+    "away_3pt_matchup": ColumnDescription(
+        "Away team's 3-point attempt rate × the home team's opponent 3P% allowed",
+        "gold.game_context",
+    ),
+    "oreb_matchup": ColumnDescription(
+        "Offensive-rebound % × opponent defensive-rebound %", "gold.game_context"
+    ),
+    "tov_matchup": ColumnDescription(
+        "Turnovers forced × opponent turnover rate", "gold.game_context"
+    ),
+    "paint_matchup": ColumnDescription(
+        "Paint scoring × opponent paint points allowed", "gold.game_context"
+    ),
+    "h2h_margin_season": ColumnDescription("Head-to-head margin this season", "gold.game_context"),
+    "h2h_margin_prior": ColumnDescription("Head-to-head margin last season", "gold.game_context"),
+    "revenge_home": ColumnDescription('Lost the last meeting ("revenge")', "gold.game_context"),
+    "revenge_away": ColumnDescription('Lost the last meeting ("revenge")', "gold.game_context"),
+    "division_game": ColumnDescription("Division and conference game flags", "gold.game_context"),
+    "conference_game": ColumnDescription("Division and conference game flags", "gold.game_context"),
+    "both_b2b": ColumnDescription("Both teams on a back-to-back", "gold.game_context"),
+    "games_back_playoffs_diff": ColumnDescription(
+        "Home − away: games back from the playoff line (6th seed)", "gold.team_standings"
+    ),
+    "conference_rank_diff": ColumnDescription(
+        "Home − away: conference rank", "gold.team_standings"
+    ),
+    "home_clinched": ColumnDescription("Home team: clinched or eliminated", "gold.team_standings"),
+    "away_clinched": ColumnDescription("Away team: clinched or eliminated", "gold.team_standings"),
+    "home_eliminated": ColumnDescription(
+        "Home team: clinched or eliminated", "gold.team_standings"
+    ),
+    "away_eliminated": ColumnDescription(
+        "Away team: clinched or eliminated", "gold.team_standings"
+    ),
+    "home_tank_mode": ColumnDescription(
+        "Home team: tanking indicator (bottom 5 after Feb 1)", "gold.team_standings"
+    ),
+    "away_tank_mode": ColumnDescription(
+        "Away team: tanking indicator (bottom 5 after Feb 1)", "gold.team_standings"
+    ),
+    "games_remaining_diff": ColumnDescription(
+        "Home − away: games remaining", "gold.team_standings"
+    ),
+    "play_in_race_diff": ColumnDescription(
+        "Home − away: in the play-in race (seeds 7-10 within 2 games)", "gold.team_standings"
+    ),
+    "series_game": ColumnDescription(
+        "Playoff series game number and series lead", "gold.game_context"
+    ),
+    "series_lead": ColumnDescription(
+        "Playoff series game number and series lead", "gold.game_context"
+    ),
+    "elimination_game": ColumnDescription("Elimination game", "gold.game_context"),
+    "venue_split_net_rating_diff": ColumnDescription(
+        "Home team's home-only net rating minus the away team's road-only net rating (season)",
+        "gold.team_strength_variants",
+    ),
+    "home_road_gap_diff": ColumnDescription(
+        "Home − away: gap between a team's home and road net rating", "gold.team_strength_variants"
+    ),
+    "league_ortg_30d": ColumnDescription(
+        "League scoring level over the last 30 days", "gold.game_context"
+    ),
+    "rotation_experience_diff": ColumnDescription(
+        "Home − away: minutes-weighted league experience (seasons)", "gold.team_roster_detail"
+    ),
+    "last_margin_diff": ColumnDescription(
+        "Home − away: last game's margin", "gold.team_strength_variants"
+    ),
 }
-"""Plain-language meaning and source of each adopted-model input and of the lineup14 family
-(the notebook's column tables)."""
+"""Plain-language meaning and source of every column in the research plan: the adopted
+model's inputs and all 13 families (the notebook's column tables)."""
 
 FAMILY_COLUMNS: Final[dict[str, tuple[str, ...]]] = {
     # research report "100 potential datapoints 2026-10-26": registered before any was scored.

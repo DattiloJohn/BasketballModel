@@ -90,6 +90,9 @@ class BacktestResultRow(BaseModel):
 LINEUP_COMPARISON: Final[str] = "availability+lineup14 C=0.01"
 """The lineup14 family's best candidate, backtested next to the adopted model for comparison
 (README §7: not adopted, so it is description, never a choice)."""
+ALL_COLUMNS_COMPARISON: Final[str] = "all columns C=0.01"
+"""The all-columns model's candidate chosen on 2012-2018 (every column in the research plan),
+backtested for comparison: not adopted (it is worse than the adopted model on 2012-2018)."""
 
 
 def out_of_sample_predictions(
