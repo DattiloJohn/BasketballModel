@@ -178,8 +178,24 @@ FAMILY_COLUMNS: Final[dict[str, tuple[str, ...]]] = {
     ),
     "splits": ("venue_split_net_rating_diff", "home_road_gap_diff"),
     "environment": ("league_ortg_30d", "rotation_experience_diff", "last_margin_diff"),
+    # gold.team_lineup_metrics, registered 2026-10-26 before it was scored: the projected
+    # lineup's last-14-game efficiency (PER, TS%, eFG%, USG%, WS/48, net rating, AST/TO, PIE and
+    # the offensive four factors) and the team's last-14 defensive four factors
+    "lineup14": (
+        "lineup14_efg_pct_diff", "lineup14_ts_pct_diff", "lineup14_tov_pct_diff",
+        "lineup14_ft_rate_diff", "lineup14_ast_to_diff", "lineup14_orb_pct_diff",
+        "lineup14_drb_pct_diff", "lineup14_usg_pct_diff", "lineup14_per_diff",
+        "lineup14_ws48_diff", "lineup14_net_rating_diff", "lineup14_pie_diff",
+        "team14_opp_efg_pct_diff", "team14_opp_tov_pct_diff", "team14_drb_pct_diff",
+        "team14_opp_ft_rate_diff",
+    ),
 }  # fmt: skip
-"""The 12 families of the research report, by name."""
+"""Feature families by name: the research report's 12, then later ones."""
+RESEARCH_FAMILIES: Final[tuple[str, ...]] = (
+    "schedule", "travel", "strength", "form", "style", "luck", "roster", "fatigue", "matchup",
+    "standings", "splits", "environment",
+)  # fmt: skip
+"""The research report's 12 families (the LightGBM candidate registered with them uses these)."""
 
 IDENTIFIER_COLUMNS: Final[frozenset[str]] = frozenset(
     {

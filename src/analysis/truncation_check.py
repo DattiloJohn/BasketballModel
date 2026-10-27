@@ -32,6 +32,7 @@ import pandas as pd
 from src.core.config import get_settings
 from src.features import (
     game_context,
+    lineup_metrics,
     player_availability,
     roster_detail,
     schedule_context,
@@ -53,6 +54,7 @@ BUILDERS: Final[dict[str, tuple[Builder, int]]] = {
     "gold.team_standings": (standings.build_standings, 1),
     "gold.team_style": (team_style.build_team_style, 1),
     "gold.team_roster_detail": (roster_detail.build_roster_detail, 0),
+    "gold.team_lineup_metrics": (lineup_metrics.build_lineup_metrics, 0),
     "gold.game_context": (game_context.build_game_context, 1),
 }
 """Table -> (builder, days after the cutoff that must still match), in build order."""

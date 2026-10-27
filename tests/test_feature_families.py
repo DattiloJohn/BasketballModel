@@ -28,7 +28,7 @@ from src.features import (
     team_style,
 )
 from src.features.feature_sets import FeatureLeakageError, UnknownFeatureSetError
-from src.modeling import model_experiments
+from src.modeling import model_experiments, win_model
 from src.nba import fetch_advanced_logs as fal
 from tests.support import game_rows, load_league
 
@@ -310,9 +310,15 @@ class TestFamilies(unittest.TestCase):
         with self.assertRaises(FeatureLeakageError):
             feature_sets.build_feature_set("availability+style", allowed)
 
-    def test_twelve_families_registered_with_three_candidates_each(self) -> None:
-        self.assertEqual(len(feature_sets.FAMILY_COLUMNS), 12)
-        self.assertEqual(sum(len(columns) for columns in feature_sets.FAMILY_COLUMNS.values()), 107)
+    def test_families_registered_with_three_candidates_each(self) -> None:
+        self.assertEqual(len(feature_sets.FAMILY_COLUMNS), 13)
+        research = feature_sets.RESEARCH_FAMILIES
+        self.assertEqual(len(research), 12)
+        self.assertEqual(sum(len(feature_sets.FAMILY_COLUMNS[f]) for f in research), 107)
+        self.assertEqual(len(feature_sets.FAMILY_COLUMNS["lineup14"]), 16)
+        # the LightGBM candidate keeps the 12 families it was registered and scored with
+        booster = win_model.candidate("lightgbm availability+all families")
+        self.assertEqual(booster.feature_set, "availability+" + "+".join(research))
         for family in feature_sets.FAMILY_COLUMNS:
             self.assertEqual(len(model_experiments.family_candidates(family)), 3)
         with self.assertRaises(KeyError):

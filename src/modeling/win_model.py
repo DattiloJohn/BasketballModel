@@ -38,6 +38,7 @@ from pydantic import BaseModel, ConfigDict
 
 from src.features.feature_sets import (
     FAMILY_COLUMNS,
+    RESEARCH_FAMILIES,
     FeatureSet,
     FeatureSetName,
     build_feature_set,
@@ -123,8 +124,9 @@ CANDIDATES: Final[tuple[Candidate, ...]] = (
         feature_set="missing_only",
         inverse_regularization=0.1,
     ),
-    # the 12 research-report families on top of the adopted availability model, registered
-    # 2026-10-26 before any was scored (src.modeling.model_experiments runs them)
+    # the feature families on top of the adopted availability model, each registered before it
+    # was scored: the research report's 12 on 2026-10-26, then lineup14 (2026-10-26)
+    # (src.modeling.model_experiments runs them)
     *(
         Candidate(
             name=f"availability+{family} C={c}",
@@ -138,7 +140,7 @@ CANDIDATES: Final[tuple[Candidate, ...]] = (
     Candidate(
         name="lightgbm availability+all families",
         kind="lightgbm",
-        feature_set="availability+" + "+".join(FAMILY_COLUMNS),
+        feature_set="availability+" + "+".join(RESEARCH_FAMILIES),
     ),
 )
 """The first nine were registered 2026-10-26 before any was scored; the four availability
