@@ -323,6 +323,13 @@ class TestFamilies(unittest.TestCase):
             self.assertEqual(len(model_experiments.family_candidates(family)), 3)
         with self.assertRaises(KeyError):
             model_experiments.family_candidates("nonsense")
+        swapped = model_experiments.family_candidates("lineup14", base="compact")
+        self.assertEqual(
+            [candidate.name for candidate in swapped],
+            [f"compact+lineup14 C={c}" for c in win_model.FAMILY_INVERSE_REGULARIZATION],
+        )
+        with self.assertRaises(KeyError):
+            model_experiments.family_candidates("roster", base="compact")
 
 
 if __name__ == "__main__":

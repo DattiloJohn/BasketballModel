@@ -90,17 +90,22 @@ def family_candidates(family: str, base: str | None = None) -> list[win_model.Ca
     return found
 
 
-def run_family(frame: pd.DataFrame, allowed: Sequence[str], family: str) -> FamilyResult:
+def run_family(
+    frame: pd.DataFrame, allowed: Sequence[str], family: str, base: str | None = None
+) -> FamilyResult:
     """Score a family's candidates, then compare the best with the adopted model.
 
     The candidates are scored on the selection seasons; the comparison covers both season sets.
+    With ``base`` the family is added to that set instead of the adopted model's (``compact``:
+    lineup14 in place of the availability inputs), and the result is labelled
+    ``family on base``.
     """
-    scores = win_model.choose(frame, allowed, family_candidates(family))
+    scores = win_model.choose(frame, allowed, family_candidates(family, base))
     best = scores[0]
     baseline = win_model.choose(frame, allowed, [win_model.candidate(win_model.ADOPTED_MODEL)])[0]
     verdict = win_model.compare(frame, allowed, best.name)
     return FamilyResult(
-        family=family,
+        family=family if base is None else f"{family} on {base}",
         candidate=best.name,
         baseline=win_model.ADOPTED_MODEL,
         selection_brier=best.brier,
@@ -171,6 +176,9 @@ def main(argv: list[str] | None = None) -> int:
     """Run family suites, or print the recorded history."""
     parser = argparse.ArgumentParser(description="Feature-family experiments")
     parser.add_argument("--suite", nargs="+", choices=[*FAMILY_COLUMNS, "all"])
+    parser.add_argument(
+        "--base", help="add the families to this set instead of the adopted model's (e.g. compact)"
+    )
     parser.add_argument("--record", action="store_true", help="save to meta.model_experiments")
     parser.add_argument("--history", action="store_true")
     arguments = parser.parse_args(argv)
@@ -185,7 +193,7 @@ def main(argv: list[str] | None = None) -> int:
         frame, allowed = win_model.load_training_frame(connection), win_model._allowed(connection)
         results = []
         for family in families:
-            result = run_family(frame, allowed, family)
+            result = run_family(frame, allowed, family, arguments.base)
             print(describe(result), flush=True)
             results.append(result)
         if arguments.record:

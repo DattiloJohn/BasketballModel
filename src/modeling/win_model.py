@@ -137,6 +137,17 @@ CANDIDATES: Final[tuple[Candidate, ...]] = (
         for family in FAMILY_COLUMNS
         for c in FAMILY_INVERSE_REGULARIZATION
     ),
+    # lineup14 in place of the availability inputs (both describe tonight's lineup), registered
+    # 2026-10-26 before it was scored
+    *(
+        Candidate(
+            name=f"compact+lineup14 C={c}",
+            kind="logistic",
+            feature_set="compact+lineup14",
+            inverse_regularization=c,
+        )
+        for c in FAMILY_INVERSE_REGULARIZATION
+    ),
     Candidate(
         name="lightgbm availability+all families",
         kind="lightgbm",
