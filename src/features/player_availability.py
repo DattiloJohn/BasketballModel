@@ -186,9 +186,12 @@ def team_availability_sql(spine: SqlText, with_injuries: bool = False) -> SqlTex
         totals AS (
             SELECT game_id, team_id,
                    count(*)                                          AS rotation_size,
-                   sum(value) FILTER (WHERE available)               AS available_strength,
-                   coalesce(sum(value) FILTER (WHERE NOT available), 0) AS missing_strength,
-                   coalesce(sum(exp_min) FILTER (WHERE NOT available), 0) AS missing_minutes,
+                   -- ordered sums: a parallel float sum is not bit-identical between builds
+                   sum(value ORDER BY player_id) FILTER (WHERE available) AS available_strength,
+                   coalesce(sum(value ORDER BY player_id) FILTER (WHERE NOT available), 0)
+                                                                     AS missing_strength,
+                   coalesce(sum(exp_min ORDER BY player_id) FILTER (WHERE NOT available), 0)
+                                                                     AS missing_minutes,
                    count(*) FILTER (WHERE NOT available)             AS missing_players
             FROM rotation GROUP BY game_id, team_id
         )

@@ -426,10 +426,16 @@ COLUMN_DESCRIPTIONS: Final[dict[str, ColumnDescription]] = {
     ),
     "h2h_margin_season": ColumnDescription("Head-to-head margin this season", "gold.game_context"),
     "h2h_margin_prior": ColumnDescription("Head-to-head margin last season", "gold.game_context"),
-    "revenge_home": ColumnDescription('Lost the last meeting ("revenge")', "gold.game_context"),
-    "revenge_away": ColumnDescription('Lost the last meeting ("revenge")', "gold.game_context"),
-    "division_game": ColumnDescription("Division and conference game flags", "gold.game_context"),
-    "conference_game": ColumnDescription("Division and conference game flags", "gold.game_context"),
+    "revenge_home": ColumnDescription(
+        "Home team lost the last meeting (revenge)", "gold.game_context"
+    ),
+    "revenge_away": ColumnDescription(
+        "Away team lost the last meeting (revenge)", "gold.game_context"
+    ),
+    "division_game": ColumnDescription("1 for a game between division rivals", "gold.game_context"),
+    "conference_game": ColumnDescription(
+        "1 for a game between teams of the same conference", "gold.game_context"
+    ),
     "both_b2b": ColumnDescription("Both teams on a back-to-back", "gold.game_context"),
     "games_back_playoffs_diff": ColumnDescription(
         "Home − away: games back from the playoff line (6th seed)", "gold.team_standings"
@@ -437,13 +443,17 @@ COLUMN_DESCRIPTIONS: Final[dict[str, ColumnDescription]] = {
     "conference_rank_diff": ColumnDescription(
         "Home − away: conference rank", "gold.team_standings"
     ),
-    "home_clinched": ColumnDescription("Home team: clinched or eliminated", "gold.team_standings"),
-    "away_clinched": ColumnDescription("Away team: clinched or eliminated", "gold.team_standings"),
+    "home_clinched": ColumnDescription(
+        "Home team has clinched a playoff place", "gold.team_standings"
+    ),
+    "away_clinched": ColumnDescription(
+        "Away team has clinched a playoff place", "gold.team_standings"
+    ),
     "home_eliminated": ColumnDescription(
-        "Home team: clinched or eliminated", "gold.team_standings"
+        "Home team is eliminated from the playoffs", "gold.team_standings"
     ),
     "away_eliminated": ColumnDescription(
-        "Away team: clinched or eliminated", "gold.team_standings"
+        "Away team is eliminated from the playoffs", "gold.team_standings"
     ),
     "home_tank_mode": ColumnDescription(
         "Home team: tanking indicator (bottom 5 after Feb 1)", "gold.team_standings"
@@ -457,11 +467,9 @@ COLUMN_DESCRIPTIONS: Final[dict[str, ColumnDescription]] = {
     "play_in_race_diff": ColumnDescription(
         "Home − away: in the play-in race (seeds 7-10 within 2 games)", "gold.team_standings"
     ),
-    "series_game": ColumnDescription(
-        "Playoff series game number and series lead", "gold.game_context"
-    ),
+    "series_game": ColumnDescription("Game number within the playoff series", "gold.game_context"),
     "series_lead": ColumnDescription(
-        "Playoff series game number and series lead", "gold.game_context"
+        "Home team's series lead before the game (playoffs)", "gold.game_context"
     ),
     "elimination_game": ColumnDescription("Elimination game", "gold.game_context"),
     "venue_split_net_rating_diff": ColumnDescription(

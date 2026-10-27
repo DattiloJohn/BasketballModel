@@ -158,7 +158,7 @@ downstream fresh.
 | `team_style.py` | `gold.team_style` (rows 37-57): season-to-date advanced box (PIE, TS%, paint, fast-break, second-chance and off-turnover points, shot and assist mix) and shooting luck against the league's rates as of that date. |
 | `roster_detail.py` | `gold.team_roster_detail` (rows 58-76, 99): on the availability module's rotation rows (`rotation_ctes`): star missing, top-2/top-3/starters/bench strength, on-court-net-rating strength, usage-weighted ORtg, continuity, new and rookie minutes, age, height, returning players, starters' recent minutes and back-to-back load, experience. |
 | `game_context.py` | `gold.game_context` (game grain; rows 20-21, 77-86, 93-94, 98): the league's home-win rate over two earlier seasons and an Elo pass with a season-varying home advantage, pace and rebound/turnover/3-point/paint matchups, head-to-head, division/conference, both on a back-to-back, playoff series state, league scoring over 30 days. |
-| `feature_sets.py` | Named input sets (`elo_only`, `compact`, `four_factors`, `availability`, `missing_only`, `full`) and `require_pre_game_features`, which refuses any column outside `meta.feature_columns` or any identifier. |
+| `feature_sets.py` | Named input sets (`elo_only`, `compact`, `four_factors`, `availability`, `missing_only`, `full`; `base+family+…` adds families), `FAMILY_COLUMNS` (the 12 research families and `lineup14`), `RESEARCH_FAMILIES`, `ALL_COLUMNS_SET` (every column in the plan, 135 inputs), `INPUT_GROUPS` (those inputs in 18 groups), `COLUMN_DESCRIPTIONS` (meaning and source of each) and `require_pre_game_features`, which refuses any column outside `meta.feature_columns` or any identifier. `full` is every allowlisted column, so it grows as gold tables are added (the `lightgbm full` candidate was scored on 90 columns when registered; on today's 404 it scores 0.20883 on 2012-2018, ahead of Elo's 0.20942). |
 
 ### Modeling (`src/modeling/`)
 
@@ -229,7 +229,7 @@ median fills, the candidates, the platinum allowlist and views, saved runs and t
 | `platinum.game_features` | `game_id` | `warehouse --layers platinum` | Identifiers, `played` (bookkeeping), `neutral_site`, `is_playoffs`, `home_/away_elo_pre`, `elo_diff`, `elo_prob_home`, `elo_logit`, and for each `gold.team_form` column `home_*`, `away_*` and `*_diff`. Gates: every played game once, Elo present. |
 | `platinum.training_set` (view) | `game_id` | same | Allowlisted columns of played games, plus `home_win`, `home_score`, `away_score`. |
 | `platinum.inference_set` (view) | `game_id` | same | Allowlisted columns of upcoming games. |
-| `meta.feature_columns` | `column_name` | same | The pre-tip-off allowlist (90 columns): identifiers plus every column the gold builders create; never `played`, scores or results. |
+| `meta.feature_columns` | `column_name` | same | The pre-tip-off allowlist (412 columns): identifiers plus every column the gold builders create; never `played`, scores or results. |
 | `meta.model_runs`, `meta.model_run_seasons`, `meta.model_run_predictions` | run; run, season; run, game | `win_model --record` | Saved walk-forward runs. |
 | `bronze.odds_api_snapshots` | `requested_ts` | `odds_api_load` | 15,144 hourly instants, 2023-10-24 to 2026-06-14; snapshot JSON as text. |
 | `silver.odds_api_events` | `requested_ts, event_id, copy_no` | `odds_api_load` | 155,772 listings of 4,025 events. |
@@ -306,6 +306,13 @@ sum of its players' points in every game; the third digit of `game_id` matches `
   `roster_detail`, whose starters/bench split had depended on row order; not a leak).
 - Closing lines are benchmarks and backtest prices, never model inputs: the odds tables feed
   neither `platinum.game_features` nor `meta.feature_columns`.
+
+- **Reproducible builds (2026-10-27).** Two rebuilds of every gold table are bit-for-bit
+  identical. DuckDB adds a `GROUP BY` sum in parallel, so floating-point totals used to differ in
+  the last digit between builds (`team_form`, `team_availability`, `team_roster_detail`,
+  `team_lineup_metrics`; at most 1e-14). That changed the data's hash, so a saved model search no
+  longer matched, and could flip a tie in a tree model. Float group sums now take an `ORDER BY`
+  and the roster roll-up reads its rows in a fixed order.
 
 ## 5. Definitions that are intentionally different
 
@@ -444,10 +451,10 @@ commands in §8.
   families, 135 inputs; `all columns C=0.01 / 0.1 / 1` registered before scoring). Best C = 0.01:
   0.20770 on 2012-2018 against 0.20539 for the adopted model; paired +0.00230 (+0.00084 to
   +0.00372, 2/7 seasons better) and −0.00152 on 2019-2025 (−0.00288 to −0.00021, 5/7). **Which
-  inputs help** (`input_groups`): grown from Elo, the error falls until availability is in (the
-  adopted inputs, 0.20538 / 0.21200), schedule adds 0.00004, and every later family makes
-  2012-2018 worse; inside the full model only roster helps on both season sets, while matchup
-  (−0.00099) and travel (−0.00081) hurt most. In the betting backtest (comparison only) it scores
+  inputs help** (`input_groups`): grown from Elo, the adopted 12 inputs reach 0.20538 on
+  2012-2018 (C = 0.01, mean of season Briers) and schedule 0.20534; every larger set is worse on
+  2012-2018 than the 12 inputs. Inside the full model roster (+0.00012 / +0.00043), splits and Elo
+  help on both season sets, while matchup (−0.00099) and travel (−0.00081) hurt most. In the betting backtest (comparison only) it scores
   Brier 0.20178 on the 3,959 bettable games (adopted 0.20453, market 0.19956), +0.18% pooled at
   edge 0 in the band, and +9.55% (136 bets) and +9.28% (188 bets) in the honest test — each under
   one standard error, on seasons inside 2019-2025. The research report's section 15 has the tables.

@@ -16,9 +16,9 @@ under the project's rules (lag-1 or known before tip-off; chosen on 2012-2018, c
 - **All the columns at once** (the adopted 12 inputs and all 13 families: 135 inputs, section 15):
   clearly worse than the adopted model on 2012-2018 (+0.00230, interval above zero, 2/7
   seasons) and better on 2019-2025 (−0.00152, 5/7), so not adopted. "Which inputs help" (the
-  strikeout model's group ablation) shows the gain is all in the adopted 12 inputs: grown from
-  Elo, the model is best once availability is in (0.20538 on 2012-2018) and every family after
-  schedule makes 2012-2018 worse; matchup and travel hurt most.
+  strikeout model's group ablation) shows the gain is in the adopted 12 inputs: grown from Elo,
+  those 12 reach 0.20538 on 2012-2018 and schedule 0.20534; every larger set is worse than that
+  (0.20620 to 0.20770), and inside the full model matchup and travel hurt most.
 - Replacing the availability inputs with lineup14 is worse in every season. The 10-model search
   (LightGBM, XGBoost, CatBoost, MLP and others) finds nothing better than the adopted logistic
   model on its 12 inputs.
@@ -337,7 +337,7 @@ played start to finish. The leakage check finds 0 differing cells at all 8 cutof
 
 ### 14. Other tests after the report
 
-**BaseballModel's model search** (`python -m src.modeling.model_search`, notebook section 11):
+**BaseballModel's model search** (`python -m src.modeling.model_search`, notebook section 10):
 the ten BaseballModel families on the adopted model's 12 inputs, trained on 2011-2018 and scored
 on 2019-2025 (8,919 games). The adopted model fit once on 2011-2018 scores best (Brier 0.2125, AUC
 0.718), then LDA 0.2131, the XGBoost + LightGBM + CatBoost ensemble 0.2133 (the search's pick on
@@ -422,21 +422,26 @@ full set (**positive = the group helps**).
 | + availability (the adopted model's inputs) | 12 | **0.20538** | 0.21200 |
 | + schedule | 22 | 0.20534 | 0.21213 |
 | + travel | 32 | 0.20627 | 0.21203 |
-| … + roster (11 groups) | 83 | 0.20646 | 0.21097 |
+| … + roster (12 groups) | 83 | 0.20646 | 0.21097 |
 | all 18 groups | 135 | 0.20770 | 0.21073 |
 
-**Reading.** Inside the all-columns model, with so many overlapping inputs, no single group moves
-2012-2018 by more than 0.0001 in its favour; only roster helps on both season sets. Two groups
-hurt on 2012-2018 by about 0.001 each — matchup and travel — and dropping them would still leave
-the model behind the adopted one. Grown from Elo, the error falls until availability is in (the
-adopted model's 12 inputs; the ablation reproduces its 0.20538 / 0.21200), schedule adds 0.00004,
-and from travel on every family makes 2012-2018 worse while 2019-2025 keeps improving. The gain is
-in the adopted 12 inputs; the families carry the post-2019 lift seen throughout this report.
+**Reading.** Inside the all-columns model, with so many overlapping inputs, no group is worth
+much on its own: the largest help on 2012-2018 is roster's +0.00012. Roster, splits and Elo help
+on both season sets (Elo and splits by +0.00006 or less). Two groups hurt on 2012-2018 by about
+0.001 each — matchup and travel — and dropping both still leaves the model behind the adopted one
+(0.20592 against 0.20539). Grown from Elo, the error falls as team form, rest and above all
+availability come in (game type alone adds 0.00007), reaching 0.20538 with the adopted model's 12
+inputs (this table's C = 0.01 and mean of season Briers; the adopted model itself, C = 0.1 and
+pooled over games, scores 0.20539 / 0.21200); schedule takes it to 0.20534. Travel then adds
+0.00093, and every later set stays worse on 2012-2018 than the 12 inputs, although a few groups
+(strength, form, roster, splits) lower it slightly where they are added; 2019-2025 improves
+overall (0.21200 to 0.21073) but not at every step. The gain is in the adopted 12 inputs; the
+families carry the post-2019 lift seen throughout this report.
 
 **What is left.** A separate, pre-registered re-test of roster (the one family with a sizeable
 2012-2018 gain). BPM and VORP, if Basketball-Reference's shooting-context baseline becomes
 available. Beyond box scores: play-by-play (on/off, lineup combinations), referees, tracking —
-the data the closing line most likely carries and these 116 columns do not.
+the data the closing line most likely carries and these 116 datapoints (123 family columns) do not.
 
 **Test first** (priority A, cheapest): 1, 2, 4, 8 (schedule); 11, 13, 15, 20 (travel); 21, 25 (strength);
 34 (form); 53, 54 (luck); 58, 60, 64 (roster); 89, 90 (standings).

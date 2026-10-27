@@ -44,13 +44,14 @@ on a module: §1 data flow and build order, §2 modules, §3 warehouse inventory
   adopted. `gold.team_lineup_metrics` (family `lineup14`: the projected lineup's last-14-game PER,
   TS%, eFG%, USG%, WS/48, net rating, AST/TO, PIE and four factors) was added later; not adopted.
   The model on every column (135 inputs, `all columns` candidates) was not adopted either;
-  `src.modeling.input_groups` measures which input groups help. New gold tables must pass `python -m src.analysis.truncation_check` (add the builder
-  to its `BUILDERS`).
+  `src.modeling.input_groups` measures which input groups help. New gold tables must pass
+  `python -m src.analysis.truncation_check` (add the builder to its `BUILDERS`).
 - `src/odds/`: the Odds API moneyline pull (spends credits; run by hand with `ODDS_API_KEY`),
   then load → match → close into `platinum.game_odds` (2023-24 to 2025-26). The closing line is a
   benchmark only: it beats the model (Brier 0.1996 vs 0.2045). The NBA Cup finals (2023-24 on)
   are in `silver.games` with no close. `python -m src.modeling.backtest`
-  bets the model against it; choosing on season N−1 and betting N lost both bet seasons.
+  bets the model against it; choosing on season N−1 and betting N placed no bets on 2024-25 and
+  lost on 2025-26.
 - Data comes from stats.nba.com through the `nba_api` package. Seasons are named by their start
   year (`2024` = 2024-25). `game_id` is text (ten digits with leading zeros).
 - 2019-20 (COVID suspension and bubble) and 2020-21 (72 games) are short seasons; decide how to
@@ -71,7 +72,8 @@ on a module: §1 data flow and build order, §2 modules, §3 warehouse inventory
   rotation players; ratings and expected minutes come from earlier appearances only.
 - `meta.feature_columns` is an allowlist built from provenance. Call
   `feature_sets.require_pre_game_features` (via `build_feature_set`) before training.
-- Walk-forward trains on earlier seasons only. Choices are made on 2011-2018 and confirmed on
+- Walk-forward trains on earlier seasons only. Choices are made on 2012-2018 (Elo's settings on
+  2011-2018) and confirmed on
   2019-2025; a confirmation season never informs a choice. New candidates are registered in
   `win_model.CANDIDATES` before they are scored.
 - Closing lines are benchmarks and backtest prices, never model inputs.
@@ -95,6 +97,9 @@ $PY -m ruff check src tests && $PY -m ruff format --check src tests
 
 - Annotate every function. mypy runs strict with the Pydantic plugin. Pydantic models use
   `ConfigDict(strict=True, frozen=True, extra="forbid")`.
+- Builds are bit-for-bit reproducible: a floating-point `sum` in a `GROUP BY` takes an
+  `ORDER BY` (DuckDB adds in parallel otherwise), and SQL rows feeding pandas roll-ups are
+  ordered. Two rebuilds of every gold table match exactly.
 - SQL generators are pure (`*_sql() -> SqlText`), executors are thin and record their build,
   and loaders do the I/O. Library code logs; only CLI `main()`s and notebooks print.
 - Ruff runs at 100 columns, with google docstrings and complexity ≤ 10.

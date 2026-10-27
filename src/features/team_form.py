@@ -98,7 +98,9 @@ def team_form_sql(spine: SqlText) -> SqlText:
         WITH team_rows AS ({team_rows_sql(spine)}),
         season_totals AS (
             SELECT team_id, season,
-                   100.0 * (sum(pts) - sum(opp_pts)) / sum(poss) AS full_season_net_rating
+                   -- ordered: a parallel float sum is not bit-identical between builds
+                   100.0 * (sum(pts) - sum(opp_pts)) / sum(poss ORDER BY game_id)
+                                                                AS full_season_net_rating
             FROM team_rows WHERE played GROUP BY ALL
         ),
         windows AS (

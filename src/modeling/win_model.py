@@ -167,8 +167,10 @@ CANDIDATES: Final[tuple[Candidate, ...]] = (
     ),
 )
 """The first nine were registered 2026-10-26 before any was scored; the four availability
-candidates later that day, before they were scored; then the 37 family candidates, before any of
-them was scored."""
+candidates later that day, before they were scored; then the 36 research-family candidates and
+the LightGBM on their columns, before any of them was scored; then, each before it was scored,
+the lineup14 candidates, the compact+lineup14 candidates and the all-columns candidates. Every
+candidate is registered before it is scored."""
 
 ADOPTED_MODEL: Final[str] = "availability C=0.1"
 """The adopted model (README §7). ``--confirm``, the backtest and the predictions use it.

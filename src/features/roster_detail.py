@@ -152,6 +152,8 @@ def player_rows_sql(spine: SqlText, with_injuries: bool) -> SqlText:
         LEFT JOIN silver.games AS pg ON pg.game_id = ts.prev_game_id
         LEFT JOIN bio ON bio.player_id = r.player_id AND bio.season = ts.season
         LEFT JOIN first_season AS fs ON fs.player_id = r.player_id
+        -- a fixed row order: the roll-up's float sums depend on it
+        ORDER BY r.game_id, r.team_id, r.player_id
     """
 
 

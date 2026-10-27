@@ -150,7 +150,8 @@ def league_sql() -> SqlText:
                sum(pts) AS pts, sum(fgm) AS fg, sum(fga) AS fga, sum(ftm) AS ft,
                sum(fta) AS fta, sum(oreb) AS orb, sum(reb) AS trb, sum(ast) AS ast,
                sum(tov) AS tov, sum(pf) AS pf,
-               sum(poss) AS poss, sum(team_min) AS team_min, count(*) AS team_games
+               sum(poss ORDER BY game_id, team_id) AS poss, sum(team_min) AS team_min,
+               count(*) AS team_games
         FROM team_box GROUP BY season
     """
 
@@ -255,12 +256,13 @@ def lineup_metrics_sql(spine: SqlText, with_injuries: bool = False) -> SqlText:
         " * 15 / lg.lg_aper"
     )
     weighted = ", ".join(
-        f"sum(exp_min * {m}) FILTER (WHERE {m} IS NOT NULL)"
-        f" / nullif(sum(exp_min) FILTER (WHERE {m} IS NOT NULL), 0) AS lineup14_{m}"
+        f"sum(exp_min * {m} ORDER BY player_id) FILTER (WHERE {m} IS NOT NULL)"
+        f" / nullif(sum(exp_min ORDER BY player_id) FILTER (WHERE {m} IS NOT NULL), 0)"
+        f" AS lineup14_{m}"
         for m in ("orb_pct", "drb_pct", "usg_pct", "per", "ws48", "net_rating", "pie")
     )
     projected = ", ".join(
-        f"sum(exp_min * {c} / min) AS proj_{c}"
+        f"sum(exp_min * {c} / min ORDER BY player_id) AS proj_{c}"
         for c in ("fgm", "fga", "fg3m", "ftm", "fta", "ast", "tov", "pts")
     )
     team_window = f"(PARTITION BY team_id {order})"
@@ -303,12 +305,13 @@ def lineup_metrics_sql(spine: SqlText, with_injuries: bool = False) -> SqlText:
         ),
         team_seasons AS (
             SELECT team_id, season, sum(ast) / sum(fgm) AS ast_per_fg,
-                   48 * sum(poss) / (sum(team_min) / 5) AS pace
+                   48 * sum(poss ORDER BY game_id) / (sum(team_min) / 5) AS pace
             FROM team_box GROUP BY team_id, season
         ),
         league_aper AS (
             SELECT s.season,
-                   sum((lc.pace / ts.pace) * {per_bracket_sql("ts.ast_per_fg", "lc")})
+                   sum((lc.pace / ts.pace) * {per_bracket_sql("ts.ast_per_fg", "lc")}
+                       ORDER BY s.player_id, s.team_id)
                        / sum(s.min) AS lg_aper
             FROM season_stints AS s
             JOIN team_seasons AS ts USING (team_id, season)
@@ -325,7 +328,7 @@ def lineup_metrics_sql(spine: SqlText, with_injuries: bool = False) -> SqlText:
             FROM player_box
         ),
         lineup_players AS (
-            SELECT r.game_id, r.team_id, r.exp_min, tg.season,
+            SELECT r.game_id, r.team_id, r.player_id, r.exp_min, tg.season,
                    ps.* EXCLUDE (game_id, game_date, player_id)
             FROM rotation AS r
             JOIN team_games AS tg ON tg.game_id = r.game_id AND tg.team_id = r.team_id
@@ -334,7 +337,7 @@ def lineup_metrics_sql(spine: SqlText, with_injuries: bool = False) -> SqlText:
             WHERE r.available
         ),
         player_metrics AS (
-            SELECT lp.game_id, lp.team_id, lp.exp_min, lp.min,
+            SELECT lp.game_id, lp.team_id, lp.player_id, lp.exp_min, lp.min,
                    {", ".join(f"lp.{c}" for c in ("fgm", "fga", "fg3m", "ftm", "fta", "ast", "tov", "pts"))},
                    100 * (oreb * (t_min / 5)) / nullif(min * (t_oreb + o_dreb), 0) AS orb_pct,
                    100 * (dreb * (t_min / 5)) / nullif(min * (t_dreb + o_oreb), 0) AS drb_pct,
