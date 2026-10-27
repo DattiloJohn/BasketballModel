@@ -1,9 +1,26 @@
-# 100 potential datapoints for the NBA home-win model
+# 100 potential datapoints for the NBA home-win model: research table, then build and test
 
 Researched 2026-10-26 for the home-win model (**W**). Each row is a hypothesis to test
 under the project's rules (lag-1 or known before tip-off; chosen on 2012-2018, confirmed on
 2019-2025), not a promised gain. The closing line beats the model (Brier 0.1996 vs 0.2045,
 2023-2025), so most of these can at best improve accuracy, not betting returns.
+
+**Status (updated 2026-10-26, after the follow-ups).**
+
+- All 100 datapoints were built (six gold tables plus a hand-built arena table) and tested as 12
+  families, plus one follow-up family of 16 columns (`lineup14`, section 13). **None was
+  adopted**: the adopted model is still `availability C=0.1` with 12 inputs.
+- Every family, the follow-up included, helps only on 2019-2025, the seasons that confirm a
+  choice, never clearly on 2012-2018, where choices are made. The largest effects: roster
+  (−0.00053 / −0.00111) and lineup14 (−0.00017 / −0.00091).
+- Replacing the availability inputs with lineup14 is worse in every season. The 10-model search
+  (LightGBM, XGBoost, CatBoost, MLP and others) finds nothing better than the adopted logistic
+  model on its 12 inputs.
+- Betting: no model beats the closing line. Adding lineup14 closes about a quarter of the Brier
+  gap to the market (0.20325 against 0.20453 and 0.19956) in a comparison-only backtest.
+- Every number here was checked: the leakage check finds 0 differences in all 10 gold tables at
+  8 cutoffs, and an independent re-implementation reproduces every feature, model score and
+  backtest figure (section 14).
 
 **Test results (2026-10-26, re-scored after the data fixes).** All 100 were built and tested;
 **no family was adopted**. The numbers below are from after 26 past neutral-site games were
@@ -54,7 +71,8 @@ the one family with a sizeable selection-period gain (−0.00053, 4/7) and is th
 pre-registered re-test.
 
 **Leakage check** (`python -m src.analysis.truncation_check`, every later result hidden at 8 cutoffs,
-2012-02-01 to 2026-02-10): 0 differing cells in all nine gold tables. Its first run flagged
+2012-02-01 to 2026-02-10): 0 differing cells in all ten gold tables (the nine above and
+`gold.team_lineup_metrics`; 80 of 80 checks, re-run 2026-10-26). Its first run flagged
 `gold.team_roster_detail` (96 to 1,199 cells per cutoff, only in the starters/bench split): not a
 leak but a tie — players with equal expected minutes were split by row order, which changes
 between rebuilds. Ties now go to value, then player id (commit 3c7c9e4); the re-check found 0
@@ -75,7 +93,9 @@ adopted); LightGBM on every column (not adopted); the closing line (a benchmark,
 **Checked against the warehouse (read-only, 2026-10-26):**
 - `bronze.nba_team_game_log` / `nba_player_game_log` (2010-2026): box score per team and player;
   no per-game advanced fields.
-- `bronze.nba_schedule`: tip-off times for 2023-2026 only; earlier seasons have dates.
+- `bronze.nba_schedule`: tip-off times for 2023-2026 only at first; since the data fixes it is
+  loaded for every season from 2010-11, with arena cities (used to flag 26 past neutral-site
+  games) and tip-off times.
 - `stats.nba.com` season-wide logs, one request per season (probed 2026-10-26): team **Advanced**
   (off/def/net rating, PIE, TS%, AST%, POSS), **Misc** (paint, fast-break, second-chance, off-TOV
   points, both sides), **Scoring** (shot and assist mix), **Opponent**; player **Advanced** (on-court
@@ -112,7 +132,7 @@ adopted); LightGBM on every column (not adopted); the closing line (a benchmark,
 | 11 | Miles travelled since the last game | static | `travel_miles` | Great-circle between arenas | A | +0.00093 / -0.00027 | Built (`gold.team_schedule`); family `travel` tested, **not adopted** |
 | 12 | Miles travelled in the last 7 days | static | `travel_miles_7d` | Cumulative | B | +0.00093 / -0.00027 | Built (`gold.team_schedule`); family `travel` tested, **not adopted** |
 | 13 | Time zones crossed since the last game (signed east/west) | static | `tz_shift` | Jet lag, eastward worse | A | +0.00093 / -0.00027 | Built (`gold.team_schedule`); family `travel` tested, **not adopted** |
-| 14 | Body-clock tip time (tip-off in the team's home time zone) | static + have | `body_clock_tip_hour` | West teams in 12 pm ET games; tip times 2023+, else the typical local 7:30 pm | B | +0.00093 / -0.00027 | Built (`gold.team_schedule`); family `travel` tested, **not adopted** |
+| 14 | Body-clock tip time (tip-off in the team's home time zone) | static + have | `body_clock_tip_hour` | West teams in 12 pm ET games; real tip times for every season (the schedule now covers 2010-11 on) | B | +0.00093 / -0.00027 | Built (`gold.team_schedule`); family `travel` tested, **not adopted** |
 | 15 | Altitude of the venue | static | `venue_altitude_ft` | Denver, Utah | A | +0.00093 / -0.00027 | Built (`gold.team_schedule`); family `travel` tested, **not adopted** |
 | 16 | Altitude change since the last game | static | `altitude_change_ft` | Arriving at altitude | B | +0.00093 / -0.00027 | Built (`gold.team_schedule`); family `travel` tested, **not adopted** |
 | 17 | Cities on the current road trip | have + static | `road_trip_cities` | | C | +0.00093 / -0.00027 | Built (`gold.team_schedule`); family `travel` tested, **not adopted** |
@@ -256,6 +276,94 @@ Standings computed from `silver.games` as of the day before the game.
 | 99 | Minutes-weighted league experience (seasons) | pull (bio) | `rotation_experience` | | C | -0.00003 / -0.00044 | Built (`gold.team_roster_detail`); family `environment` tested, **not adopted** |
 | 100 | Last game's margin | have | `last_margin` | Momentum; likely none | C | -0.00003 / -0.00044 | Built (`gold.team_strength_variants`); family `environment` tested, **not adopted** |
 
+### 13. Follow-up: the projected lineup's last 14 games (family `lineup14`, table `gold.team_lineup_metrics`)
+
+Added after the report on request; registered as 3 candidates (adopted inputs + family,
+C = 0.01 / 0.1 / 1) before scoring. The **projected lineup** is the availability rotation: the
+players who play tonight (who appeared in a played game; everyone the injury report does not rule
+out of an upcoming one), each weighted by expected minutes. Every player is rated from the summed
+box scores of his last 14 appearances before tonight, with his teams' and opponents' totals in
+those games, by Basketball-Reference's formulas; PER and Win Shares use the previous season's
+league constants. Defence cannot be split by player from box scores, so the defensive four
+factors are the team's over its last 14 games. BPM and VORP were left out: BPM 2.0's team
+shooting-context baseline is not published.
+
+| # | Datapoint | Source | Columns | Notes | Pri | Effect | Status |
+|---|---|---|---|---|---|---|---|
+| 101 | Lineup eFG% (projected box score) | have | `lineup14_efg_pct` | (FGM + 0.5 × 3PM) / FGA | B | -0.00017 / -0.00091 | Built; family `lineup14` tested, **not adopted** |
+| 102 | Lineup true shooting % | have | `lineup14_ts_pct` | PTS / (2 × (FGA + 0.44 × FTA)) | B | -0.00017 / -0.00091 | Built; family `lineup14` tested, **not adopted** |
+| 103 | Lineup turnover % | have | `lineup14_tov_pct` | 100 × TOV / (FGA + 0.44 × FTA + TOV) | B | -0.00017 / -0.00091 | Built; family `lineup14` tested, **not adopted** |
+| 104 | Lineup free-throw rate | have | `lineup14_ft_rate` | FTM / FGA (Oliver's factor) | B | -0.00017 / -0.00091 | Built; family `lineup14` tested, **not adopted** |
+| 105 | Lineup assist-to-turnover ratio | have | `lineup14_ast_to` | AST / TOV | C | -0.00017 / -0.00091 | Built; family `lineup14` tested, **not adopted** |
+| 106 | Lineup offensive rebound % | have | `lineup14_orb_pct` | B-Ref ORB%, minutes-weighted | B | -0.00017 / -0.00091 | Built; family `lineup14` tested, **not adopted** |
+| 107 | Lineup defensive rebound % | have | `lineup14_drb_pct` | B-Ref DRB%, minutes-weighted | B | -0.00017 / -0.00091 | Built; family `lineup14` tested, **not adopted** |
+| 108 | Lineup usage % | have | `lineup14_usg_pct` | B-Ref USG%, minutes-weighted | C | -0.00017 / -0.00091 | Built; family `lineup14` tested, **not adopted** |
+| 109 | Lineup PER | have | `lineup14_per` | Hollinger PER, league average 15 | A | -0.00017 / -0.00091 | Built; family `lineup14` tested, **not adopted** |
+| 110 | Lineup Win Shares per 48 | have | `lineup14_ws48` | Oliver ratings; B-Ref marginal points | A | -0.00017 / -0.00091 | Built; family `lineup14` tested, **not adopted** |
+| 111 | Lineup on-court net rating | pull (player Advanced) | `lineup14_net_rating` | Possession-weighted | A | -0.00017 / -0.00091 | Built; family `lineup14` tested, **not adopted** |
+| 112 | Lineup Player Impact Estimate | have | `lineup14_pie` | NBA formula over whole-game totals | B | -0.00017 / -0.00091 | Built; family `lineup14` tested, **not adopted** |
+| 113 | Opponents' eFG% (team, last 14) | have | `team14_opp_efg_pct` | Defensive four factor | B | -0.00017 / -0.00091 | Built; family `lineup14` tested, **not adopted** |
+| 114 | Opponents' turnover % (team, last 14) | have | `team14_opp_tov_pct` | Defensive four factor | B | -0.00017 / -0.00091 | Built; family `lineup14` tested, **not adopted** |
+| 115 | Defensive rebound % (team, last 14) | have | `team14_drb_pct` | DRB / (DRB + Opp ORB) | B | -0.00017 / -0.00091 | Built; family `lineup14` tested, **not adopted** |
+| 116 | Opponents' free-throw rate (team, last 14) | have | `team14_opp_ft_rate` | Defensive four factor | B | -0.00017 / -0.00091 | Built; family `lineup14` tested, **not adopted** |
+
+**Results.**
+
+| Candidate | 2012-2018 (95% CI, seasons better) | 2019-2025 (95% CI, seasons better) | Adopted |
+|---|---|---|---|
+| `availability+lineup14 C=0.01` (added to the adopted model) | -0.00017 (-0.00086 to +0.00048, 4/7) | -0.00091 (-0.00144 to -0.00041, 7/7) | no |
+| `compact+lineup14 C=0.1` (in place of the availability inputs; registered separately) | +0.00126 (+0.00020 to +0.00232, 0/7) | +0.00141 (+0.00016 to +0.00269, 0/7) | no |
+
+Added to the adopted model, lineup14 has the strongest 2019-2025 result of any family (7/7
+seasons) but nothing clear on 2012-2018, the same pattern as the research families. In place of
+the availability inputs it is worse in every season of both sets: the 14-game efficiency recovers
+about 60% of what the availability inputs (82-game ratings of who is missing tonight) add, so it
+can complement them at best.
+
+**Checks.** Season-level PER, WS, WS/48, TS%, USG%, ORB% and DRB% from these formulas match
+Basketball-Reference to its rounding for 19 player-seasons (Jokić 2016-17 to 2024-25, Draymond
+Green 2015-16 to 2024-25). PIE uses the NBA's published whole-game formula; the NBA's per-game
+advanced log uses on-court totals instead, and matches ours exactly for the 76 player-games
+played start to finish. The leakage check finds 0 differing cells at all 8 cutoffs.
+
+### 14. Other tests after the report
+
+**BaseballModel's model search** (`python -m src.modeling.model_search`, notebook section 11):
+the ten BaseballModel families on the adopted model's 12 inputs, trained on 2011-2018 and scored
+on 2019-2025 (8,919 games). The adopted model fit once on 2011-2018 scores best (Brier 0.2125, AUC
+0.718), then LDA 0.2131, the XGBoost + LightGBM + CatBoost ensemble 0.2133 (the search's pick on
+its selection slice), MLP 0.2133, Logistic 0.2134, CatBoost 0.2136, Gradient Boosting 0.2137,
+Random Forest 0.2140, LightGBM 0.2143, XGBoost 0.2144, HistGradientBoosting 0.2150, AdaBoost
+0.2155 and Elo alone 0.2202 (AUC 0.696). Every family's AUC is 0.709-0.716: the signal is
+near-linear, and the searched boosters fit the training seasons harder without scoring better.
+
+**Betting backtest** (2023-24 to 2025-26, 3,959 games with a close; each season fit on earlier
+seasons only; the honest test chooses the band and edge on season N−1 and bets season N):
+
+| Model | Brier | Market Brier | Pooled ROI, band 0.35-0.65, edge 0 | Honest test, 2025-26 |
+|---|---|---|---|---|
+| Adopted (`availability C=0.1`) | 0.20453 | 0.19956 | −4.99% (1,277 bets) | −19.17% (87 bets) |
+| Adopted + lineup14 (comparison only) | 0.20325 | 0.19956 | +1.43% (1,307 bets, SE 3.22) | −1.73% (265 bets) |
+| Search winner (ensemble) | 0.20548 | 0.19956 | −6.65% (1,354 bets) | +21.29% (123 bets, SE 15.06) |
+
+No model beats the market. The positive figures are within noise (well under two standard
+errors), and the odds seasons lie inside the confirmation seasons, so none of them is a reason to
+change the model. Neither honest test placed bets on 2024-25 (no setting made money on 2023-24).
+
+**Validation** (2026-10-26): lint, strict types and 203 tests pass in both environments. An
+independent re-implementation, written from the definitions and sharing no code with the
+builders, reproduces with 0 mismatches: Elo (21,697 games), every team-form column (43,394
+team-games), the platinum home/away/difference wiring and labels, availability and all 16 lineup14
+columns on a 500-game sample (PER and Win Shares by a second implementation), the walk-forward
+Brier (0.21200 against Elo's 0.22022) and its per-game probabilities, the paired comparison and
+its bootstrap interval, every backtest table row, the model search's stored test scores and all
+1,157 upcoming predictions.
+
+**What is left.** A separate, pre-registered re-test of roster (the one family with a sizeable
+2012-2018 gain). BPM and VORP, if Basketball-Reference's shooting-context baseline becomes
+available. Beyond box scores: play-by-play (on/off, lineup combinations), referees, tracking —
+the data the closing line most likely carries and these 116 columns do not.
+
 **Test first** (priority A, cheapest): 1, 2, 4, 8 (schedule); 11, 13, 15, 20 (travel); 21, 25 (strength);
 34 (form); 53, 54 (luck); 58, 60, 64 (roster); 89, 90 (standings).
 
@@ -267,4 +375,7 @@ appearances or the season's bio. Game-level interactions multiply lagged values 
 
 **Sources consulted.** The warehouse (read-only queries above), the stats.nba.com probes listed,
 the Baseball report and README §9, and README §7/§9 of this project (four factors and LightGBM
-not adopted; the home-advantage drift).
+not adopted; the home-advantage drift). For section 13: Basketball-Reference's methodology pages
+for PER, Win Shares, Dean Oliver's individual ratings, BPM 2.0 and the glossary (USG%, ORB%, DRB%,
+TS%, eFG%, possessions), and its player pages for the season values the formulas were checked
+against.
