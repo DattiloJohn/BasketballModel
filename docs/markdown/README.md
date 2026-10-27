@@ -124,7 +124,7 @@ downstream fresh.
 
 | Module | Role |
 |---|---|
-| `stats_api.py` | Fixed facts: season labels (`2024` → `"2024-25"`), season types, play-in from 2020-21, game-id format. |
+| `stats_api.py` | Fixed facts: season labels (`2024` → `"2024-25"`), season types (the play-in from 2020-21 and once in the 2019-20 bubble; the NBA Cup final, `IST`, from 2023-24), the game-id digit of each type (a log keeps only its own type's games), game-id format. |
 | `fetch_game_logs.py` | Loads `leaguegamelog` (one request per season, season type and kind) into the two bronze game-log tables. Payloads are validated by Pydantic; columns are cast to declared types; extra API columns are dropped and logged; a missing one fails the load. |
 | `fetch_advanced_logs.py` | Season-wide `TeamGameLogs` (Advanced, Misc, Scoring) and `PlayerGameLogs` (Advanced): one request per season, season type and measure (about 175 for 2010-2026), into `bronze.nba_team_advanced`, `_misc`, `_scoring` and `bronze.nba_player_advanced`; `LeagueDashPlayerBioStats` into `bronze.nba_player_bio` keeping only age, height, weight and draft (its season stats sum the whole season and would leak). Declared columns, keyed idempotent loads. |
 | `fetch_schedule.py` | Loads `scheduleleaguev2` into `bronze.nba_schedule`: every game of a season with its status, tip-off time (UTC), teams, arena and `isNeutral`. A snapshot: loading a season replaces its rows in one transaction. |
@@ -208,16 +208,16 @@ median fills, the candidates, the platinum allowlist and views, saved runs and t
 |---|---|---|---|
 | `bronze.nba_team_game_log` | `game_id, team_id` | `fetch_game_logs --kinds team` | 41,074 rows, 2010-11 on. API columns lower-cased (`pts`, `fg3a`, `plus_minus`, …) plus `season` (start year) and `season_type`. `matchup` holds `vs.` for home, `@` for away. |
 | `bronze.nba_player_game_log` | `game_id, player_id` | `fetch_game_logs --kinds player` | 434,563 rows. Same box score per player, plus `fantasy_pts`. Only players who appeared. Not yet used by the model. |
-| `bronze.nba_schedule` | `game_id` | `fetch_schedule` | 2026-27 only (1,274 games, pre-season and the NBA Cup final included). `game_status` 1 scheduled, 2 live, 3 final; `tipoff_utc`; `is_neutral`; team id 0 while a knockout opponent is unknown. |
-| `silver.games` | `game_id` | `warehouse --layers silver` | 20,536 played games. `game_date`, `season`, `season_type`, `home_/away_team_id`, `home_/away_team`, `home_/away_team_name`, `home_/away_score`, `home_win`, `overtimes`, `neutral_site`. Gates: every bronze game with a result once; one home and one away team or a neutral site; minutes are 240 + 25 per overtime; no ties. |
-| `silver.team_game` | `game_id, team_id` | `warehouse --layers silver` | 41,072 rows. Team and opponent ids and names; `venue` (`home`, `away`, `neutral`), `is_home`, `won`, `overtimes`, `points_scored`, `points_allowed`; the team's counting stats (`fgm` … `pf`) and the opponent's (`opp_fgm` … `opp_pf`). Gate: two rows per game. |
-| `silver.upcoming_games` | `game_id` | `warehouse --layers silver` | Counted games (regular season, play-in, playoffs) on the schedule that are not final, with both teams set and not already in `silver.games`. `neutral_site` is the schedule's `is_neutral`. |
-| `gold.team_strength` | `game_id` | `team_strength` | 21,693 games (played and upcoming). `home_elo_pre`, `away_elo_pre`, `elo_prob_home`. |
-| `gold.team_form` | `game_id, team_id` | `team_form` | 43,386 team-games (played and upcoming); the columns in §2. |
+| `bronze.nba_schedule` | `game_id` | `fetch_schedule` | 2010-11 to 2026-27 (23,096 games, pre-season, All-Star and the NBA Cup finals included). Gives every game its arena city (neutral sites, travel) and tip-off time. `game_status` 1 scheduled, 2 live, 3 final; `tipoff_utc`; `is_neutral`; team id 0 while a knockout opponent is unknown. |
+| `silver.games` | `game_id` | `warehouse --layers silver` | 20,540 played games (the regular season, the NBA Cup finals as `IST`, the play-in and the playoffs). `game_date`, `season`, `season_type`, `home_/away_team_id`, `home_/away_team`, `home_/away_team_name`, `home_/away_score`, `home_win`, `overtimes`, `neutral_site`. Gates: every bronze game with a result once; one home and one away team or a neutral site; minutes are 240 + 25 per overtime; no ties. |
+| `silver.team_game` | `game_id, team_id` | `warehouse --layers silver` | 41,080 rows. Team and opponent ids and names; `venue` (`home`, `away`, `neutral`), `is_home`, `won`, `overtimes`, `points_scored`, `points_allowed`; the team's counting stats (`fgm` … `pf`) and the opponent's (`opp_fgm` … `opp_pf`). Gate: two rows per game. |
+| `silver.upcoming_games` | `game_id` | `warehouse --layers silver` | Games (regular season, Cup final, play-in, playoffs) on the schedule that are not final, with both teams set and not already in `silver.games`. `neutral_site` is the schedule's `is_neutral` or a neutral city (§5). |
+| `gold.team_strength` | `game_id` | `team_strength` | 21,697 games (played and upcoming). `home_elo_pre`, `away_elo_pre`, `elo_prob_home`. |
+| `gold.team_form` | `game_id, team_id` | `team_form` | 43,394 team-games (played and upcoming); the columns in §2. |
 | `bronze.espn_injury_reports` | `fetched_at, espn_team, player_name` | `fetch_injuries` | One snapshot per fetch (89 players on 2026-10-26: 62 `Out`, 27 `Day-To-Day`). |
 | `silver.injury_report` | `espn_team, player_name` | `injury_report` | The latest snapshot with `team_id`, `player_id` and `match_method` (2026-10-26: 66 team, 11 league, 12 unmatched — rookies and two-way players with no NBA appearance, who cannot be in a pool). |
 | `silver.injury_absences` | `game_id, team_id, player_id` | `injury_report` | One row per upcoming game a reported player is expected to miss, with the `reason` (`out until return`, `doubtful for monday`, …). |
-| `gold.team_availability` | `game_id, team_id` | `player_availability` | 43,386 team-games. Played games average 9.6 rotation players and 1.6 missing; the largest `missing_strength` values are end-of-season rest days and injury runs. |
+| `gold.team_availability` | `game_id, team_id` | `player_availability` | 43,394 team-games. Played games average 9.6 rotation players and 1.6 missing; the largest `missing_strength` values are end-of-season rest days and injury runs. |
 | `platinum.game_features` | `game_id` | `warehouse --layers platinum` | Identifiers, `played` (bookkeeping), `neutral_site`, `is_playoffs`, `home_/away_elo_pre`, `elo_diff`, `elo_prob_home`, `elo_logit`, and for each `gold.team_form` column `home_*`, `away_*` and `*_diff`. Gates: every played game once, Elo present. |
 | `platinum.training_set` (view) | `game_id` | same | Allowlisted columns of played games, plus `home_win`, `home_score`, `away_score`. |
 | `platinum.inference_set` (view) | `game_id` | same | Allowlisted columns of upcoming games. |
@@ -230,18 +230,19 @@ median fills, the candidates, the platinum allowlist and views, saved runs and t
 | `silver.odds_api_close_h2h` | `game_id, bookmaker_key` | `odds_api_close` | 25,723 book closes with `lead_minutes`, prices, `overround`, `home_prob_novig` and the flags `invalid`, `fallback`, `at_game_close`, `outlier` (2), `usable` (25,507). |
 | `gold.odds_api_close_by_game` | `game_id` | `odds_api_close` | 3,959 games: `n_books` (4–7), `home_prob_novig`, `away_prob_novig`, decimal and American consensus odds, `overround` (mean 1.043), `home_prob_spread` across books, `lead_minutes` (about 4 for games tipping on the hour, 34 on the half hour). The NBA Cup finals have no close: the pull skipped their days. |
 | `platinum.game_odds` | `game_id` | `odds_api_close` | Every played game of the covered seasons (3,959) with `has_close` and the consensus (`close_home_prob_novig`, `close_home_american`, …). A benchmark: no feature reads it. |
-| `bronze.nba_team_advanced`, `_misc`, `_scoring` | `game_id, team_id` | `fetch_advanced_logs` | 41,072 rows each (every played team-game, 2010-2026). Advanced POSS correlates 0.94 with the box-score possession estimate. |
+| `bronze.nba_team_advanced`, `_misc`, `_scoring` | `game_id, team_id` | `fetch_advanced_logs` | 41,080 rows each (every played team-game, 2010-2026). Advanced POSS correlates 0.94 with the box-score possession estimate. |
 | `bronze.nba_player_advanced` | `game_id, player_id` | `fetch_advanced_logs` | 434,561 rows: on-court off/def/net rating, usage, PIE, possessions per player-game. |
 | `bronze.nba_player_bio` | `season, player_id, team_id` | `fetch_advanced_logs` | 8,741 player-seasons: age, height, weight, draft year and number only. |
-| `gold.team_schedule`, `gold.team_strength_variants`, `gold.team_standings`, `gold.team_style`, `gold.team_roster_detail` | `game_id, team_id` | their modules (§2) | 43,386 team-games each (played and upcoming); the research report's families. |
-| `gold.game_context` | `game_id` | `game_context` | 21,693 games; game-level family columns. |
+| `gold.team_schedule`, `gold.team_strength_variants`, `gold.team_standings`, `gold.team_style`, `gold.team_roster_detail` | `game_id, team_id` | their modules (§2) | 43,394 team-games each (played and upcoming); the research report's families. |
+| `gold.game_context` | `game_id` | `game_context` | 21,697 games; game-level family columns. |
 | `meta.model_experiments` | run, family | `model_experiments --record` | One row per family suite: the best candidate, both paired comparisons and whether it is adoptable. |
 | `meta.game_predictions` | prediction | `predict` | Every saved prediction with the model, `fitted_through` date and Elo's probability. |
 | `meta.build_state`, `meta.ingest_log`, `meta.dq_results`, `meta.pipeline_run` | | `warehouse_meta.py` | Provenance and history. |
 
 Checked on load (2026-10-26): every game has exactly two team rows; each team's points equal the
 sum of its players' points in every game; the third digit of `game_id` matches `season_type`
-(2 regular, 4 playoffs, 5 play-in).
+(2 regular, 4 playoffs, 5 play-in, 6 NBA Cup final). Every game the schedule lists as final is in
+`silver.games` except the cancelled one (§5).
 
 | Season | Regular-season games | Play-in | Playoffs |
 |---|---|---|---|
@@ -249,9 +250,10 @@ sum of its players' points in every game; the third digit of `game_id` matches `
 | 2011-12 | 990 (lockout, 66 games) | — | 84 |
 | 2012-13 | 1,229 (one cancelled, §5) | — | 85 |
 | 2013-14 – 2018-19 | 1,230 each | — | 79–89 |
-| 2019-20 | 1,059 (COVID suspension, bubble seeding games) | — | 83 |
+| 2019-20 | 1,059 (COVID suspension, bubble seeding games) | 1 (bubble) | 83 |
 | 2020-21 | 1,080 (72-game season) | 6 | 85 |
 | 2021-22 – 2025-26 | 1,230 each | 6 | 82–87 |
+| NBA Cup final | 2023-24, 2024-25, 2025-26: one game each (`season_type` `IST`; not in the standings) | | |
 | 2026-27 | in progress | | |
 
 ## 4. Leakage rules
@@ -299,9 +301,13 @@ sum of its players' points in every game; the third digit of `game_id` matches `
 ## 5. Definitions that are intentionally different
 
 - **Neutral sites.** `silver.games.neutral_site` is true for games with no home team listed
-  (both matchups read `@`: international games and NBA Cup semifinals, 10 games since 2024-25)
-  and for every game in the 2020 Orlando bubble (2020-07-30 to 2020-10-11, 171 games), where the
-  API still names a designated home team. In the first group the lower `team_id` is filed as
+  (both matchups read `@`: international games, NBA Cup semifinals and finals since 2024-25),
+  for every game in the 2020 Orlando bubble (2020-07-30 to 2020-10-11, 172 games), and for
+  every game the schedule places in a neutral city (`arenas.NEUTRAL_VENUES`: London, Mexico
+  City, Paris, Berlin, Las Vegas; Indianapolis except for Indiana): before 2024-25 the API names a
+  designated home team for these (26 games, 2010-11 to 2023-24). 39 neutral-site games outside
+  the bubble in all. The Spurs' Austin games are designated home games and stay home games. In
+  the first group the lower `team_id` is filed as
   `home_team_id` only so the row has two sides; in `silver.team_game` every neutral-site row has
   `venue = 'neutral'` and `is_home = false`. Elo gives no home advantage at a neutral site.
 - **Cancelled games are not games.** Indiana at Boston on 2013-04-16 (cancelled after the Boston
@@ -358,7 +364,10 @@ commands in §8.
   Adopted. Against Elo alone on 2019-2025: 0.21196 vs 0.22020, paired −0.00825 (−0.01012 to
   −0.00636), 7/7 seasons; accuracy 66.5% vs 64.6%. The standardised weights: Elo's log-odds
   0.50, available strength 0.29, shrunk net rating 0.20, missing strength −0.12, the back-to-backs
-  ±0.06–0.09.
+  ±0.06–0.09. **Re-scored after the data fixes** (2026-10-26: 26 neutral-site games flagged, the
+  bubble play-in and the three NBA Cup finals added): 0.20539 on 2012-2018 (C=0.01 0.20538, a
+  difference the adoption rule cannot separate, so C=0.1 stays); against Elo on 2019-2025 0.21200
+  vs 0.22022, paired −0.00822 (−0.00999 to −0.00639), 7/7 seasons; accuracy 66.4% vs 64.5%.
 - **The compact model: `compact C=0.1`** (adopted before availability). Nine candidates were registered before any was
   scored (`win_model.CANDIDATES`): Elo alone, a recalibrated Elo, the compact set and the
   four-factors set at C 0.01 / 0.1 / 1, and LightGBM on every column. On the selection seasons
@@ -386,24 +395,28 @@ commands in §8.
   60% every season. The compact model's intercept is refit on every fold, so it follows the
   decline a season behind (§9).
 - **The market benchmark.** On the 3,959 games of 2023-24 to 2025-26, the consensus closing line
-  scores Brier 0.19956, the availability model's walk-forward predictions 0.20445, the compact
+  scores Brier 0.19956, the availability model's walk-forward predictions 0.20453 (0.20445 before the
+  data fixes), the compact
   model's 0.20903 and Elo 0.21288. Player availability closed about half of the gap to the market
   (0.0095 → 0.0049).
 - **The 100-datapoint research round: nothing adopted** (2026-10-26; report
   `data/research/reports/100 potential datapoints 2026-10-26.md`). 100 datapoints in 12 families
   (107 model columns) were built and each family tested on top of the adopted model as 3
   pre-registered candidates. No family met the adoption rule on 2012-2018, so the adopted model
-  is unchanged. Best on 2012-2018: roster −0.00050 (CI −0.00132 to +0.00028, 5/7); worst: matchup
-  +0.00110 and travel +0.00094 (intervals above zero). Every family helped a little on 2019-2025,
-  and seven met the rule there alone (roster −0.00105, 6/7; style −0.00061; matchup −0.00054;
-  environment −0.00043, 7/7; fatigue −0.00033; standings −0.00032; luck −0.00029) — gains that
-  appear only on the confirmation seasons, which the protocol refuses. LightGBM on everything:
-  +0.00356 on 2012-2018. The common post-2019 lift may be the home-advantage drift (§9 item 2).
+  is unchanged. Re-scored after the data fixes: best on 2012-2018 roster −0.00053 (CI −0.00134
+  to +0.00024, 4/7); worst matchup +0.00108 and travel +0.00093 (intervals above zero). Every
+  family helped a little on 2019-2025, and eight met the rule there alone (roster −0.00111, 6/7;
+  style −0.00062; matchup −0.00054; environment −0.00044, 7/7; fatigue −0.00034; standings
+  −0.00033; luck −0.00030; splits −0.00030, 7/7) — gains that appear only on the confirmation
+  seasons, which the protocol refuses; with 12 families tested, some are expected by chance.
+  LightGBM on everything: +0.00329 on 2012-2018. Removing each season's mean home bias leaves the
+  roster and style gains intact, so the home-advantage drift does not explain them.
 - **The betting backtest, availability model** (2026-10-26, after adoption). The honest test
   still loses: 2024-25 placed no bets (no setting made money on 2023-24, so none was carried
-  forward); 2025-26 chose band 0.40–0.60, edge 0.06 (+7.86% on 106 bets of 2024-25) and returned
-  −18.23% on 86 bets (29-57; standard error 12.6). Pooled, every row loses, and losses grow with
-  the edge (band 0.35–0.65: −4.25% at edge 0 to −21.98% at 0.10; full range −6.75% to −18.86%):
+  forward); 2025-26 chose band 0.40–0.60, edge 0.06 (+8.85% on 106 bets of 2024-25) and returned
+  −19.17% on 87 bets (29-58; standard error 12.5; re-run after the data fixes). Pooled, every row
+  loses, and losses grow with the edge (band 0.35–0.65: −4.99% at edge 0 to −20.77% at 0.10; full
+  range −6.73% to −17.14%):
   where the model disagrees most with the close, the close is right. The model is now better
   calibrated around its bets (win rate 43–45% at small edges, up from about 38%), but the
   market's remaining information — who is *likely* to play and how much, late news, matchups —
@@ -475,22 +488,20 @@ $PY -m ruff check src tests && $PY -m ruff format --check src tests
 2. **Home advantage drifts.** Elo's home bonus is fixed (80 points, tuned on 2011-2018) while
    the home-win rate fell from about 59% to about 55% after 2018. A season-varying home
    advantage (`elo_logit_hfa`, `league_home_rate_prior`) was tested in the `strength` and
-   `travel` families and not adopted; every family's post-2019-only gain suggests the drift is
-   still the model's main era effect.
+   `travel` families and not adopted. The families' post-2019 gains survive removing each
+   season's mean home bias (the research report), so the drift is not what they pick up.
 3. Short seasons (2019-20 bubble, 2020-21 72 games with few fans) are kept in training and
    scoring; BaseballModel isolates its 2020. A pre-registered candidate that drops them from
    training would settle it.
-4. Neutral-site games before 2024-25 (Mexico City, Paris, London, the 2023 NBA Cup semifinals)
-   are listed with a designated home team, so `neutral_site` misses them, and past schedules do
-   not set `isNeutral`. Flagging them needs a list of venues.
-5. The 2020 bubble play-in game (Portland vs Memphis, 2020-08-15) is not in bronze: the loader
-   requests no play-in before 2020-21, and the regular-season and playoff logs leave it out.
-6. Team identity changes over the period are not mapped (IDs are stable; names and
+4. Team identity changes over the period are not mapped (IDs are stable; names and
    abbreviations can change).
-7. Odds cover 2023-24 to 2025-26 only, moneylines only, with no opening line; 2026-27 needs a
+5. Odds cover 2023-24 to 2025-26 only, moneylines only, with no opening line; 2026-27 needs a
    new pull. With three odds seasons, choose-then-bet has only two bet seasons, too few to
    tell a small edge from noise either way.
-8. The NBA Cup finals have no close: the pull requests only `silver.games` days, which leave the
-   finals out.
-9. The schedule leaves `isNeutral` false for 2023-24 neutral-site games (the Paris game, the
-   2023 NBA Cup semifinals), as for every earlier season.
+6. The three NBA Cup finals are in `silver.games` but have no close (`has_close` false): the
+   odds pull was made before they were loaded, so it skipped their days. Three game days would
+   fill them (a new pull, which spends credits).
+7. The base game logs give player minutes as whole numbers, so a team's player minutes can sum
+   to 240 ± 4; the advanced log's fractional minutes are not used for expected minutes. Nine
+   fringe player-seasons (1-7 games each) have no bio row, so their age, height and experience
+   are missing from the roster columns.
