@@ -26,7 +26,7 @@ outside ``meta.feature_columns``, the allowlist the platinum build derives from 
 from __future__ import annotations
 
 from collections.abc import Iterable, Sequence
-from typing import Final, TypeAlias
+from typing import Final, NamedTuple, TypeAlias
 
 import duckdb
 from pydantic import BaseModel, ConfigDict
@@ -66,6 +66,61 @@ AVAILABILITY_COLUMNS: Final[tuple[str, ...]] = (
     "missing_strength_diff",
     "missing_minutes_diff",
 )
+
+
+class ColumnDescription(NamedTuple):
+    """What a model input means and the table it is built in."""
+
+    description: str
+    source: str
+
+
+COLUMN_DESCRIPTIONS: Final[dict[str, ColumnDescription]] = {
+    "elo_logit": ColumnDescription(
+        "Elo's home-win log-odds before tip-off (K 20, home +80, none at a neutral site)",
+        "gold.team_strength",
+    ),
+    "net_rating_shrunk_diff": ColumnDescription(
+        "Home − away season net rating (points per 100 possessions), shrunk toward 0 with "
+        "1,000 league-average possessions",
+        "gold.team_form",
+    ),
+    "net_rating_r10_diff": ColumnDescription(
+        "Home − away net rating over each team's last 10 games", "gold.team_form"
+    ),
+    "rest_days_diff": ColumnDescription(
+        "Home − away days since the previous game (capped at 7)", "gold.team_form"
+    ),
+    "home_back_to_back": ColumnDescription(
+        "1 if the home team played the day before", "gold.team_form"
+    ),
+    "away_back_to_back": ColumnDescription(
+        "1 if the away team played the day before", "gold.team_form"
+    ),
+    "games_last_7_days_diff": ColumnDescription(
+        "Home − away games played in the six days before", "gold.team_form"
+    ),
+    "is_playoffs": ColumnDescription("1 for a playoff game", "silver.games"),
+    "neutral_site": ColumnDescription(
+        "1 when neither team is at home (international, NBA Cup knockouts, the 2020 bubble)",
+        "silver.games",
+    ),
+    "available_strength_diff": ColumnDescription(
+        "Home − away strength of the rotation players who play tonight: Σ expected minutes / 48 "
+        "× Game Score per 36 above replacement, rated from earlier games only",
+        "gold.team_availability",
+    ),
+    "missing_strength_diff": ColumnDescription(
+        "Home − away strength of the rotation players who miss tonight (same measure)",
+        "gold.team_availability",
+    ),
+    "missing_minutes_diff": ColumnDescription(
+        "Home − away expected minutes of the rotation players who miss tonight",
+        "gold.team_availability",
+    ),
+}
+"""Plain-language meaning and source of each adopted-model input (the notebook's column table)."""
+
 FAMILY_COLUMNS: Final[dict[str, tuple[str, ...]]] = {
     # research report "100 potential datapoints 2026-10-26": registered before any was scored.
     # Team values enter as home − away differences; a value that only matters for one side, or is

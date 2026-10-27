@@ -10,6 +10,7 @@ matplotlib.use("Agg")
 
 import pandas as pd
 
+from src.features import feature_sets
 from src.modeling import reporting, run_models, win_model
 from src.modeling.calibration_metrics import calibration_table
 
@@ -27,6 +28,16 @@ class TestReporting(unittest.TestCase):
         self.assertEqual(table["name"].iloc[0], win_model.ADOPTED_MODEL)
         self.assertTrue(table["adopted"].iloc[0])
         reporting.plot_candidates(table)
+
+    def test_feature_table_describes_every_adopted_input_in_order(self) -> None:
+        columns = [*feature_sets.COMPACT_COLUMNS, *feature_sets.AVAILABILITY_COLUMNS]
+        frame = pd.DataFrame({column: [1.0, 3.0, None] for column in columns})
+        table = reporting.feature_table(frame, columns)
+        self.assertEqual(table["column"].tolist(), columns)
+        self.assertTrue((table["description"] != "").all())
+        self.assertTrue((table["source"] != "").all())
+        self.assertEqual(table["mean"].iloc[0], 2.0)
+        self.assertAlmostEqual(table["missing_pct"].iloc[0], 100 / 3)
 
     def test_weights_are_sorted_by_size(self) -> None:
         x = pd.DataFrame({"big": [0.0, 1.0, 2.0, 3.0] * 25, "small": [1.0, 0.0, 1.0, 0.0] * 25})

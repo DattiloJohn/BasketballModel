@@ -17,6 +17,7 @@ from sklearn.calibration import calibration_curve
 from sklearn.metrics import accuracy_score, brier_score_loss, log_loss, roc_auc_score, roc_curve
 from sklearn.pipeline import Pipeline
 
+from src.features.feature_sets import COLUMN_DESCRIPTIONS
 from src.modeling.model_search import DECISION_THRESHOLD, ModelSearchResult
 from src.modeling.run_models import Features, Labels, ProbabilityModel, home_win_probability
 from src.modeling.win_model import ADOPTED_MODEL, CandidateScore
@@ -29,6 +30,32 @@ LEADERBOARD_COLUMNS: Final[tuple[str, ...]] = (
     "model", "test_brier", "test_logloss", "test_acc", "test_auc",
     "train_brier", "train_logloss", "train_acc", "brier_gap", "acc_gap",
 )  # fmt: skip
+
+
+def feature_table(frame: pd.DataFrame, columns: Sequence[str]) -> pd.DataFrame:
+    """One row per model input, in model order: meaning, source table and summary statistics.
+
+    ``missing_pct`` is the share of games with no value (season openers have no form yet; the
+    model fills them with training medians).
+    """
+    rows = []
+    for position, column in enumerate(columns, start=1):
+        described = COLUMN_DESCRIPTIONS.get(column)
+        values = pd.to_numeric(frame[column], errors="coerce")
+        rows.append(
+            {
+                "#": position,
+                "column": column,
+                "description": described.description if described else "",
+                "source": described.source if described else "",
+                "mean": values.mean(),
+                "std": values.std(),
+                "min": values.min(),
+                "max": values.max(),
+                "missing_pct": 100 * values.isna().mean(),
+            }
+        )
+    return pd.DataFrame(rows).set_index("#")
 
 
 def candidate_table(scores: Sequence[CandidateScore]) -> pd.DataFrame:
