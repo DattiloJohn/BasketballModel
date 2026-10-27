@@ -25,6 +25,7 @@ CLI
 ---
     python -m src.modeling.backtest
     python -m src.modeling.backtest --search-winner
+    python -m src.modeling.backtest --candidate "availability+lineup14 C=0.01"
 """
 
 from __future__ import annotations
@@ -86,20 +87,27 @@ class BacktestResultRow(BaseModel):
 # ---------------------------------------------------------------------------
 # Predictions and odds
 # ---------------------------------------------------------------------------
-def out_of_sample_predictions(
-    connection: duckdb.DuckDBPyConnection, seasons: Sequence[int] = ODDS_SEASONS
-) -> pd.DataFrame:
-    """The adopted model's probability for every game of ``seasons``.
+LINEUP_COMPARISON: Final[str] = "availability+lineup14 C=0.01"
+"""The lineup14 family's best candidate, backtested next to the adopted model for comparison
+(README §7: not adopted, so it is description, never a choice)."""
 
-    Each season is predicted by a model fit on earlier seasons only.
+
+def out_of_sample_predictions(
+    connection: duckdb.DuckDBPyConnection,
+    seasons: Sequence[int] = ODDS_SEASONS,
+    candidate: str = win_model.ADOPTED_MODEL,
+) -> pd.DataFrame:
+    """A registered candidate's probability for every game of ``seasons``.
+
+    ``candidate`` defaults to the adopted model. Each season is predicted by a model fit on earlier seasons only.
 
     Returns:
         Columns ``game_id, game_date, season, home_win, p_home``.
     """
     frame = win_model.load_training_frame(connection)
     allowed = win_model._allowed(connection)
-    adopted = win_model.candidate(win_model.ADOPTED_MODEL)
-    predictions = win_model.predictions_for(adopted, frame, allowed, seasons)
+    chosen = win_model.candidate(candidate)
+    predictions = win_model.predictions_for(chosen, frame, allowed, seasons)
     return predictions.rename(columns={"probability": "p_home", "label": "home_win"})[
         ["game_id", "game_date", "season", "home_win", "p_home"]
     ]
@@ -453,9 +461,17 @@ def main(argv: list[str] | None = None) -> int:
         action="store_true",
         help="bet the saved model search's winner (python -m src.modeling.model_search)",
     )
+    parser.add_argument(
+        "--candidate",
+        help=f"bet a registered candidate instead of the adopted model (e.g. {LINEUP_COMPARISON!r})",
+    )
     arguments = parser.parse_args(argv)
     predictions = None
-    if arguments.search_winner:
+    if arguments.candidate:
+        print(f"model: {arguments.candidate}")
+        with connect(read_only=True) as connection:
+            predictions = out_of_sample_predictions(connection, candidate=arguments.candidate)
+    elif arguments.search_winner:
         inputs = model_search.load_search_inputs()
         result = model_search.load_search(inputs.features, inputs.labels)
         print(f"model: {result.best_model_name} (the model search's winner)")

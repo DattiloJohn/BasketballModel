@@ -6,7 +6,7 @@ import unittest
 
 import pandas as pd
 
-from src.modeling import backtest
+from src.modeling import backtest, win_model
 from src.modeling.backtest import BacktestSettings, BetSetting
 
 
@@ -103,6 +103,14 @@ class TestBrierVersusMarket(unittest.TestCase):
         table = backtest.brier_versus_market(games)
         self.assertEqual(table.loc["all", "model_brier"], 0.5)
         self.assertEqual(table.loc["all", "market_brier"], 0.25)
+
+
+class TestComparisonCandidate(unittest.TestCase):
+    def test_the_lineup_comparison_is_a_registered_candidate_that_adds_lineup14(self) -> None:
+        compared = win_model.candidate(backtest.LINEUP_COMPARISON)
+        adopted = win_model.candidate(win_model.ADOPTED_MODEL)
+        self.assertEqual(compared.feature_set, f"{adopted.feature_set}+lineup14")
+        self.assertNotEqual(backtest.LINEUP_COMPARISON, win_model.ADOPTED_MODEL)
 
 
 if __name__ == "__main__":
