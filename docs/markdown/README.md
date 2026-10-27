@@ -158,7 +158,7 @@ downstream fresh.
 | `team_style.py` | `gold.team_style` (rows 37-57): season-to-date advanced box (PIE, TS%, paint, fast-break, second-chance and off-turnover points, shot and assist mix) and shooting luck against the league's rates as of that date. |
 | `roster_detail.py` | `gold.team_roster_detail` (rows 58-76, 99): on the availability module's rotation rows (`rotation_ctes`): star missing, top-2/top-3/starters/bench strength, on-court-net-rating strength, usage-weighted ORtg, continuity, new and rookie minutes, age, height, returning players, starters' recent minutes and back-to-back load, experience. |
 | `game_context.py` | `gold.game_context` (game grain; rows 20-21, 77-86, 93-94, 98): the league's home-win rate over two earlier seasons and an Elo pass with a season-varying home advantage, pace and rebound/turnover/3-point/paint matchups, head-to-head, division/conference, both on a back-to-back, playoff series state, league scoring over 30 days. |
-| `feature_sets.py` | Named input sets (`elo_only`, `compact`, `four_factors`, `availability`, `missing_only`, `full`; `base+family+…` adds families), `FAMILY_COLUMNS` (the 12 research families and `lineup14`), `RESEARCH_FAMILIES`, `ALL_COLUMNS_SET` (every column in the plan, 135 inputs), `INPUT_GROUPS` (those inputs in 18 groups), `COLUMN_DESCRIPTIONS` (meaning and source of each) and `require_pre_game_features`, which refuses any column outside `meta.feature_columns` or any identifier. `full` is every allowlisted column, so it grows as gold tables are added (the `lightgbm full` candidate was scored on 90 columns when registered; on today's 404 it scores 0.20883 on 2012-2018, ahead of Elo's 0.20942). |
+| `feature_sets.py` | Named input sets (`elo_only`, `compact`, `four_factors`, `availability`, `missing_only`, `full`; `base+family+…` adds families), `FAMILY_COLUMNS` (the 12 research families and `lineup14`), `RESEARCH_FAMILIES`, `ALL_COLUMNS_SET` (every column in the plan, 135 inputs), `INPUT_GROUPS` (those inputs in 18 groups), `COLUMN_DESCRIPTIONS` (meaning and source of each) and `require_pre_game_features`, which refuses any column outside `meta.feature_columns` or any identifier. `full` is every allowlisted column, so it grows as gold tables are added (the `lightgbm full` candidate was registered when the allowlist held 75 columns, about 67 of them inputs; on today's 404 inputs it scores 0.20883 on 2012-2018, ahead of Elo's 0.20942). |
 
 ### Modeling (`src/modeling/`)
 
@@ -307,13 +307,6 @@ sum of its players' points in every game; the third digit of `game_id` matches `
 - Closing lines are benchmarks and backtest prices, never model inputs: the odds tables feed
   neither `platinum.game_features` nor `meta.feature_columns`.
 
-- **Reproducible builds (2026-10-27).** Two rebuilds of every gold table are bit-for-bit
-  identical. DuckDB adds a `GROUP BY` sum in parallel, so floating-point totals used to differ in
-  the last digit between builds (`team_form`, `team_availability`, `team_roster_detail`,
-  `team_lineup_metrics`; at most 1e-14). That changed the data's hash, so a saved model search no
-  longer matched, and could flip a tie in a tree model. Float group sums now take an `ORDER BY`
-  and the roster roll-up reads its rows in a fixed order.
-
 ## 5. Definitions that are intentionally different
 
 - **Neutral sites.** `silver.games.neutral_site` is true for games with no home team listed
@@ -354,6 +347,14 @@ code logs and only CLI `main()`s print; ruff at 100 columns with google docstrin
 
 All documentation lives in this README. A new module gets a row in §2, its tables in §3 and its
 commands in §8.
+
+### Reproducible builds (2026-10-27)
+
+Two rebuilds of every gold table are bit-for-bit identical. DuckDB adds a `GROUP BY` sum in parallel, so floating-point totals used to differ in
+the last digit between builds (`team_form`, `team_availability`, `team_roster_detail`,
+`team_lineup_metrics`; below 1e-13). That changed the data's hash, so a saved model search no
+longer matched, and could flip a tie in a tree model. Float group sums now take an `ORDER BY`
+and the roster roll-up reads its rows in a fixed order.
 
 ## 7. Design decisions
 
@@ -425,7 +426,7 @@ commands in §8.
   style −0.00062; matchup −0.00054; environment −0.00044, 7/7; fatigue −0.00034; standings
   −0.00033; luck −0.00030; splits −0.00030, 7/7) — gains that appear only on the confirmation
   seasons, which the protocol refuses; with 12 families tested, some are expected by chance.
-  LightGBM on everything: +0.00329 on 2012-2018. Removing each season's mean home bias leaves the
+  LightGBM on everything: +0.00337 on 2012-2018 (+0.00195 to +0.00473, 2/7). Removing each season's mean home bias leaves the
   roster and style gains intact, so the home-advantage drift does not explain them.
 - **The projected lineup's last 14 games: not adopted** (2026-10-26, family `lineup14`,
   16 columns: PER, TS%, eFG%, USG%, WS/48, net rating, AST/TO, PIE, the offensive four factors

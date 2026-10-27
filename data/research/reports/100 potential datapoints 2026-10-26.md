@@ -56,8 +56,10 @@ rule on both season sets. **Effect** below = the family's Brier change, 2012-201
 | splits | 95-97 | `availability+splits C=0.01` | +0.00029 (-0.00026 to +0.00083, 2/7) | -0.00030 (-0.00060 to -0.00001, 7/7) | no |
 | environment | 98-100 | `availability+environment C=0.01` | -0.00003 (-0.00054 to +0.00047, 5/7) | -0.00044 (-0.00087 to -0.00002, 7/7) | no |
 
-LightGBM on the adopted inputs plus all 107 family columns (registered with the families): +0.00329 on
-2012-2018 (+0.00186 to +0.00462, 2/7 seasons) and −0.00010 on 2019-2025 (−0.00138 to +0.00106, 4/7): worse.
+LightGBM on the adopted inputs plus all 107 family columns (registered with the families): +0.00337 on
+2012-2018 (+0.00195 to +0.00473, 2/7 seasons) and −0.00016 on 2019-2025 (−0.00144 to +0.00103, 5/7): worse.
+(A tree model, it moved slightly when the warehouse was made bit-for-bit reproducible; it was
++0.00329 / −0.00010 before. The verdict is the same.)
 
 **Reading.** Nothing beats the adopted model where choices are made (2012-2018); every family's
 interval there includes zero or lies above it. Every family helps a little on 2019-2025, and
