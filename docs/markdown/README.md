@@ -462,18 +462,18 @@ commands in §8.
   `python -m src.modeling.model_search`, notebook section 10). The ten BaseballModel families and
   their ensemble, on the adopted model's 12 inputs, trained on 2011-2018 and scored on the 8,919
   games of 2019-2025: the adopted model fit once on 2011-2018 scores Brier 0.2125 (AUC 0.718),
-  then LDA 0.2131, the XGBoost + LightGBM + CatBoost ensemble 0.2133 (the search's pick on its
+  then LDA 0.2131, the XGBoost + LightGBM + CatBoost ensemble 0.2132 (the search's pick on its
   selection slice), MLP 0.2133, Logistic 0.2134, CatBoost 0.2136, Gradient Boosting 0.2137, Random
-  Forest 0.2140, LightGBM 0.2143, XGBoost 0.2144, HistGradientBoosting 0.2150, AdaBoost 0.2155 and
+  Forest 0.2140, LightGBM 0.2142, XGBoost 0.2144, HistGradientBoosting 0.2150, AdaBoost 0.2155 and
   Elo alone 0.2202 (AUC 0.696). Every family's AUC is 0.709-0.716: as in BaseballModel, the signal
   is near-linear, and searched boosters fit the training seasons harder (larger train/test gaps)
   without scoring better on new ones. Nothing changes the adopted model.
 
   **Its winner in the betting backtest** (notebook section 11, `backtest --search-winner`): the
-  ensemble refit for each odds season on the earlier seasons only scores Brier 0.20548 on the
+  ensemble refit for each odds season on the earlier seasons only scores Brier 0.20544 on the
   3,959 bettable games (adopted model 0.20453, market 0.19956). Pooled, every edge loses inside
-  the band up to edge 0.06 (−6.6% to −7.3%) and over the full range (−8.9% to −15.3%). The honest
-  test placed no bets on 2024-25 and, on 2025-26, chose band 0.30–0.70, edge 0.08 (+8.62% on 169
+  the band up to edge 0.06 (−6.25% to −7.16%) and over the full range (−9.3% to −15.8%). The honest
+  test placed no bets on 2024-25 and, on 2025-26, chose band 0.30–0.70, edge 0.08 (+10.26% on 165
   bets of 2024-25) and returned +21.29% on 123 bets (49-74; standard error 15.1): 1.4 standard
   errors from zero, one season, so not evidence of an edge. The adopted model's 2025-26 test with
   its own choice lost −19.17%; with two bet seasons neither result can be told from noise.

@@ -340,9 +340,9 @@ played start to finish. The leakage check finds 0 differing cells at all 8 cutof
 **BaseballModel's model search** (`python -m src.modeling.model_search`, notebook section 10):
 the ten BaseballModel families on the adopted model's 12 inputs, trained on 2011-2018 and scored
 on 2019-2025 (8,919 games). The adopted model fit once on 2011-2018 scores best (Brier 0.2125, AUC
-0.718), then LDA 0.2131, the XGBoost + LightGBM + CatBoost ensemble 0.2133 (the search's pick on
+0.718), then LDA 0.2131, the XGBoost + LightGBM + CatBoost ensemble 0.2132 (the search's pick on
 its selection slice), MLP 0.2133, Logistic 0.2134, CatBoost 0.2136, Gradient Boosting 0.2137,
-Random Forest 0.2140, LightGBM 0.2143, XGBoost 0.2144, HistGradientBoosting 0.2150, AdaBoost
+Random Forest 0.2140, LightGBM 0.2142, XGBoost 0.2144, HistGradientBoosting 0.2150, AdaBoost
 0.2155 and Elo alone 0.2202 (AUC 0.696). Every family's AUC is 0.709-0.716: the signal is
 near-linear, and the searched boosters fit the training seasons harder without scoring better.
 
@@ -353,7 +353,7 @@ seasons only; the honest test chooses the band and edge on season N−1 and bets
 |---|---|---|---|---|
 | Adopted (`availability C=0.1`) | 0.20453 | 0.19956 | −4.99% (1,277 bets) | −19.17% (87 bets) |
 | Adopted + lineup14 (comparison only) | 0.20325 | 0.19956 | +1.43% (1,307 bets, SE 3.22) | −1.73% (265 bets) |
-| Search winner (ensemble) | 0.20548 | 0.19956 | −6.65% (1,354 bets) | +21.29% (123 bets, SE 15.06) |
+| Search winner (ensemble) | 0.20544 | 0.19956 | −6.32% (1,353 bets) | +21.29% (123 bets, SE 15.06) |
 | Every column (`all columns C=0.01`, comparison only) | 0.20178 | 0.19956 | +0.18% (1,344 bets, SE 3.22) | +9.28% (188 bets, SE 9.77); 2024-25 +9.55% (136 bets, SE 12.72) |
 
 No model beats the market. The positive figures are within noise (well under two standard
