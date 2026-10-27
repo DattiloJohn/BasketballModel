@@ -48,7 +48,7 @@ from sklearn.ensemble import (
     HistGradientBoostingClassifier,
     RandomForestClassifier,
 )
-from sklearn.exceptions import ConvergenceWarning
+from sklearn.exceptions import ConvergenceWarning, FitFailedWarning
 from sklearn.linear_model import LogisticRegression
 from sklearn.metrics import brier_score_loss
 from sklearn.model_selection import GridSearchCV, RandomizedSearchCV, TimeSeriesSplit
@@ -592,7 +592,14 @@ def search_models(
     cv: TimeSeriesSplit,
     show_progress: bool = False,
 ) -> dict[str, GridSearchCV | RandomizedSearchCV]:
-    """Fit every family's hyper-parameter search on the fit slice (MLP convergence warnings off)."""
+    """Fit every family's hyper-parameter search on the fit slice.
+
+    Two expected warnings are silenced here only. The MLP's stopping rule usually ends training
+    before ``max_iter`` (``ConvergenceWarning``). A setting that cannot be fit on a fold scores
+    NaN and is never chosen (``FitFailedWarning`` and the search's "non-finite" warning): LDA's
+    eigen solver without shrinkage fails on the earliest fold, where ``is_playoffs`` is constant.
+    Such settings are logged instead.
+    """
     searches: dict[str, GridSearchCV | RandomizedSearchCV] = {}
     progress = tqdm(registry.items(), total=len(registry), unit="model", disable=not show_progress)
     for name, spec in progress:
@@ -600,7 +607,14 @@ def search_models(
         search = make_search(spec, cv)
         with warnings.catch_warnings():
             warnings.simplefilter("ignore", category=ConvergenceWarning)
+            warnings.simplefilter("ignore", category=FitFailedWarning)
+            warnings.filterwarnings(
+                "ignore", message="One or more of the test scores are non-finite"
+            )
             search.fit(x_fit, y_fit)
+        failed = int(np.isnan(np.asarray(search.cv_results_["mean_test_score"], dtype=float)).sum())
+        if failed:
+            logger.info("  %s: %d setting(s) could not be fit on every fold; skipped", name, failed)
         searches[name] = search
     return searches
 
