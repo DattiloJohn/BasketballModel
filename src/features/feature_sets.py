@@ -118,8 +118,73 @@ COLUMN_DESCRIPTIONS: Final[dict[str, ColumnDescription]] = {
         "Home − away expected minutes of the rotation players who miss tonight",
         "gold.team_availability",
     ),
+    "lineup14_efg_pct_diff": ColumnDescription(
+        "Home − away eFG% of tonight's projected lineup (each player's last 14 games, weighted by expected minutes)",
+        "gold.team_lineup_metrics",
+    ),
+    "lineup14_ts_pct_diff": ColumnDescription(
+        "Home − away TS% of the projected lineup, last 14 games",
+        "gold.team_lineup_metrics",
+    ),
+    "lineup14_tov_pct_diff": ColumnDescription(
+        "Home − away turnover % (TOV per 100 plays) of the projected lineup, last 14 games",
+        "gold.team_lineup_metrics",
+    ),
+    "lineup14_ft_rate_diff": ColumnDescription(
+        "Home − away free-throw rate (FTM / FGA) of the projected lineup, last 14 games",
+        "gold.team_lineup_metrics",
+    ),
+    "lineup14_ast_to_diff": ColumnDescription(
+        "Home − away assist-to-turnover ratio of the projected lineup, last 14 games",
+        "gold.team_lineup_metrics",
+    ),
+    "lineup14_orb_pct_diff": ColumnDescription(
+        "Home − away offensive rebound % of the projected lineup (minutes-weighted), last 14 games",
+        "gold.team_lineup_metrics",
+    ),
+    "lineup14_drb_pct_diff": ColumnDescription(
+        "Home − away defensive rebound % of the projected lineup (minutes-weighted), last 14 games",
+        "gold.team_lineup_metrics",
+    ),
+    "lineup14_usg_pct_diff": ColumnDescription(
+        "Home − away usage % of the projected lineup (minutes-weighted), last 14 games",
+        "gold.team_lineup_metrics",
+    ),
+    "lineup14_per_diff": ColumnDescription(
+        "Home − away PER of the projected lineup (minutes-weighted; league average 15), last 14 games",
+        "gold.team_lineup_metrics",
+    ),
+    "lineup14_ws48_diff": ColumnDescription(
+        "Home − away Win Shares per 48 minutes of the projected lineup, last 14 games",
+        "gold.team_lineup_metrics",
+    ),
+    "lineup14_net_rating_diff": ColumnDescription(
+        "Home − away on-court net rating of the projected lineup, last 14 games",
+        "gold.team_lineup_metrics",
+    ),
+    "lineup14_pie_diff": ColumnDescription(
+        "Home − away Player Impact Estimate of the projected lineup, last 14 games",
+        "gold.team_lineup_metrics",
+    ),
+    "team14_opp_efg_pct_diff": ColumnDescription(
+        "Home − away opponents' eFG% over each team's last 14 games",
+        "gold.team_lineup_metrics",
+    ),
+    "team14_opp_tov_pct_diff": ColumnDescription(
+        "Home − away opponents' turnover % over each team's last 14 games",
+        "gold.team_lineup_metrics",
+    ),
+    "team14_drb_pct_diff": ColumnDescription(
+        "Home − away defensive rebound % over each team's last 14 games",
+        "gold.team_lineup_metrics",
+    ),
+    "team14_opp_ft_rate_diff": ColumnDescription(
+        "Home − away opponents' free-throw rate over each team's last 14 games",
+        "gold.team_lineup_metrics",
+    ),
 }
-"""Plain-language meaning and source of each adopted-model input (the notebook's column table)."""
+"""Plain-language meaning and source of each adopted-model input and of the lineup14 family
+(the notebook's column tables)."""
 
 FAMILY_COLUMNS: Final[dict[str, tuple[str, ...]]] = {
     # research report "100 potential datapoints 2026-10-26": registered before any was scored.

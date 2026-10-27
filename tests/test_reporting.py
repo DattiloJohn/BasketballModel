@@ -30,7 +30,11 @@ class TestReporting(unittest.TestCase):
         reporting.plot_candidates(table)
 
     def test_feature_table_describes_every_adopted_input_in_order(self) -> None:
-        columns = [*feature_sets.COMPACT_COLUMNS, *feature_sets.AVAILABILITY_COLUMNS]
+        columns = [
+            *feature_sets.COMPACT_COLUMNS,
+            *feature_sets.AVAILABILITY_COLUMNS,
+            *feature_sets.FAMILY_COLUMNS["lineup14"],
+        ]
         frame = pd.DataFrame({column: [1.0, 3.0, None] for column in columns})
         table = reporting.feature_table(frame, columns)
         self.assertEqual(table["column"].tolist(), columns)

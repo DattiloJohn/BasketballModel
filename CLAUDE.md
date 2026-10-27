@@ -39,7 +39,8 @@ on a module: §1 data flow and build order, §2 modules, §3 warehouse inventory
 - The 100-datapoint research round (2026-10-26, report in `data/research/reports/`): 12 feature
   families in `gold.team_schedule`, `team_strength_variants`, `team_standings`, `team_style`,
   `team_roster_detail` and `game_context`, tested by `src.modeling.model_experiments`; none was
-  adopted. New gold tables must pass `python -m src.analysis.truncation_check` (add the builder
+  adopted. `gold.team_lineup_metrics` (family `lineup14`: the projected lineup's last-14-game PER,
+  TS%, eFG%, USG%, WS/48, net rating, AST/TO, PIE and four factors) was added later; not adopted. New gold tables must pass `python -m src.analysis.truncation_check` (add the builder
   to its `BUILDERS`).
 - `src/odds/`: the Odds API moneyline pull (spends credits; run by hand with `ODDS_API_KEY`),
   then load → match → close into `platinum.game_odds` (2023-24 to 2025-26). The closing line is a
