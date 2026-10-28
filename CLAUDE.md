@@ -35,6 +35,9 @@ on a module: §1 data flow and build order, §2 modules, §3 warehouse inventory
   data and features (the inputs, every column in the plan), then models and AUC curves
   (candidates, families, which inputs help, confirmation, calibration, the model search), then
   the backtests, then the predictions.
+- `dashboards/` builds the betting dashboard (`$PY -m dashboards.build_betting_roi_dashboard`): the
+  NBA models' moneyline returns at the best line by hour before tip-off, BaseballModel's page; it
+  needs the saved model search and the odds tables (README §2).
 - Gold builders compute played and upcoming games in one pass over the game spine
   (`warehouse.game_spine_sql`), so an upcoming game gets the features a played one did.
 - 2010-11 is Elo's burn-in: never trained on or scored.
@@ -90,7 +93,7 @@ $PY -m src.warehouse.warehouse --check          # freshness per table, with rebu
 $PY -m src.warehouse.warehouse --validate       # table contracts
 $PY -m pytest -q                                # tests: synthetic fixtures, no warehouse, no network
 $PY -m mypy                                     # strict mode, must report 0 errors
-$PY -m ruff check src tests && $PY -m ruff format --check src tests
+$PY -m ruff check src tests dashboards && $PY -m ruff format --check src tests dashboards
 ```
 
 ## Conventions

@@ -233,6 +233,13 @@ class TestClose(unittest.TestCase):
         swapped = close.build_book_closes(self.connection).set_index("bookmaker_key")
         self.assertEqual(swapped.loc["draftkings", "home_price"], 185)
 
+    def test_a_lead_moves_the_cutoff_and_zero_is_the_close(self) -> None:
+        zero = close.build_book_closes(self.connection, 0).set_index("bookmaker_key")
+        self.assertEqual(zero.loc["draftkings", "home_price"], -220)
+        earlier = close.build_book_closes(self.connection, 60).set_index("bookmaker_key")
+        self.assertLess(earlier["close_ts"].max(), zero["close_ts"].max())
+        self.assertTrue((earlier["lead_minutes"] >= 0).all())
+
     def test_a_played_games_sides_follow_silver_games_where_a_neutral_game_differs(self) -> None:
         # the schedule designates Boston home; silver.games filed New York (the lower id is
         # Boston's 1610612738, so a neutral game would file Boston: here the roles are reversed)

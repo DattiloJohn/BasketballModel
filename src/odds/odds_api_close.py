@@ -136,13 +136,16 @@ def decimal_to_american(decimal: pd.Series[float]) -> pd.Series[float]:
 # ---------------------------------------------------------------------------
 # Candidates and book rows
 # ---------------------------------------------------------------------------
-def candidates_sql(has_games: bool) -> str:
+def candidates_sql(has_games: bool, lead_minutes: int = 0) -> str:
     """:data:`CANDIDATES_SQL` with sides taken from ``silver.games`` where the game was played.
 
     The schedule names a designated home team for a neutral-site game, while ``silver.games``
     files the lower team id as home (README §5); the model's home-win chance and every result
     use ``silver.games``, so a played game's prices follow it. Without ``silver.games`` (or for a
     game not played yet) the schedule decides.
+
+    ``lead_minutes`` moves every cutoff that many minutes before tip-off, so the rule below gives
+    each book's last price at that hour instead of at the close (the betting dashboard).
     """
     games_join = "LEFT JOIN silver.games g ON g.game_id = e.game_id" if has_games else ""
     home = "coalesce(g.home_team_id, s.home_team_id)" if has_games else "s.home_team_id"
@@ -153,12 +156,13 @@ def candidates_sql(has_games: bool) -> str:
         away=away,
         EVENT_GAMES_TABLE=EVENT_GAMES_TABLE,
         PRICES_TABLE=PRICES_TABLE,
+        cutoff=f"tipoff_utc - to_minutes({int(lead_minutes)})",
     )
 
 
 CANDIDATES_SQL: Final[str] = """
     WITH events AS (
-        SELECT event_id, game_id, role, tipoff_utc AS cutoff_ts
+        SELECT event_id, game_id, role, {cutoff} AS cutoff_ts
         FROM {EVENT_GAMES_TABLE}
         WHERE game_id IS NOT NULL AND role IN ('primary', 'secondary')
     ), cutoffs AS (
@@ -211,11 +215,13 @@ def team_names_sql() -> str:
     """
 
 
-def candidate_outcomes(connection: duckdb.DuckDBPyConnection) -> pd.DataFrame:
+def candidate_outcomes(
+    connection: duckdb.DuckDBPyConnection, lead_minutes: int = 0
+) -> pd.DataFrame:
     """:func:`candidates_sql` as a frame."""
     connection.execute(f"CREATE OR REPLACE TEMP VIEW team_names AS {team_names_sql()}")
     has_games = table_exists(connection, "silver", "games")
-    return connection.execute(candidates_sql(has_games)).df()
+    return connection.execute(candidates_sql(has_games, lead_minutes)).df()
 
 
 def pair_outcomes(outcomes: pd.DataFrame) -> tuple[pd.DataFrame, dict[str, int]]:
@@ -358,13 +364,16 @@ def consensus(closes: pd.DataFrame) -> pd.DataFrame:
     return games
 
 
-def build_book_closes(connection: duckdb.DuckDBPyConnection) -> pd.DataFrame:
-    """Every (game, book) close with its flags.
+def build_book_closes(connection: duckdb.DuckDBPyConnection, lead_minutes: int = 0) -> pd.DataFrame:
+    """Every (game, book) close with its flags; ``lead_minutes`` moves the cutoff earlier.
+
+    With ``lead_minutes`` > 0 this is each book's last price that long before tip-off, by the
+    same rules (the lead limit, validity and outliers are measured from the moved cutoff).
 
     Raises:
         RuntimeError: If an outcome names neither team or a book row is missing a side.
     """
-    paired, problems = pair_outcomes(candidate_outcomes(connection))
+    paired, problems = pair_outcomes(candidate_outcomes(connection, lead_minutes))
     failed = {name: count for name, count in problems.items() if count}
     if failed:
         raise RuntimeError(f"moneyline pairing problems: {failed}")
