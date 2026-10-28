@@ -2,7 +2,7 @@
 
 Researched 2026-10-26 for the home-win model (**W**). Each row is a hypothesis to test
 under the project's rules (lag-1 or known before tip-off; chosen on 2012-2018, confirmed on
-2019-2025), not a promised gain. The closing line beats the model (Brier 0.1996 vs 0.2045,
+2019-2025), not a promised gain. The closing line beats the model (Brier 0.1993 vs 0.2045,
 2023-2025), so most of these can at best improve accuracy, not betting returns.
 
 **Status (updated 2026-10-26, after the follow-ups).**
@@ -23,9 +23,9 @@ under the project's rules (lag-1 or known before tip-off; chosen on 2012-2018, c
   (LightGBM, XGBoost, CatBoost, MLP and others) finds nothing better than the adopted logistic
   model on its 12 inputs.
 - Betting: no model beats the closing line reliably. In comparison-only backtests, adding lineup14
-  closes about a quarter of the Brier gap to the market (0.20325 against 0.20453 and 0.19956)
+  closes about a quarter of the Brier gap to the market (0.20325 against 0.20453 and 0.19926)
   and the model on every column about half (0.20178), with positive honest-test returns in both
-  bet seasons (+9.55% and +9.28%) that are each under one standard error. These odds seasons lie
+  bet seasons (+6.38% and +9.03%) that are each under one standard error. These odds seasons lie
   inside 2019-2025, where every addition looks better, so none of it overrides 2012-2018.
 - Every number here was checked: the leakage check finds 0 differences in all 10 gold tables at
   8 cutoffs, and an independent re-implementation reproduces every feature, model score and
@@ -348,15 +348,17 @@ Random Forest 0.2140, LightGBM 0.2142, XGBoost 0.2144, HistGradientBoosting 0.21
 0.2155 and Elo alone 0.2202 (AUC 0.696). Every family's AUC is 0.709-0.716: the signal is
 near-linear, and the searched boosters fit the training seasons harder without scoring better.
 
-**Betting backtest** (2023-24 to 2025-26, 3,959 games with a close; each season fit on earlier
+**Betting backtest** (re-run 2026-10-27 after the closing prices of 8 neutral-site games were
+re-sided to match `silver.games`: the market's Brier moved from 0.19956 to 0.19926; 2023-24 to
+2025-26, 3,959 games with a close; each season fit on earlier
 seasons only; the honest test chooses the band and edge on season N−1 and bets season N):
 
 | Model | Brier | Market Brier | Pooled ROI, band 0.35-0.65, edge 0 | Honest test, 2025-26 |
 |---|---|---|---|---|
-| Adopted (`availability C=0.1`) | 0.20453 | 0.19956 | −4.99% (1,277 bets) | −19.17% (87 bets) |
-| Adopted + lineup14 (comparison only) | 0.20325 | 0.19956 | +1.43% (1,307 bets, SE 3.22) | −1.73% (265 bets) |
-| Search winner (ensemble) | 0.20544 | 0.19956 | −6.32% (1,353 bets) | +21.29% (123 bets, SE 15.06) |
-| Every column (`all columns C=0.01`, comparison only) | 0.20178 | 0.19956 | +0.18% (1,344 bets, SE 3.22) | +9.28% (188 bets, SE 9.77); 2024-25 +9.55% (136 bets, SE 12.72) |
+| Adopted (`availability C=0.1`) | 0.20453 | 0.19926 | −4.96% (1,276 bets) | −18.23% (86 bets, SE 12.64) |
+| Adopted + lineup14 (comparison only) | 0.20325 | 0.19926 | +1.04% (1,306 bets, SE 3.22) | −1.99% (263 bets, SE 7.94) |
+| Search winner (ensemble) | 0.20544 | 0.19926 | −6.47% (1,351 bets) | +25.07% (121 bets, SE 15.48) |
+| Every column (`all columns C=0.01`, comparison only) | 0.20178 | 0.19926 | −0.08% (1,343 bets, SE 3.22) | +9.03% (186 bets, SE 9.82); 2024-25 +6.38% (133 bets, SE 12.86) |
 
 No model beats the market. The positive figures are within noise (well under two standard
 errors), and the odds seasons lie inside the confirmation seasons, so none of them is a reason to

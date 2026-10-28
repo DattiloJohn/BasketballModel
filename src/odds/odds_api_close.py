@@ -20,7 +20,9 @@ BaseballModel's ``odds_api.close`` for the moneyline, on an hourly grid:
    books; BaseballModel compares with the other books' median, which three books cannot do).
    Only usable rows enter the consensus, so it is priced at one moment.
 
-Home and away are assigned by team identity, not by the feed's labels. The consensus is the
+Home and away are assigned by team identity, not by the feed's labels, and follow
+``silver.games`` for a played game (the schedule's designated home team differs from it in 8 of
+the 14 neutral-site games with prices). The consensus is the
 median across usable books of the no-vig home probability and of each side's decimal odds.
 
 The snapshots are hourly, so a close is 0-60 minutes before tip-off (the 15-minute baseball grid
@@ -50,7 +52,7 @@ import numpy as np
 import pandas as pd
 
 from src.core.config import get_logger
-from src.core.sql_helpers import count_rows, fetch_count
+from src.core.sql_helpers import count_rows, fetch_count, table_exists
 from src.warehouse.warehouse import connect
 from src.warehouse.warehouse_meta import (
     QualityRule,
@@ -101,7 +103,7 @@ def _build(table: str, layer: str, depends_on: tuple[str, ...]) -> TableBuild:
 
 
 BOOK_BUILD: Final[TableBuild] = _build(
-    BOOK_TABLE, "silver", (PRICES_TABLE, EVENT_GAMES_TABLE, "bronze.nba_schedule")
+    BOOK_TABLE, "silver", (PRICES_TABLE, EVENT_GAMES_TABLE, "bronze.nba_schedule", "silver.games")
 )
 GOLD_BUILD: Final[TableBuild] = _build(GOLD_TABLE, "gold", (BOOK_TABLE,))
 GAME_ODDS_BUILD: Final[TableBuild] = _build(
@@ -134,7 +136,27 @@ def decimal_to_american(decimal: pd.Series[float]) -> pd.Series[float]:
 # ---------------------------------------------------------------------------
 # Candidates and book rows
 # ---------------------------------------------------------------------------
-CANDIDATES_SQL: Final[str] = f"""
+def candidates_sql(has_games: bool) -> str:
+    """:data:`CANDIDATES_SQL` with sides taken from ``silver.games`` where the game was played.
+
+    The schedule names a designated home team for a neutral-site game, while ``silver.games``
+    files the lower team id as home (README §5); the model's home-win chance and every result
+    use ``silver.games``, so a played game's prices follow it. Without ``silver.games`` (or for a
+    game not played yet) the schedule decides.
+    """
+    games_join = "LEFT JOIN silver.games g ON g.game_id = e.game_id" if has_games else ""
+    home = "coalesce(g.home_team_id, s.home_team_id)" if has_games else "s.home_team_id"
+    away = "coalesce(g.away_team_id, s.away_team_id)" if has_games else "s.away_team_id"
+    return CANDIDATES_SQL.format(
+        games_join=games_join,
+        home=home,
+        away=away,
+        EVENT_GAMES_TABLE=EVENT_GAMES_TABLE,
+        PRICES_TABLE=PRICES_TABLE,
+    )
+
+
+CANDIDATES_SQL: Final[str] = """
     WITH events AS (
         SELECT event_id, game_id, role, tipoff_utc AS cutoff_ts
         FROM {EVENT_GAMES_TABLE}
@@ -144,12 +166,13 @@ CANDIDATES_SQL: Final[str] = f"""
     ), candidates AS (
         SELECT e.game_id, e.role, p.event_id, p.snapshot_ts, p.copy_no, p.bookmaker_key,
                p.market_last_update, p.outcome_name, p.price, c.cutoff_ts,
-               CASE WHEN n.team_id = s.home_team_id THEN 'home'
-                    WHEN n.team_id = s.away_team_id THEN 'away' END AS side
+               CASE WHEN n.team_id = {home} THEN 'home'
+                    WHEN n.team_id = {away} THEN 'away' END AS side
         FROM {PRICES_TABLE} p
         JOIN events e USING (event_id)
         JOIN cutoffs c ON c.game_id = e.game_id
         JOIN bronze.nba_schedule s ON s.game_id = e.game_id
+        {games_join}
         LEFT JOIN team_names n ON n.team_name = p.outcome_name
         WHERE p.snapshot_ts < c.cutoff_ts
     )
@@ -161,7 +184,7 @@ CANDIDATES_SQL: Final[str] = f"""
 """
 """Price rows before each game's cutoff, one per (event, snapshot, book, outcome), with the
 outcome assigned to home or away by team identity: the outcome's name is mapped to a team id
-(``team_names``) and compared with the schedule's home and away ids."""
+(``team_names``) and compared with the game's home and away ids (:func:`candidates_sql`)."""
 
 
 def team_names_sql() -> str:
@@ -189,9 +212,10 @@ def team_names_sql() -> str:
 
 
 def candidate_outcomes(connection: duckdb.DuckDBPyConnection) -> pd.DataFrame:
-    """:data:`CANDIDATES_SQL` as a frame."""
+    """:func:`candidates_sql` as a frame."""
     connection.execute(f"CREATE OR REPLACE TEMP VIEW team_names AS {team_names_sql()}")
-    return connection.execute(CANDIDATES_SQL).df()
+    has_games = table_exists(connection, "silver", "games")
+    return connection.execute(candidates_sql(has_games)).df()
 
 
 def pair_outcomes(outcomes: pd.DataFrame) -> tuple[pd.DataFrame, dict[str, int]]:

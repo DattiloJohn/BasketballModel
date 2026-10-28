@@ -48,7 +48,7 @@ on a module: §1 data flow and build order, §2 modules, §3 warehouse inventory
   `python -m src.analysis.truncation_check` (add the builder to its `BUILDERS`).
 - `src/odds/`: the Odds API moneyline pull (spends credits; run by hand with `ODDS_API_KEY`),
   then load → match → close into `platinum.game_odds` (2023-24 to 2025-26). The closing line is a
-  benchmark only: it beats the model (Brier 0.1996 vs 0.2045). The NBA Cup finals (2023-24 on)
+  benchmark only: it beats the model (Brier 0.1993 vs 0.2045). The NBA Cup finals (2023-24 on)
   are in `silver.games` with no close. `python -m src.modeling.backtest`
   bets the model against it; choosing on season N−1 and betting N placed no bets on 2024-25 and
   lost on 2025-26.

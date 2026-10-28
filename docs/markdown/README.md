@@ -319,6 +319,12 @@ sum of its players' points in every game; the third digit of `game_id` matches `
   the first group the lower `team_id` is filed as
   `home_team_id` only so the row has two sides; in `silver.team_game` every neutral-site row has
   `venue = 'neutral'` and `is_home = false`. Elo gives no home advantage at a neutral site.
+- **Closing prices follow `silver.games`' sides (2026-10-27).** For a neutral-site game the
+  schedule names a designated home team while `silver.games` files the lower team id as home. The
+  model's home-win chance and every result use `silver.games`, so `odds_api_close` now assigns a
+  played game's home and away prices by `silver.games`. Before the fix 8 of the 14 neutral-site
+  games with prices had their two sides reversed in `platinum.game_odds`; the market's Brier on
+  the 3,959 games improved from 0.19956 to 0.19926 and the backtest tables moved slightly.
 - **Cancelled games are not games.** Indiana at Boston on 2013-04-16 (cancelled after the Boston
   Marathon bombing, never played) is in bronze with no result and zero minutes; silver leaves
   out every game without a result.
@@ -412,10 +418,9 @@ and the roster roll-up reads its rows in a fixed order.
   60% every season. The compact model's intercept is refit on every fold, so it follows the
   decline a season behind (§9).
 - **The market benchmark.** On the 3,959 games of 2023-24 to 2025-26, the consensus closing line
-  scores Brier 0.19956, the availability model's walk-forward predictions 0.20453 (0.20445 before the
-  data fixes), the compact
-  model's 0.20903 and Elo 0.21288. Player availability closed about half of the gap to the market
-  (0.0095 → 0.0049).
+  scores Brier 0.19926 (0.19956 before the neutral-site price fix, §5), the availability
+  model's walk-forward predictions 0.20453, the compact model's 0.20903 and Elo 0.21288. Player
+  availability closed about half of the gap to the market (0.0098 → 0.0053).
 - **The 100-datapoint research round: nothing adopted** (2026-10-26; report
   `data/research/reports/100 potential datapoints 2026-10-26.md`). 100 datapoints in 12 families
   (107 model columns) were built and each family tested on top of the adopted model as 3
@@ -443,9 +448,9 @@ and the roster roll-up reads its rows in a fixed order.
   at best and cannot replace them.
   **In the betting backtest** (comparison only: notebook section 11, `backtest --candidate
   "availability+lineup14 C=0.01"`; each season fit on earlier seasons only): Brier 0.20325 on the
-  3,959 bettable games against 0.20453 for the adopted model and 0.19956 for the market, a quarter
-  of the gap closed. Pooled value bets in the band at edge 0: +1.43% on 1,307 bets (standard error
-  3.22); the honest test placed no bets on 2024-25 and returned −1.73% on 265 bets of 2025-26
+  3,959 bettable games against 0.20453 for the adopted model and 0.19926 for the market, a quarter
+  of the gap closed. Pooled value bets in the band at edge 0: +1.04% on 1,306 bets (standard error
+  3.22); the honest test placed no bets on 2024-25 and returned −1.99% on 263 bets of 2025-26
   (band 0.30–0.70, edge 0.04). These odds seasons lie inside the confirmation seasons, so none of
   this is a reason to adopt it.
 - **The model on every column: not adopted** (2026-10-26; the adopted 12 inputs and all 13
@@ -456,8 +461,8 @@ and the roster roll-up reads its rows in a fixed order.
   2012-2018 (C = 0.01, mean of season Briers) and schedule 0.20534; every larger set is worse on
   2012-2018 than the 12 inputs. Inside the full model roster (+0.00012 / +0.00043), splits and Elo
   help on both season sets, while matchup (−0.00099) and travel (−0.00081) hurt most. In the betting backtest (comparison only) it scores
-  Brier 0.20178 on the 3,959 bettable games (adopted 0.20453, market 0.19956), +0.18% pooled at
-  edge 0 in the band, and +9.55% (136 bets) and +9.28% (188 bets) in the honest test — each under
+  Brier 0.20178 on the 3,959 bettable games (adopted 0.20453, market 0.19926), −0.08% pooled at
+  edge 0 in the band, and +6.38% (133 bets) and +9.03% (186 bets) in the honest test — each under
   one standard error, on seasons inside 2019-2025. The research report's section 15 has the tables.
 - **BaseballModel's model search: the adopted logistic model still wins** (2026-10-26,
   `python -m src.modeling.model_search`, notebook section 10). The ten BaseballModel families and
@@ -472,23 +477,24 @@ and the roster roll-up reads its rows in a fixed order.
 
   **Its winner in the betting backtest** (notebook section 11, `backtest --search-winner`): the
   ensemble refit for each odds season on the earlier seasons only scores Brier 0.20544 on the
-  3,959 bettable games (adopted model 0.20453, market 0.19956). Pooled, every edge loses inside
-  the band up to edge 0.06 (−6.25% to −7.16%) and over the full range (−9.3% to −15.8%). The honest
-  test placed no bets on 2024-25 and, on 2025-26, chose band 0.30–0.70, edge 0.08 (+10.26% on 165
-  bets of 2024-25) and returned +21.29% on 123 bets (49-74; standard error 15.1): 1.4 standard
+  3,959 bettable games (adopted model 0.20453, market 0.19926). Pooled, every edge loses inside
+  the band up to edge 0.06 (−6.5% to −7.7%) and over the full range (−10.0% to −16.5%). The honest
+  test placed no bets on 2024-25 and, on 2025-26, chose band 0.30–0.70, edge 0.08 (+7.67% on 162
+  bets of 2024-25) and returned +25.07% on 121 bets (49-72; standard error 15.5): 1.6 standard
   errors from zero, one season, so not evidence of an edge. The adopted model's 2025-26 test with
-  its own choice lost −19.17%; with two bet seasons neither result can be told from noise.
+  its own choice lost −18.23%; with two bet seasons neither result can be told from noise.
 - **The betting backtest, availability model** (2026-10-26, after adoption). The honest test
   still loses: 2024-25 placed no bets (no setting made money on 2023-24, so none was carried
-  forward); 2025-26 chose band 0.40–0.60, edge 0.06 (+8.85% on 106 bets of 2024-25) and returned
-  −19.17% on 87 bets (29-58; standard error 12.5; re-run after the data fixes). Pooled, every row
-  loses, and losses grow with the edge (band 0.35–0.65: −4.99% at edge 0 to −20.77% at 0.10; full
-  range −6.73% to −17.14%):
+  forward); 2025-26 chose band 0.40–0.60, edge 0.06 (+7.81% on 105 bets of 2024-25) and returned
+  −18.23% on 86 bets (29-57; standard error 12.6; re-run after the price fix). Pooled, every row
+  loses, and losses grow with the edge (band 0.35–0.65: −4.96% at edge 0 to −22.63% at 0.10; full
+  range −6.92% to −23.26%):
   where the model disagrees most with the close, the close is right. The model is now better
   calibrated around its bets (win rate 43–45% at small edges, up from about 38%), but the
   market's remaining information — who is *likely* to play and how much, late news, matchups —
   is worth more than the vig.
-- **The betting backtest, compact model** (`python -m src.modeling.backtest`, 2026-10-26). The honest test,
+- **The betting backtest, compact model** (`python -m src.modeling.backtest`, 2026-10-26, before the
+  price fix of §5, which moves these figures slightly). The honest test,
   choosing the band and edge on the season before and betting the next untouched, lost both
   seasons it could bet: 2024-25 chose band 0.35–0.65, edge 0.10 (+1.28% on 2023-24) and returned
   −6.09% on 167 bets (51-116; standard error 11.7); 2025-26 chose band 0.30–0.70, edge 0

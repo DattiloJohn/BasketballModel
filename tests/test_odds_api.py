@@ -233,12 +233,28 @@ class TestClose(unittest.TestCase):
         swapped = close.build_book_closes(self.connection).set_index("bookmaker_key")
         self.assertEqual(swapped.loc["draftkings", "home_price"], 185)
 
+    def test_a_played_games_sides_follow_silver_games_where_a_neutral_game_differs(self) -> None:
+        # the schedule designates Boston home; silver.games filed New York (the lower id is
+        # Boston's 1610612738, so a neutral game would file Boston: here the roles are reversed)
+        self.connection.execute("""
+            CREATE TABLE silver.games AS SELECT '0022400001' AS game_id,
+                CAST(1610612752 AS INTEGER) AS home_team_id, CAST(1610612738 AS INTEGER) AS away_team_id
+        """)
+        followed = close.build_book_closes(self.connection).set_index("bookmaker_key")
+        self.assertEqual(followed.loc["draftkings", "home_price"], 185)
+        self.connection.execute("DROP TABLE silver.games")
+        scheduled = close.build_book_closes(self.connection).set_index("bookmaker_key")
+        self.assertEqual(scheduled.loc["draftkings", "home_price"], -220)
+
     def test_platinum_lists_every_played_game_of_the_covered_seasons(self) -> None:
         self.connection.execute("""
             CREATE TABLE silver.games AS SELECT * FROM (VALUES
-                ('0022400001', DATE '2024-11-01', 2024, 'Regular Season', 'BOS', 'NYK'),
-                ('0022400002', DATE '2024-11-02', 2024, 'Regular Season', 'NYK', 'BOS'))
-                AS t(game_id, game_date, season, season_type, home_team, away_team)
+                ('0022400001', DATE '2024-11-01', 2024, 'Regular Season', 'BOS', 'NYK',
+                 1610612738, 1610612752),
+                ('0022400002', DATE '2024-11-02', 2024, 'Regular Season', 'NYK', 'BOS',
+                 1610612752, 1610612738))
+                AS t(game_id, game_date, season, season_type, home_team, away_team,
+                     home_team_id, away_team_id)
         """)
         self.connection.execute("CREATE SCHEMA IF NOT EXISTS gold")
         self.connection.execute("CREATE SCHEMA IF NOT EXISTS platinum")
