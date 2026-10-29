@@ -146,6 +146,12 @@ class TestBets(unittest.TestCase):
         self.assertIn(0, {bet.game for bet in mid})  # 60% is on the band's edge
         wide = rd.moneyline_bets(data, chances, rd.Filters(lead_index=0, band="wide"))
         self.assertNotIn(1, {bet.game for bet in wide})
+        custom = rd.moneyline_bets(
+            data, chances, rd.Filters(lead_index=0, band="custom", chance_min=0.25, chance_max=0.55)
+        )
+        self.assertIn(1, {bet.game for bet in custom})  # 30% is inside 25%-55%
+        self.assertNotIn(0, {bet.game for bet in custom})  # 60% is above it
+        self.assertIn(2, {bet.game for bet in custom})  # 55% is on the range's edge
         capped = rd.moneyline_bets(data, chances, rd.Filters(lead_index=0, max_edge=0.06))
         self.assertTrue(all(bet.edge <= 0.06 for bet in capped))
         home_only = rd.moneyline_bets(data, chances, rd.Filters(lead_index=0, side="home"))

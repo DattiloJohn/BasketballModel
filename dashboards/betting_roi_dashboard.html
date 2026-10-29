@@ -122,7 +122,7 @@ label.toggle[data-def] span { cursor: help; }
 #tip { position: fixed; z-index: 50; top: 0; left: 0; max-width: min(320px, calc(100vw - 32px)); padding: 8px 11px; border-radius: 6px;
   background: var(--ink); color: var(--bg); font: 400 12.5px/1.45 var(--body); letter-spacing: normal; text-transform: none;
   box-shadow: 0 4px 14px rgba(0, 0, 0, 0.18); pointer-events: none; }
-#tip[hidden] { display: none; }
+#tip[hidden], #chance-range[hidden] { display: none; }
 #tip strong { font-weight: 600; }
 .empty { color: var(--muted); font-style: italic; padding: 10px 0; }
 @media (max-width: 560px) {
@@ -171,7 +171,14 @@ label.toggle[data-def] span { cursor: help; }
           <option value="all">Any</option>
           <option value="wide">35% to 65% only</option>
           <option value="mid">40% to 60% only</option>
+          <option value="custom">Custom range…</option>
         </select>
+        <span id="chance-range" hidden style="display:flex;gap:6px;align-items:center;margin-top:6px">
+          <input type="number" id="chance-min" min="0" max="100" step="1" value="30" aria-label="Lowest home chance, percent" style="width:64px">
+          <span>to</span>
+          <input type="number" id="chance-max" min="0" max="100" step="1" value="70" aria-label="Highest home chance, percent" style="width:64px">
+          <span>%</span>
+        </span>
       </div>
       <div class="field">
         <label for="side"><span class="def" data-def="side" tabindex="0">Side</span></label>
@@ -347,7 +354,7 @@ const DATA = {"built":"2026-10-27T20:06:50-04:00","winner":"Ensemble (XGB+LGBM+C
 
   // ---------------------------------------------------------------- state
   const state = {
-    lead: 60, focus: "adopted", minEdge: 0, maxEdge: 1, band: "all", side: "both", kind: "all",
+    lead: 60, focus: "all_columns", minEdge: 0, maxEdge: 1, band: "all", chanceMin: 0.3, chanceMax: 0.7, side: "both", kind: "all",
     models: new Set(MODELS.map(m => m.key)),
     seasons: new Set(SEASONS), books: new Set(BOOKS.map((b, k) => k)), showAll: false, stake: 100,
   };
@@ -375,7 +382,11 @@ const DATA = {"built":"2026-10-27T20:06:50-04:00","winner":"Ensemble (XGB+LGBM+C
     if (state.kind === "playoffs") return G.type[g] === 1 || G.type[g] === 2;
     return true;
   }
-  function inBand(p) { const low = BAND_LOW[state.band]; return state.band === "all" || (p >= low && p <= 1 - low); }
+  function inBand(p) {
+    if (state.band === "custom") return p >= state.chanceMin && p <= state.chanceMax;
+    const low = BAND_LOW[state.band];
+    return state.band === "all" || (p >= low && p <= 1 - low);
+  }
   const bookOrder = () => BOOKS.map((b, k) => k).filter(k => state.books.has(k));
   function sideOk(isHome, dec, other) {
     if (state.side === "home") return isHome;
@@ -522,7 +533,7 @@ const DATA = {"built":"2026-10-27T20:06:50-04:00","winner":"Ensemble (XGB+LGBM+C
     focus: "The model shown in the summary tiles, the shaded 95% band on the return chart and the bet list.",
     "min-edge": "Bet only when the model's chance of a side beats the chance implied by the price (1 ÷ decimal odds) by more than this many percentage points.",
     "max-edge": "Skip bets whose edge is above this. Very large edges are more often a model miss or a stale price than real value.",
-    band: "Keep only games where the model gives the home team a chance inside the range: 35% to 65%, or 40% to 60%. The backtest in the notebook bets inside 35% to 65%.",
+    band: "Keep only games where the model gives the home team a chance inside the range: 35% to 65%, 40% to 60%, or a custom range of your own (the home team's chance, so 30 to 45 keeps games the model sees as road favorites to near toss-ups). The backtest in the notebook bets inside 35% to 65%.",
     side: "Keep only bets on one kind of side. A favourite is the side whose best price is shorter than the other side's.",
     kind: "Which games to bet: every game, the regular season only, or the play-in and playoffs. The Cup final (three games) is in All games only.",
     models: "Which models appear in the charts and tables. Hover a model's name to see what it is.",
@@ -615,6 +626,9 @@ const DATA = {"built":"2026-10-27T20:06:50-04:00","winner":"Ensemble (XGB+LGBM+C
     $("min-edge").value = String(state.minEdge);
     $("max-edge").value = String(state.maxEdge);
     $("band").value = state.band;
+    $("chance-min").value = String(Math.round(state.chanceMin * 100));
+    $("chance-max").value = String(Math.round(state.chanceMax * 100));
+    $("chance-range").hidden = state.band !== "custom";
     $("kind").value = state.kind;
     $("side").value = state.side;
     $("stake").value = String(state.stake);
@@ -629,7 +643,16 @@ const DATA = {"built":"2026-10-27T20:06:50-04:00","winner":"Ensemble (XGB+LGBM+C
   $("focus").addEventListener("change", e => { state.focus = e.target.value; state.models.add(e.target.value); update(true); });
   $("min-edge").addEventListener("change", e => { state.minEdge = +e.target.value; update(); });
   $("max-edge").addEventListener("change", e => { state.maxEdge = +e.target.value; update(); });
-  $("band").addEventListener("change", e => { state.band = e.target.value; update(); });
+  $("band").addEventListener("change", e => { state.band = e.target.value; $("chance-range").hidden = state.band !== "custom"; update(); });
+  function chanceRange() {
+    const lo = Math.min(100, Math.max(0, +$("chance-min").value || 0));
+    const hi = Math.min(100, Math.max(0, +$("chance-max").value || 0));
+    state.chanceMin = Math.min(lo, hi) / 100;
+    state.chanceMax = Math.max(lo, hi) / 100;
+    update();
+  }
+  $("chance-min").addEventListener("change", chanceRange);
+  $("chance-max").addEventListener("change", chanceRange);
   $("side").addEventListener("change", e => { state.side = e.target.value; update(); });
   $("kind").addEventListener("change", e => { state.kind = e.target.value; update(); });
   $("stake").addEventListener("change", e => {

@@ -291,7 +291,12 @@ class Filters(NamedTuple):
     max_edge: float = 1.0
     """A side is skipped when its edge is above this."""
     band: str = "all"
-    """``all``, ``wide`` (35%-65%) or ``mid`` (40%-60%): the model's home chance must lie inside."""
+    """``all``, ``wide`` (35%-65%), ``mid`` (40%-60%) or ``custom`` (``chance_min`` to
+    ``chance_max``): the model's home chance must lie inside."""
+    chance_min: float = 0.0
+    """Lowest home chance of the ``custom`` band."""
+    chance_max: float = 1.0
+    """Highest home chance of the ``custom`` band."""
     side: Side = "both"
     """``home``, ``away``, ``fav`` (the shorter best price) or ``dog``."""
     books: tuple[int, ...] | None = None
@@ -421,14 +426,18 @@ def moneyline_bets(
     home, home_book = best_prices(moneyline_prices["home"], filters.lead_index, books)
     away, away_book = best_prices(moneyline_prices["away"], filters.lead_index, books)
     home_chance = np.asarray(probability, dtype=np.float64) / PROBABILITY_SCALE
-    low = BAND_LOW[filters.band]
+    if filters.band == "custom":
+        low, high = filters.chance_min, filters.chance_max
+    else:
+        low = BAND_LOW[filters.band]
+        high = 1 - low
     eligible = (
         _eligible(page_data, filters) & (home_chance > 0) & np.isfinite(home) & np.isfinite(away)
     )
     bets: list[Bet] = []
     for game in np.flatnonzero(eligible):
         chance = home_chance[game]
-        if filters.band != "all" and not low <= chance <= 1 - low:
+        if filters.band != "all" and not low <= chance <= high:
             continue
         home_edge = chance - 1 / home[game]
         away_edge = (1 - chance) - 1 / away[game]
