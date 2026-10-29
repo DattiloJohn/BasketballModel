@@ -35,6 +35,9 @@ on a module: §1 data flow and build order, §2 modules, §3 warehouse inventory
   data and features (the inputs, every column in the plan), then models and AUC curves
   (candidates, families, which inputs help, confirmation, calibration, the model search), then
   the backtests, then the predictions.
+- `src/notebooks/TodaysPredictions.ipynb` is the game-day notebook: daily update
+  (`warehouse.daily_update`), the model on every column's picks, every input and its contribution,
+  and the five leakage checks (`analysis.leakage_report`); README §2.
 - `dashboards/` builds the betting dashboard (`$PY -m dashboards.build_betting_roi_dashboard`): the
   NBA models' moneyline returns at the best line by hour before tip-off, BaseballModel's page; it
   needs the saved model search and the odds tables (README §2).

@@ -1,0 +1,134 @@
+"""The README §1 daily update as one call: top up the data, then rebuild every table downstream.
+
+Each step is an existing module's ``main(argv)``, run in the README's order; the first step that
+exits non-zero stops the update. Library code logs; the CLI prints the step table.
+
+    python -m src.warehouse.daily_update
+    python -m src.warehouse.daily_update --season 2026 --skip-fetch
+"""
+
+from __future__ import annotations
+
+import argparse
+import sys
+import time
+from collections.abc import Callable, Sequence
+from typing import NamedTuple
+
+import pandas as pd
+
+from src.core.config import get_logger
+from src.espn import fetch_injuries, injury_report
+from src.features import (
+    game_context,
+    lineup_metrics,
+    player_availability,
+    roster_detail,
+    schedule_context,
+    standings,
+    strength_variants,
+    team_form,
+    team_strength,
+    team_style,
+)
+from src.modeling.win_model import CURRENT_SEASON
+from src.nba import fetch_advanced_logs, fetch_game_logs, fetch_schedule
+from src.odds import odds_api_close, odds_api_match
+from src.warehouse import warehouse
+
+logger = get_logger(__name__)
+
+Main = Callable[[list[str] | None], int]
+
+
+class Step(NamedTuple):
+    """One command of the update: a name, the module's ``main`` and its arguments."""
+
+    name: str
+    main: Main
+    arguments: tuple[str, ...] = ()
+    fetches: bool = False
+    """The step reads the network (skipped by ``--skip-fetch``)."""
+
+
+class StepResult(NamedTuple):
+    """What a step did."""
+
+    name: str
+    status: str
+    """``ok``, ``failed`` or ``skipped``."""
+    seconds: float
+
+
+def steps(season: int) -> tuple[Step, ...]:
+    """The update's steps in README §1 order for ``season``."""
+    year = str(season)
+    return (
+        Step("fetch game logs", fetch_game_logs.main, ("--seasons", year), fetches=True),
+        Step("fetch schedule", fetch_schedule.main, ("--seasons", year), fetches=True),
+        Step("fetch advanced logs", fetch_advanced_logs.main, ("--seasons", year), fetches=True),
+        Step("silver", warehouse.main, ("--layers", "silver")),
+        Step("team_strength", team_strength.main),
+        Step("team_form", team_form.main),
+        Step("fetch injuries", fetch_injuries.main, fetches=True),
+        Step("injury report", injury_report.main),
+        Step("team_availability", player_availability.main),
+        Step("team_schedule", schedule_context.main),
+        Step("team_strength_variants", strength_variants.main),
+        Step("team_standings", standings.main),
+        Step("team_style", team_style.main),
+        Step("team_roster_detail", roster_detail.main),
+        Step("team_lineup_metrics", lineup_metrics.main),
+        Step("game_context", game_context.main),
+        Step("platinum", warehouse.main, ("--layers", "platinum")),
+        Step("odds match", odds_api_match.main),
+        Step("odds close", odds_api_close.main),
+        Step("check", warehouse.main, ("--check",)),
+    )
+
+
+def run_daily_update(
+    season: int = CURRENT_SEASON, skip_fetch: bool = False, plan: Sequence[Step] | None = None
+) -> list[StepResult]:
+    """Run the steps in order, stopping at the first failure.
+
+    Returns:
+        One result per step; steps after a failure are ``skipped``.
+    """
+    results: list[StepResult] = []
+    failed = False
+    for step in plan if plan is not None else steps(season):
+        if failed or (skip_fetch and step.fetches):
+            results.append(StepResult(step.name, "skipped", 0.0))
+            continue
+        started = time.perf_counter()
+        try:
+            code = step.main(list(step.arguments))
+        except SystemExit as error:  # argparse and some CLIs exit instead of returning
+            code = int(error.code) if isinstance(error.code, int) else 1
+        failed = code != 0
+        logger.info("%s: exit %s", step.name, code)
+        results.append(
+            StepResult(step.name, "failed" if failed else "ok", time.perf_counter() - started)
+        )
+    return results
+
+
+def result_table(results: Sequence[StepResult]) -> pd.DataFrame:
+    """The results as a table."""
+    return pd.DataFrame(results).round({"seconds": 1})
+
+
+def main(argv: list[str] | None = None) -> int:
+    """Run the daily update; exit 1 if a step failed."""
+    parser = argparse.ArgumentParser(description="Top up the data and rebuild everything")
+    parser.add_argument("--season", type=int, default=CURRENT_SEASON)
+    parser.add_argument("--skip-fetch", action="store_true", help="rebuild only, no network")
+    arguments = parser.parse_args(argv)
+    results = run_daily_update(arguments.season, arguments.skip_fetch)
+    print(result_table(results).to_string(index=False))
+    return int(any(result.status == "failed" for result in results))
+
+
+if __name__ == "__main__":
+    sys.exit(main())

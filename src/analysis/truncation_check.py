@@ -23,7 +23,7 @@ import argparse
 import sys
 from collections.abc import Callable, Sequence
 from datetime import date, timedelta
-from typing import Final
+from typing import Final, NamedTuple
 
 import duckdb
 import numpy as np
@@ -120,8 +120,25 @@ def differing_cells(live: pd.DataFrame, rebuilt: pd.DataFrame, through: date) ->
 _GAME_DATES: dict[str, date] = {}
 
 
+class TruncationResult(NamedTuple):
+    """One table at one cutoff."""
+
+    cutoff: date
+    table: str
+    horizon_days: int
+    differing_cells: int
+
+
 def run(cutoffs: Sequence[date], tables: Sequence[str]) -> int:
     """Check every table at every cutoff; print one line each and return the number of leaks."""
+    results = check(cutoffs, tables, echo=True)
+    return sum(result.differing_cells > 0 for result in results)
+
+
+def check(
+    cutoffs: Sequence[date], tables: Sequence[str], echo: bool = False
+) -> list[TruncationResult]:
+    """Rebuild the gold tables with later results hidden and count the cells that moved."""
     live = duckdb.connect(str(get_settings().paths.warehouse_path), read_only=True)
     _GAME_DATES.update(
         {
@@ -137,7 +154,7 @@ def run(cutoffs: Sequence[date], tables: Sequence[str]) -> int:
             ).fetchall()
         }
     )
-    leaks = 0
+    results: list[TruncationResult] = []
     for cutoff in cutoffs:
         copy = truncated_copy(cutoff)
         for table, (builder, horizon) in BUILDERS.items():
@@ -149,11 +166,15 @@ def run(cutoffs: Sequence[date], tables: Sequence[str]) -> int:
                 copy.execute(f"SELECT * FROM {table}").df(),
                 cutoff + timedelta(days=horizon),
             )
-            leaks += int(bad > 0)
-            print(f"{cutoff}  {table:32} through +{horizon} day: {bad} differing cells", flush=True)
+            results.append(TruncationResult(cutoff, table, horizon, bad))
+            if echo:
+                print(
+                    f"{cutoff}  {table:32} through +{horizon} day: {bad} differing cells",
+                    flush=True,
+                )
         copy.close()
     live.close()
-    return leaks
+    return results
 
 
 def main(argv: list[str] | None = None) -> int:
