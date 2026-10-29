@@ -8,6 +8,7 @@ import matplotlib
 
 matplotlib.use("Agg")
 
+import numpy as np
 import pandas as pd
 
 from src.features import feature_sets
@@ -74,6 +75,38 @@ class TestReporting(unittest.TestCase):
         self.assertEqual(
             reporting.picks_table(predictions)["pick_probability"].tolist(), [0.7, 0.6]
         )
+
+    def test_american_odds_of_a_chance(self) -> None:
+        self.assertAlmostEqual(reporting.american_odds(0.6), -150.0)
+        self.assertAlmostEqual(reporting.american_odds(0.4), 150.0)
+        self.assertAlmostEqual(abs(reporting.american_odds(0.5)), 100.0)
+        self.assertTrue(np.isnan(reporting.american_odds(0.0)))
+
+    def test_team_odds_table_has_a_row_per_team(self) -> None:
+        predictions = pd.DataFrame(
+            {
+                "game_date": ["2026-10-29", "2026-10-29"],
+                "away_team": ["MEM", "SAC"],
+                "home_team": ["POR", "NOP"],
+                "home_win_probability": [0.835, 0.6],
+            }
+        )
+        table = reporting.team_odds_table(predictions)
+        self.assertEqual(table["team"].tolist(), ["POR", "MEM", "NOP", "SAC"])
+        pairs = table["model_probability"].to_numpy().reshape(-1, 2).sum(axis=1)
+        np.testing.assert_allclose(pairs, 1.0)
+        por, mem = table.iloc[0], table.iloc[1]
+        self.assertEqual((por["edge_0.00"], por["edge_0.10"]), ("-506", "-277"))
+        self.assertEqual((mem["edge_0.00"], mem["edge_0.10"]), ("+506", "+1438"))
+        self.assertEqual(table.iloc[3]["edge_0.10"], "+233")  # 0.4 - 0.1 = 0.3
+        long_shot = reporting.team_odds_table(predictions.assign(home_win_probability=0.95))
+        self.assertEqual(long_shot.iloc[1]["edge_0.05"], "")  # 0.05 - 0.05 leaves nothing
+
+    def test_a_larger_edge_needs_longer_odds(self) -> None:
+        for chance in (0.2, 0.5, 0.8):
+            odds = [reporting.american_odds(chance - e) for e in reporting.BREAK_EVEN_EDGES]
+            payouts = [100 / -o if o < 0 else o / 100 for o in odds]
+            self.assertEqual(payouts, sorted(payouts))
 
     def test_season_and_reliability_plots_draw(self) -> None:
         report = pd.DataFrame(

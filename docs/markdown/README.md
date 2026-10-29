@@ -221,13 +221,14 @@ a few minutes), `USE_SAVED_SEARCH` (on), `PREDICTION_DAYS` (1), `SAVE_PREDICTION
 
 `TodaysPredictions.ipynb` is the game-day notebook: it runs the daily update, predicts the next
 day with games with the model on every column (`MODEL`, 135 inputs; the adopted model and Elo
-beside it, and a warning for teams under 5 games played), lists every input by group with its
-meaning and source, shows each game's inputs and what each added to its log-odds, then confirms
-there was no leakage with the five `leakage_report` checks and saves the predictions. Parameters:
+beside it, and a warning for teams under 5 games played), lists per team the American odds
+needed to bet it at an edge of 0 to 0.10 (`reporting.team_odds_table`), lists every input by
+group with its meaning and source, shows each game's inputs and what each added to its log-odds,
+then confirms there was no leakage with the five `leakage_report` checks and saves the predictions. Parameters:
 `MODEL`, `PREDICT_DATE`, `REFRESH` (on), `RUN_TRUNCATION` (on, one cutoff, about 5 minutes),
 `FULL_LEAKAGE_CHECK` (off: all 8 cutoffs, about 40 minutes) and `SAVE_PREDICTIONS` (on).
 
-### Tests (`tests/`, 236 tests)
+### Tests (`tests/`, 239 tests)
 
 Synthetic payloads and in-memory DuckDB only: no network, no warehouse. `test_fetch_game_logs.py`
 covers payload validation, request planning, retries and idempotent loading;

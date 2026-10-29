@@ -179,6 +179,63 @@ def picks_table(predictions: pd.DataFrame) -> pd.DataFrame:
     return table.round(3).reset_index(drop=True)
 
 
+CERTAINTY: Final[float] = 1e-9
+"""Chances this close to 0 or 1 are rounding, not a price."""
+BREAK_EVEN_EDGES: Final[tuple[float, ...]] = (0.0, 0.01, 0.02, 0.03, 0.04, 0.05, 0.10)
+"""Edges (model chance minus the price's implied chance) for the break-even odds table."""
+
+
+def american_odds(probability: float) -> float:
+    """The American odds whose implied chance (1 / decimal odds) is ``probability``.
+
+    NaN outside (0, 1), within rounding of 0 or 1: no price implies a certainty.
+    """
+    if not CERTAINTY < probability < 1 - CERTAINTY:
+        return float("nan")
+    if probability >= 0.5:
+        return -100 * probability / (1 - probability)
+    return 100 * (1 - probability) / probability
+
+
+def _signed(odds: float) -> str:
+    """American odds as a bettor writes them: ``-150``, ``+120``; empty when there is none."""
+    if np.isnan(odds):
+        return ""
+    rounded = round(odds)
+    return f"+{rounded}" if rounded > 0 else str(rounded)
+
+
+def team_odds_table(
+    predictions: pd.DataFrame, edges: Sequence[float] = BREAK_EVEN_EDGES
+) -> pd.DataFrame:
+    """One row per team: the model's win chance and the odds needed to bet it at each edge.
+
+    A bet at edge ``e`` needs the price's implied chance to be at most ``p - e``, so the column
+    ``edge_e`` holds the American odds implying ``p - e``; that price or longer clears the edge.
+    Empty where ``p - e <= 0`` (no price is long enough).
+    """
+    rows = []
+    for order, game in enumerate(predictions.to_dict("records")):
+        home = float(game["home_win_probability"])
+        for venue, team, opponent, chance in (
+            ("home", game["home_team"], game["away_team"], home),
+            ("away", game["away_team"], game["home_team"], 1 - home),
+        ):
+            row: dict[str, object] = {
+                "game_date": game["game_date"],
+                "team": team,
+                "opponent": opponent,
+                "venue": venue,
+                "model_probability": round(chance, 3),
+            }
+            for edge in edges:
+                row[f"edge_{edge:.2f}"] = _signed(american_odds(chance - edge))
+            row["_order"] = order
+            rows.append(row)
+    table = pd.DataFrame(rows).sort_values(["game_date", "_order"], kind="stable")
+    return table.drop(columns="_order").reset_index(drop=True)
+
+
 # ---------------------------------------------------------------------------
 # Model search (BaseballModel's leaderboard, ROC and calibration curves)
 # ---------------------------------------------------------------------------
