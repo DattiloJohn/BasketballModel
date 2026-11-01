@@ -5,6 +5,14 @@ the games in ``platinum.inference_set`` — the schedule's games not played yet,
 every result known today. Predictions are saved to ``meta.game_predictions`` (one row per game
 and run), so they can be checked against the results once the games are played.
 
+Each saved prediction is timed: ``predicted_at`` (UTC), the game's ``tipoff_utc``, ``lead_minutes``
+before it, the ESPN injury snapshot it used (``injury_snapshot_at``) and the latest input time it
+could have read (``inputs_as_of``, :func:`src.warehouse.as_of.latest_input_time`). A prediction
+is refused if its inputs are newer than it, and a game that has tipped off is not saved, so
+``as_of.prediction_at_lead`` can replay the bets a model would have made X hours before tip-off.
+Run it again closer to tip-off (``--refresh-injuries`` first takes a new injury report) to log
+a later prediction; every run is kept.
+
 Keep the inputs current first: top up the game logs and the schedule, then rebuild silver, gold
 and platinum (README §1, "Daily update").
 
@@ -15,12 +23,14 @@ CLI
     python -m src.modeling.predict --days 3           # the next three days with games
     python -m src.modeling.predict --no-save          # print only
     python -m src.modeling.predict --model "all columns C=0.01"   # any registered candidate
+    python -m src.modeling.predict --refresh-injuries   # new injury report, then predict and log
 """
 
 from __future__ import annotations
 
 import argparse
 import sys
+from collections.abc import Sequence
 from datetime import date, datetime
 from typing import Final
 
@@ -28,6 +38,8 @@ import duckdb
 import numpy as np
 import pandas as pd
 
+from src.core.config import get_logger
+from src.core.sql_helpers import table_exists
 from src.features.feature_sets import COLUMN_DESCRIPTIONS
 from src.modeling.run_models import (
     CALIBRATION_FRACTION,
@@ -37,15 +49,36 @@ from src.modeling.run_models import (
 )
 from src.modeling.win_model import (
     ADOPTED_MODEL,
+    CURRENT_SEASON,
     LABEL,
     _allowed,
     candidate,
     feature_set_for,
     load_training_frame,
 )
+from src.warehouse import as_of
 from src.warehouse.warehouse import connect
+from src.warehouse.warehouse_meta import to_utc_column, utc_now
 
-PREDICTIONS_TABLE: Final[str] = "meta.game_predictions"
+logger = get_logger(__name__)
+
+PREDICTIONS_TABLE: Final[str] = as_of.PREDICTIONS_TABLE
+TIMING_COLUMNS: Final[dict[str, str]] = {
+    "tipoff_utc": "TIMESTAMPTZ",
+    "lead_minutes": "DOUBLE",
+    "injury_snapshot_at": "TIMESTAMPTZ",
+    "inputs_as_of": "TIMESTAMPTZ",
+}
+"""The prediction-time columns, added to older prediction tables in place."""
+INJURY_REFRESH_STEPS: Final[tuple[str, ...]] = (
+    "fetch injuries",
+    "injury report",
+    "team_availability",
+    "team_roster_detail",
+    "team_lineup_metrics",
+    "platinum",
+)
+"""Daily-update steps that bring in a new injury report and rebuild what reads it."""
 DISPLAY_COLUMNS: Final[tuple[str, ...]] = (
     "game_date",
     "away_team",
@@ -170,27 +203,129 @@ def input_table(
     return long
 
 
+def ensure_predictions_table(connection: duckdb.DuckDBPyConnection) -> None:
+    """Create :data:`PREDICTIONS_TABLE`, or bring an older one up to the timed columns.
+
+    An older table's local ``predicted_at`` becomes UTC, and its rows get their game's
+    scheduled tip-off and lead (their injury snapshot and input times are unknown: ``NULL``).
+    """
+    connection.execute(f"""
+        CREATE TABLE IF NOT EXISTS {PREDICTIONS_TABLE} (
+            predicted_at TIMESTAMPTZ, model VARCHAR, fitted_through DATE, game_id VARCHAR,
+            game_date DATE, home_team VARCHAR, away_team VARCHAR,
+            home_win_probability DOUBLE, elo_prob_home DOUBLE
+        )""")
+    to_utc_column(connection, PREDICTIONS_TABLE, "predicted_at")
+    for column, column_type in TIMING_COLUMNS.items():
+        connection.execute(
+            f"ALTER TABLE {PREDICTIONS_TABLE} ADD COLUMN IF NOT EXISTS {column} {column_type}"
+        )
+    if table_exists(connection, "bronze", "nba_schedule"):
+        connection.execute(f"""
+            UPDATE {PREDICTIONS_TABLE} AS p
+            SET tipoff_utc = timezone('UTC', s.tipoff_utc),
+                lead_minutes = date_diff('second', p.predicted_at, timezone('UTC', s.tipoff_utc)) / 60.0
+            FROM bronze.nba_schedule AS s
+            WHERE s.game_id = p.game_id AND p.tipoff_utc IS NULL AND s.tipoff_utc IS NOT NULL
+        """)
+
+
+def tipoffs(
+    connection: duckdb.DuckDBPyConnection, game_ids: Sequence[str]
+) -> pd.Series[pd.Timestamp]:
+    """Each game's scheduled tip-off (UTC), indexed by ``game_id``."""
+    if not table_exists(connection, "silver", "upcoming_games"):
+        return pd.Series(pd.NaT, index=pd.Index(game_ids), dtype="datetime64[ns, UTC]")
+    frame = connection.execute(
+        "SELECT game_id, timezone('UTC', tipoff_utc) AS tipoff_utc FROM silver.upcoming_games"
+    ).df()
+    times = pd.to_datetime(frame["tipoff_utc"], utc=True)
+    return pd.Series(times.to_numpy(), index=frame["game_id"]).reindex(pd.Index(game_ids))
+
+
+def injury_snapshot_time(connection: duckdb.DuckDBPyConnection) -> datetime | None:
+    """When the injury report the availability features used was fetched (``None`` if none)."""
+    if not table_exists(connection, "silver", "injury_report"):
+        return None
+    row = connection.execute("SELECT max(fetched_at) FROM silver.injury_report").fetchone()
+    return row[0] if row else None
+
+
+def _timestamp(moment: datetime | None) -> pd.Timestamp:
+    """``moment`` as a pandas time (``NaT`` for ``None``)."""
+    return pd.Timestamp(moment) if moment is not None else pd.Timestamp("NaT")
+
+
+def timed_rows(
+    connection: duckdb.DuckDBPyConnection,
+    predictions: pd.DataFrame,
+    fitted_through: date,
+    model: str,
+    predicted_at: datetime,
+) -> pd.DataFrame:
+    """The rows to save, with their times; games that have tipped off are left out.
+
+    Raises:
+        ValueError: If an input was loaded after ``predicted_at`` (a clock or replay error).
+    """
+    inputs_as_of = as_of.latest_input_time(connection)
+    if inputs_as_of is not None and inputs_as_of > predicted_at:
+        raise ValueError(f"inputs loaded at {inputs_as_of}, after the prediction at {predicted_at}")
+    rows = predictions[
+        ["game_id", "game_date", "home_team", "away_team", "home_win_probability", "elo_prob_home"]
+    ].reset_index(drop=True)
+    tipoff = tipoffs(connection, rows["game_id"].tolist()).reset_index(drop=True)
+    stamp = pd.Timestamp(predicted_at)
+    rows = rows.assign(
+        predicted_at=stamp,
+        model=model,
+        fitted_through=fitted_through,
+        tipoff_utc=tipoff,
+        lead_minutes=(tipoff - stamp).dt.total_seconds() / 60,
+        injury_snapshot_at=_timestamp(injury_snapshot_time(connection)),
+        inputs_as_of=_timestamp(inputs_as_of),
+    )
+    started = rows["lead_minutes"] <= 0
+    if started.any():
+        logger.warning(
+            "not saving %d games that have tipped off: %s",
+            int(started.sum()),
+            ", ".join(rows.loc[started, "game_id"]),
+        )
+    return rows[~started].reset_index(drop=True)
+
+
 def save_predictions(
     connection: duckdb.DuckDBPyConnection,
     predictions: pd.DataFrame,
     fitted_through: date,
     model: str = ADOPTED_MODEL,
-) -> None:
-    """Append the predictions to :data:`PREDICTIONS_TABLE`."""
-    connection.execute(f"""
-        CREATE TABLE IF NOT EXISTS {PREDICTIONS_TABLE} (
-            predicted_at TIMESTAMP, model VARCHAR, fitted_through DATE, game_id VARCHAR,
-            game_date DATE, home_team VARCHAR, away_team VARCHAR,
-            home_win_probability DOUBLE, elo_prob_home DOUBLE
-        )""")
-    rows = predictions[
-        ["game_id", "game_date", "home_team", "away_team", "home_win_probability", "elo_prob_home"]
-    ].assign(predicted_at=datetime.now(), model=model, fitted_through=fitted_through)
+    predicted_at: datetime | None = None,
+) -> int:
+    """Append the predictions to :data:`PREDICTIONS_TABLE` with their times (:func:`timed_rows`).
+
+    Returns:
+        The number of predictions saved.
+    """
+    ensure_predictions_table(connection)
+    rows = timed_rows(connection, predictions, fitted_through, model, predicted_at or utc_now())
     connection.register("_predictions", rows)
     try:
         connection.execute(f"INSERT INTO {PREDICTIONS_TABLE} BY NAME SELECT * FROM _predictions")
     finally:
         connection.unregister("_predictions")
+    return len(rows)
+
+
+def refresh_injuries() -> int:
+    """Run the :data:`INJURY_REFRESH_STEPS` of the daily update; 1 if one failed."""
+    from src.warehouse import daily_update  # imported here: the update imports the model stack
+
+    plan = [
+        step for step in daily_update.steps(CURRENT_SEASON) if step.name in INJURY_REFRESH_STEPS
+    ]
+    results = daily_update.run_daily_update(plan=plan)
+    return int(any(result.status == "failed" for result in results))
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -200,7 +335,15 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--days", type=int, default=1, help="next N dates with games")
     parser.add_argument("--no-save", action="store_true", help="do not save to meta")
     parser.add_argument("--model", default=ADOPTED_MODEL, help="a registered candidate's name")
+    parser.add_argument(
+        "--refresh-injuries",
+        action="store_true",
+        help="fetch the injury report and rebuild what reads it first",
+    )
     arguments = parser.parse_args(argv)
+    if arguments.refresh_injuries and refresh_injuries():
+        print("the injury refresh failed; nothing predicted")
+        return 1
     with connect(read_only=arguments.no_save) as connection:
         frame, allowed = load_training_frame(connection), _allowed(connection)
         upcoming = load_upcoming(connection, arguments.date, arguments.days)
@@ -210,13 +353,18 @@ def main(argv: list[str] | None = None) -> int:
         model, columns, medians = fit_candidate(frame, allowed, arguments.model)
         predictions = predict(model, columns, medians, upcoming)
         fitted_through = pd.to_datetime(frame["game_date"]).max().date()
+        saved = None
         if not arguments.no_save:
-            save_predictions(connection, predictions, fitted_through, arguments.model)
+            saved = save_predictions(connection, predictions, fitted_through, arguments.model)
     table = predictions[list(DISPLAY_COLUMNS)].copy()
     table["home_win_probability"] = table["home_win_probability"].round(3)
     table["elo_prob_home"] = table["elo_prob_home"].round(3)
     print(f"{arguments.model}, fitted on games through {fitted_through}:\n")
     print(table.to_string(index=False))
+    if saved is not None:
+        print(
+            f"\nsaved {saved} predictions to {PREDICTIONS_TABLE} at {utc_now():%Y-%m-%d %H:%M} UTC"
+        )
     return 0
 
 

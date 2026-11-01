@@ -83,6 +83,9 @@ on a module: §1 data flow and build order, §2 modules, §3 warehouse inventory
   2019-2025; a confirmation season never informs a choice. New candidates are registered in
   `win_model.CANDIDATES` before they are scored.
 - Closing lines are benchmarks and backtest prices, never model inputs.
+- Every game-day fetch stamps its rows with `fetched_at` (UTC), registered in
+  `as_of.GAME_DAY_SOURCES`; a saved prediction records `predicted_at`, `tipoff_utc` and
+  `inputs_as_of`, and never uses an input stamped after it (`warehouse --validate` checks both).
 
 ## Common commands
 

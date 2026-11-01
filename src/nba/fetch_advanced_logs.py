@@ -23,6 +23,7 @@ import argparse
 import sys
 import time
 from collections.abc import Callable, Sequence
+from datetime import datetime
 from typing import Any, Final, Literal, TypeAlias
 
 import duckdb
@@ -35,7 +36,14 @@ from src.core.http_client import RetryPolicy, with_retries
 from src.core.sql_helpers import SqlText, count_rows
 from src.nba.stats_api import SeasonType, is_season_type_game, season_label, season_types_for
 from src.warehouse.warehouse import bootstrap, connect
-from src.warehouse.warehouse_meta import TableBuild, record_build, record_ingest
+from src.warehouse.warehouse_meta import (
+    FETCHED_AT,
+    TableBuild,
+    add_fetched_at,
+    record_build,
+    record_ingest,
+    utc_now,
+)
 
 logger = get_logger(__name__)
 
@@ -103,6 +111,7 @@ BIO_COLUMNS: Final[dict[str, str]] = {
     "weight_lbs": "DOUBLE",
     "draft_year": "INTEGER",
     "draft_number": "INTEGER",
+    FETCHED_AT: "TIMESTAMPTZ",
 }
 BIO_FIELDS: Final[dict[str, str]] = {
     "player_id": "PLAYER_ID",
@@ -249,16 +258,32 @@ def stored_columns(chosen: Measure) -> dict[str, str]:
     if chosen.entity == "player":
         ids["player_id"] = "BIGINT"
     numeric = {column.lower(): "DOUBLE" for column in chosen.columns}
-    return {**ids, **numeric, "season": "INTEGER", "season_type": "VARCHAR"}
+    return {
+        **ids,
+        **numeric,
+        "season": "INTEGER",
+        "season_type": "VARCHAR",
+        FETCHED_AT: "TIMESTAMPTZ",
+    }
 
 
-def load_into(connection: duckdb.DuckDBPyConnection, chosen: Measure, fetched: pd.DataFrame) -> int:
-    """Insert rows whose key is not stored yet; record the build when rows were added."""
+def load_into(
+    connection: duckdb.DuckDBPyConnection,
+    chosen: Measure,
+    fetched: pd.DataFrame,
+    fetched_at: datetime | None = None,
+) -> int:
+    """Insert rows whose key is not stored yet, stamped ``fetched_at`` (now, UTC, by default).
+
+    The build is recorded when rows were added.
+    """
     columns = stored_columns(chosen)
     ddl = ", ".join(f"{name} {sql_type}" for name, sql_type in columns.items())
     connection.execute("CREATE SCHEMA IF NOT EXISTS bronze")
     connection.execute(f"CREATE TABLE IF NOT EXISTS {chosen.table} ({ddl})")
+    add_fetched_at(connection, chosen.table)
     before = count_rows(connection, chosen.table)
+    fetched = fetched.assign(**{FETCHED_AT: fetched_at or utc_now()})
     projection = ", ".join(
         f"CAST({name} AS {sql_type}) AS {name}" for name, sql_type in columns.items()
     )
@@ -303,16 +328,22 @@ def bio_frame(result: ResultSet, season: int) -> pd.DataFrame:
     return out
 
 
-def load_bio(connection: duckdb.DuckDBPyConnection, frame: pd.DataFrame) -> int:
-    """Replace the fetched seasons' bio rows; return the rows written."""
+def load_bio(
+    connection: duckdb.DuckDBPyConnection, frame: pd.DataFrame, fetched_at: datetime | None = None
+) -> int:
+    """Replace the fetched seasons' bio rows, stamped ``fetched_at``; return the rows written."""
     ddl = ", ".join(f"{name} {sql_type}" for name, sql_type in BIO_COLUMNS.items())
     connection.execute(f"CREATE TABLE IF NOT EXISTS {BIO_TABLE} ({ddl})")
+    add_fetched_at(connection, BIO_TABLE)
     seasons = sorted({int(season) for season in frame["season"]})
     projection = ", ".join(f"CAST({name} AS {sql_type})" for name, sql_type in BIO_COLUMNS.items())
+    frame = frame.assign(**{FETCHED_AT: fetched_at or utc_now()})
     connection.register("_bio", frame)
     try:
         connection.execute(f"DELETE FROM {BIO_TABLE} WHERE list_contains(?, season)", [seasons])
-        connection.execute(f"INSERT INTO {BIO_TABLE} SELECT {projection} FROM _bio")
+        connection.execute(
+            f"INSERT INTO {BIO_TABLE} ({', '.join(BIO_COLUMNS)}) SELECT {projection} FROM _bio"
+        )
     finally:
         connection.unregister("_bio")
     record_ingest(connection, "nba_stats_api", f"player bio {seasons}", len(frame))
@@ -395,15 +426,16 @@ def main(argv: list[str] | None = None) -> int:
     bios = (
         None if arguments.no_bio else fetch_bios(arguments.seasons, pause_seconds=arguments.pause)
     )
+    fetched_at = utc_now()
     with connect() as connection:
         bootstrap(connection)
         for name, frame in logs.items():
-            inserted = load_into(connection, measure(name), frame)
+            inserted = load_into(connection, measure(name), frame, fetched_at)
             print(
                 f"{measure(name).table}: inserted {inserted:,} ({len(frame) - inserted:,} already stored)"
             )
         if bios is not None:
-            print(f"{BIO_TABLE}: wrote {load_bio(connection, bios):,} rows")
+            print(f"{BIO_TABLE}: wrote {load_bio(connection, bios, fetched_at):,} rows")
     return 0
 
 

@@ -41,6 +41,7 @@ from pydantic import BaseModel, ConfigDict
 from src.core.arenas import NEUTRAL_VENUE_HOSTS, NEUTRAL_VENUES
 from src.core.config import get_logger, get_settings
 from src.core.sql_helpers import SqlText, count_rows, fetch_count, table_exists
+from src.warehouse import as_of
 from src.warehouse.warehouse_meta import (
     LAYER_ORDER,
     WAREHOUSE_SCHEMAS,
@@ -784,11 +785,15 @@ def _contract_issues(
     return issues
 
 
-def validate_warehouse(connection: duckdb.DuckDBPyConnection) -> list[ValidationIssue]:
-    """Check every documented table and view: existence, binding and grain.
+def validate_warehouse(
+    connection: duckdb.DuckDBPyConnection, fetched_tables: Sequence[str] = ()
+) -> list[ValidationIssue]:
+    """Check every documented table and view: existence, binding and grain; then the update times.
 
     Tables present in the warehouse but not documented in :data:`WAREHOUSE_CONTRACTS`
-    are reported too, so the documentation cannot silently fall behind.
+    are reported too, so the documentation cannot silently fall behind. The game-day sources'
+    times are checked by :func:`as_of.timing_issues`, and every table in ``fetched_tables``
+    (those the daily update's fetches write) must be registered in ``as_of.GAME_DAY_SOURCES``.
     """
     issues = [
         issue
@@ -803,7 +808,11 @@ def validate_warehouse(connection: duckdb.DuckDBPyConnection) -> list[Validation
                     table=table, check="documented", detail="not in WAREHOUSE_CONTRACTS"
                 )
             )
-    return issues
+    timing = as_of.timing_issues(connection) + as_of.coverage_issues(fetched_tables)
+    return issues + [
+        ValidationIssue(table=issue.table, check=issue.check, detail=issue.detail)
+        for issue in timing
+    ]
 
 
 # ---------------------------------------------------------------------------
@@ -881,19 +890,39 @@ def list_tables() -> None:
             print(f"  {schema + '.' + table_name:44} {row_count:>10,} {kind}")
 
 
+def print_update_times(report: Sequence[as_of.SourceTiming]) -> None:
+    """Print each game-day source's latest update time (UTC) and its legacy rows."""
+    print("\nGame-day update times (UTC):")
+    for timing in report:
+        latest: object = "never" if timing.latest is None else pd.Timestamp(timing.latest)
+        if isinstance(
+            latest, pd.Timestamp
+        ):  # a naive time is shown as stored (--validate flags it)
+            latest = latest.tz_convert("UTC") if latest.tzinfo else f"{latest} (no time zone)"
+        legacy = f", {timing.legacy:,} legacy rows (before stamps)" if timing.legacy else ""
+        print(
+            f"  {timing.table:32} {timing.time_column:13} latest {latest}  "
+            f"{timing.stamped:,} stamped{legacy}"
+        )
+
+
 def run_freshness_check() -> int:
-    """``--check``: print per-table freshness and return 1 if any table is stale."""
+    """``--check``: print per-table freshness and update times; return 1 if any table is stale."""
     with connect(read_only=True) as connection:
         report = freshness_report(connection)
+        times = as_of.timing_report(connection)
     stale_count = print_freshness(report)
+    print_update_times(times)
     print("\nup to date" if stale_count == 0 else f"\n{stale_count} stale table(s)")
     return 1 if stale_count else 0
 
 
 def run_validation() -> int:
     """``--validate``: print schema/grain issues and return 1 if any were found."""
+    from src.warehouse import daily_update  # imported here: it imports this module
+
     with connect(read_only=True) as connection:
-        issues = validate_warehouse(connection)
+        issues = validate_warehouse(connection, daily_update.fetched_tables())
     for issue in issues:
         print(f"  [{issue.check}] {issue.table}: {issue.detail}")
     print("\nwarehouse valid" if not issues else f"\n{len(issues)} issue(s)")

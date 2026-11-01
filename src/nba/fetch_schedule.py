@@ -19,6 +19,7 @@ import argparse
 import sys
 import time
 from collections.abc import Callable, Sequence
+from datetime import datetime
 from typing import Final, TypeAlias
 
 import duckdb
@@ -32,7 +33,14 @@ from src.core.http_client import RetryPolicy, with_retries
 from src.core.sql_helpers import SqlText, count_rows
 from src.nba.stats_api import season_label
 from src.warehouse.warehouse import bootstrap, connect
-from src.warehouse.warehouse_meta import TableBuild, record_build, record_ingest
+from src.warehouse.warehouse_meta import (
+    FETCHED_AT,
+    TableBuild,
+    add_fetched_at,
+    record_build,
+    record_ingest,
+    utc_now,
+)
 
 logger = get_logger(__name__)
 
@@ -67,8 +75,9 @@ COLUMNS: Final[dict[str, str]] = {
     "arena_city": "VARCHAR",
     "postponed_status": "VARCHAR",
     "if_necessary": "VARCHAR",
+    FETCHED_AT: "TIMESTAMPTZ",
 }
-"""Stored column -> DuckDB type, in table order."""
+"""Stored column -> DuckDB type, in table order (``fetched_at``: when the row was fetched, UTC)."""
 
 FINAL_STATUS: Final[int] = 3
 """``gameStatus`` of a finished game (1 = scheduled, 2 = in progress)."""
@@ -187,7 +196,7 @@ def schedule_frame(schedule: ScheduleResponse, season: int) -> pd.DataFrame:
         for game_date in schedule.league_schedule.game_dates
         for game in game_date.games
     ]
-    frame = pd.DataFrame(rows, columns=list(COLUMNS))
+    frame = pd.DataFrame(rows, columns=[column for column in COLUMNS if column != FETCHED_AT])
     return frame.drop_duplicates(subset="game_id", keep="last").reset_index(drop=True)
 
 
@@ -200,17 +209,28 @@ def create_table_sql() -> SqlText:
     return f"CREATE TABLE IF NOT EXISTS {TABLE} (\n    {columns}\n)"
 
 
-def load_into(connection: duckdb.DuckDBPyConnection, schedules: pd.DataFrame) -> int:
-    """Replace the fetched seasons' rows of ``bronze.nba_schedule``; return the rows written."""
+def load_into(
+    connection: duckdb.DuckDBPyConnection,
+    schedules: pd.DataFrame,
+    fetched_at: datetime | None = None,
+) -> int:
+    """Replace the fetched seasons' rows of ``bronze.nba_schedule``; return the rows written.
+
+    The rows are stamped ``fetched_at`` (now, in UTC, by default).
+    """
     connection.execute("CREATE SCHEMA IF NOT EXISTS bronze")
     connection.execute(create_table_sql())
+    add_fetched_at(connection, TABLE)
     seasons = sorted({int(season) for season in schedules["season"]})
     projection = ", ".join(f"CAST({name} AS {sql_type})" for name, sql_type in COLUMNS.items())
+    schedules = schedules.assign(**{FETCHED_AT: fetched_at or utc_now()})
     connection.register("_nba_schedule", schedules)
     try:
         connection.execute("BEGIN TRANSACTION")
         connection.execute(f"DELETE FROM {TABLE} WHERE list_contains(?, season)", [seasons])
-        connection.execute(f"INSERT INTO {TABLE} SELECT {projection} FROM _nba_schedule")
+        connection.execute(
+            f"INSERT INTO {TABLE} ({', '.join(COLUMNS)}) SELECT {projection} FROM _nba_schedule"
+        )
         connection.execute("COMMIT")
     except duckdb.Error:
         connection.execute("ROLLBACK")

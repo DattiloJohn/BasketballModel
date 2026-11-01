@@ -20,6 +20,7 @@ import argparse
 import sys
 import time
 from collections.abc import Callable, Sequence
+from datetime import datetime
 from typing import Any, Final, Literal, TypeAlias
 
 import duckdb
@@ -38,7 +39,14 @@ from src.nba.stats_api import (
     season_types_for,
 )
 from src.warehouse.warehouse import bootstrap, connect
-from src.warehouse.warehouse_meta import TableBuild, record_build, record_ingest
+from src.warehouse.warehouse_meta import (
+    FETCHED_AT,
+    TableBuild,
+    add_fetched_at,
+    record_build,
+    record_ingest,
+    utc_now,
+)
 
 logger = get_logger(__name__)
 
@@ -103,8 +111,12 @@ API_COLUMNS: Final[dict[LogKind, dict[str, str]]] = {
 }
 """API header -> DuckDB type of each stored column, per log. Stored names are lower case."""
 
-ADDED_COLUMNS: Final[dict[str, str]] = {"season": "INTEGER", "season_type": "VARCHAR"}
-"""Columns the loader adds: the season's start year and the API's season type."""
+ADDED_COLUMNS: Final[dict[str, str]] = {
+    "season": "INTEGER",
+    "season_type": "VARCHAR",
+    FETCHED_AT: "TIMESTAMPTZ",
+}
+"""Columns the loader adds: the season's start year, the API's season type and the fetch time."""
 
 TABLES: Final[dict[LogKind, str]] = {
     "team": "bronze.nba_team_game_log",
@@ -338,18 +350,22 @@ def load_into(
     kind: LogKind,
     fetched: pd.DataFrame,
     replace: bool = False,
+    fetched_at: datetime | None = None,
 ) -> int:
     """Insert fetched rows into the kind's bronze table and return the rows inserted.
 
-    Idempotent: rows whose key is already stored are skipped. The build is recorded only when
-    rows were written, so a no-op run leaves downstream tables fresh.
+    Idempotent: rows whose key is already stored are skipped. New rows are stamped with
+    ``fetched_at`` (now, in UTC, by default). The build is recorded only when rows were written,
+    so a no-op run leaves downstream tables fresh.
     """
     table = TABLES[kind]
     connection.execute("CREATE SCHEMA IF NOT EXISTS bronze")
     if replace:
         connection.execute(f"DROP TABLE IF EXISTS {table}")
     connection.execute(create_table_sql(kind))
+    add_fetched_at(connection, table)
     rows_before = count_rows(connection, table)
+    fetched = fetched.assign(**{FETCHED_AT: fetched_at or utc_now()})
     connection.register("_nba_fetched", fetched)
     try:
         connection.execute(insert_new_rows_sql(kind, "_nba_fetched"))
@@ -368,10 +384,11 @@ def load_to_warehouse(
     logs: dict[LogKind, pd.DataFrame], replace: bool = False
 ) -> dict[LogKind, int]:
     """Open the warehouse and :func:`load_into` it for every fetched log."""
+    fetched_at = utc_now()
     with connect() as connection:
         bootstrap(connection)
         return {
-            kind: load_into(connection, kind, frame, replace=replace)
+            kind: load_into(connection, kind, frame, replace=replace, fetched_at=fetched_at)
             for kind, frame in logs.items()
         }
 

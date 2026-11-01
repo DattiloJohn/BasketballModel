@@ -89,7 +89,19 @@ into a copy first when changing a builder: `NBA_WAREHOUSE=/path/copy.duckdb`.
 Steps 1 (`--seasons 2026`), 2, 3, 4, 5, 5a, 5b and 6 in order, then
 `$PY -m src.modeling.predict`. The game logs only add new games; the schedule is replaced, so
 results, postponements and playoff games appear as they happen. `--check` names anything stale
-with the command that rebuilds it.
+with the command that rebuilds it, and lists each game-day source's latest update time (UTC).
+
+### Update times (2026-10-31, `as_of.py`)
+
+Every fetch that can run on a game day stamps the rows it writes with `fetched_at` (UTC): the
+game logs, the advanced logs, the player bio, the schedule and (as before) the ESPN injury
+report; the odds snapshots carry `snapshot_ts`. Rows fetched before 2026-10-31 have no stamp and
+are counted as legacy. `meta.ingest_log.loaded_at` and `meta.build_state.built_at` are now UTC
+(the older local times were converted). Each saved prediction records when it was made, the
+game's tip-off, the injury snapshot it used and the latest input time it could have read, so the
+betting dashboard can bet, at X hours before tip-off, the latest prediction logged that early.
+Run `$PY -m src.modeling.predict --refresh-injuries` at the hours you want logged (for example 6,
+3 and 1 hours before the first tip-off); every run is kept.
 
 ### Freshness semantics (`warehouse_meta.py`)
 
@@ -118,8 +130,9 @@ downstream fresh.
 | Module | Role |
 |---|---|
 | `warehouse.py` | `connect`, `bootstrap` (schemas, macros `safe_div`, `american_to_prob`, `american_to_decimal`, `possessions`); the silver builds (`silver_games_select`, `silver_team_game_select`, `silver_upcoming_games_select` and their gates); the game spine shared by the gold builders (`game_spine_sql`, `load_game_spine`: played games then upcoming ones); the platinum build (`game_features_select`, `feature_columns` — the allowlist by provenance — and `create_serving_views`); table contracts and the CLI (`--layers`, `--auto`, `--list`, `--check`, `--validate`). |
-| `daily_update.py` | The README §1 daily update as one call (`run_daily_update`, CLI `python -m src.warehouse.daily_update [--skip-fetch]`): the game-log, schedule, advanced-log and ESPN injury fetches, then silver, every gold builder in order, platinum, the odds match and close (they read the refreshed schedule; no credits) and `--check`, each an existing module's `main`; stops at the first failing step and reports a table of step, status and seconds. |
-| `warehouse_meta.py` | `meta` schema: build provenance (`TableBuild`, `record_build`, `materialize_table`), freshness, ingest log, data-quality rules. |
+| `daily_update.py` | The README §1 daily update as one call (`run_daily_update`, CLI `python -m src.warehouse.daily_update [--skip-fetch]`): the game-log, schedule, advanced-log and ESPN injury fetches, then silver, every gold builder in order, platinum, the odds match and close (they read the refreshed schedule; no credits) and `--check`, each an existing module's `main`; stops at the first failing step and reports a table of step, status and seconds. Each fetch step declares the bronze tables it writes (`fetched_tables`), which must be timed sources in `as_of`. |
+| `warehouse_meta.py` | `meta` schema: build provenance (`TableBuild`, `record_build`, `materialize_table`), freshness, ingest log, data-quality rules; the fetch stamp (`FETCHED_AT`, `add_fetched_at`, `utc_now`) and `to_utc_column` (a naive local time column to UTC in place). |
+| `as_of.py` | When each game-day input was updated. `GAME_DAY_SOURCES` registers every table that can change on a game day with its time column (`fetched_at`, `snapshot_ts`, `predicted_at`, `loaded_at`); `timing_issues` (part of `--validate`) flags a missing or non-`TIMESTAMPTZ` time column, rows without a time that are not legacy (dated before `STAMPED_SINCE`, 2026-10-31), times in the future, predictions made at or after tip-off or before their inputs; `coverage_issues` flags a daily-update fetch that writes an unregistered table; `timing_report` (in `--check`); `latest_input_time`; `prediction_at_lead` (each game's latest prediction made at least N minutes before tip-off). |
 
 ### NBA stats API (`src/nba/`)
 
@@ -175,7 +188,7 @@ downstream fresh.
 | `lineup_metrics.py` | `gold.team_lineup_metrics`: tonight's projected lineup (the availability rotation: who plays, with expected minutes) rated over each player's last 14 appearances before tonight, from his box scores and his teams' and opponents' totals in those games — PER (uPER, pace adjustment, league average 15), TS%, eFG%, USG%, WS/48 (Oliver's points produced, possessions and defensive rating; marginal offence/defence over marginal points per win), the NBA's net rating and PIE, AST/TO, ORB%, DRB% and the offensive four factors (projected box score or minutes-weighted) — plus the team's defensive four factors over its last 14 games. Basketball-Reference's formulas on 14-game sums; league constants from the previous season (none for 2010-11, so no PER or WS/48 there). Season-level PER, WS, WS/48, TS%, USG%, ORB% and DRB% from these formulas match Basketball-Reference to its rounding (Jokić 2016-17 to 2024-25, Draymond Green 2015-16 to 2024-25). PIE uses the NBA's published formula over whole-game totals; the NBA's per-game advanced log uses on-court totals instead (it matches ours exactly for the 76 player-games played start to finish). BPM and VORP are left out: BPM 2.0's team shooting-context baseline is not published. Family `lineup14`. |
 | `input_groups.py` | "Which inputs help", BaseballModel's strikeout group ablation: the model on every column (`feature_sets.ALL_COLUMNS_SET`, C = 0.01) refitted walk-forward without each of the 18 groups of `feature_sets.INPUT_GROUPS` (the adopted inputs split into Elo, team form, rest, game type and availability, then the 13 families) and grown group by group from Elo. Each set's mean season Brier on 2012-2018 and 2019-2025 and its change against the full set (positive = the group helps); `helping_groups` ranks the groups. Sets run in parallel. `python -m src.modeling.input_groups [--c C]`. |
 | `model_experiments.py` | The feature-family suites: each family's 3 registered candidates (adopted inputs + family, C 0.01/0.1/1) scored on 2012-2018, the best compared with the adopted model on both season sets, verdicts in `meta.model_experiments`. `--suite FAMILY…|all [--base SET] [--record]` (`--base compact` adds the family to `compact` instead), `--all-columns` (the model on every column in the plan), `--history`. |
-| `predict.py` | Fits a registered candidate (default the adopted model; `--model NAME`, `fit_candidate`) on every played game and predicts `platinum.inference_set` for the next date with games (`--date`, `--days`); saves to `meta.game_predictions` (with the model's name) unless `--no-save`. `input_table` gives every game's value for every input and its contribution to the home-win log-odds (coefficient × standardised value; with the intercept they sum to the model's log-odds), for a standardised logistic regression. |
+| `predict.py` | Fits a registered candidate (default the adopted model; `--model NAME`, `fit_candidate`) on every played game and predicts `platinum.inference_set` for the next date with games (`--date`, `--days`); saves to `meta.game_predictions` (with the model's name) unless `--no-save`, with `predicted_at` (UTC), `tipoff_utc`, `lead_minutes`, `injury_snapshot_at` and `inputs_as_of` (`save_predictions` refuses inputs newer than the prediction and skips games that have tipped off; `ensure_predictions_table` brings an older table up to these columns). `--refresh-injuries` first runs the daily update's injury steps (fetch, report, availability, roster detail, lineup metrics, platinum). `input_table` gives every game's value for every input and its contribution to the home-win log-odds (coefficient × standardised value; with the intercept they sum to the model's log-odds), for a standardised logistic regression. |
 
 ### Analysis (`src/analysis/`)
 
@@ -195,7 +208,7 @@ from CDNs).
 | Module | What it does |
 |---|---|
 | `page_builder.py` | Shared plumbing (BaseballModel's): the three file locations, JSON cleaning, the page write with the refresh time in US Eastern, and `--reuse`. |
-| `build_betting_roi_dashboard.py` | Computes the page's data and re-implements its betting rule in Python. Data: every game of the odds seasons with each book's moneyline at 6, 5, 4, 3, 2 and 1 hours before tip-off and at the close (`lead_prices`, by the closing-line rules), the consensus at each hour, the stored close, and the out-of-sample home-win chance of five models: the adopted model, adopted + lineup-14, every column, the model search's winner (refit by season) and Elo alone. The page picks the bets in the browser: for the books you select it takes the best price on each side, bets the side whose model chance most exceeds the price's implied chance (above the minimum edge, not above the maximum, inside the chosen model-chance band and side, for the chosen games and seasons), and settles it; it shows the return by hour with a game-day bootstrap interval, bets, closing-line value, the model's expected and calibrated expected return (`calibration_weights`, fitted on earlier seasons), return by minimum edge, units over time, a table of every model and hour and the bet list. `Filters`, `moneyline_bets`, `no_skill_bets`, `consensus_bets`, `calibrated_returns`, `summarize` and `default_report` are the Python rule. `python -m dashboards.build_betting_roi_dashboard [--reuse] [--report]`. |
+| `build_betting_roi_dashboard.py` | Computes the page's data and re-implements its betting rule in Python. Data: every game of the odds seasons with each book's moneyline at 6, 5, 4, 3, 2 and 1 hours before tip-off and at the close (`lead_prices`, by the closing-line rules), the consensus at each hour, the stored close, and the out-of-sample home-win chance of five models: the adopted model, adopted + lineup-14, every column, the model search's winner (refit by season) and Elo alone. At each hour, the adopted, lineup-14 and every-column models use the latest prediction logged at least that long before tip-off (`logged_predictions`, `chances_at`) instead of the final one; the bet list counts how many did. The page picks the bets in the browser: for the books you select it takes the best price on each side, bets the side whose model chance most exceeds the price's implied chance (above the minimum edge, not above the maximum, inside the chosen model-chance band and side, for the chosen games and seasons), and settles it; it shows the return by hour with a game-day bootstrap interval, bets, closing-line value, the model's expected and calibrated expected return (`calibration_weights`, fitted on earlier seasons), return by minimum edge, units over time, a table of every model and hour and the bet list. `Filters`, `moneyline_bets`, `no_skill_bets`, `consensus_bets`, `calibrated_returns`, `summarize` and `default_report` are the Python rule. `python -m dashboards.build_betting_roi_dashboard [--reuse] [--report]`. |
 
 Checked against the page: 150 random settings (model, hour, minimum and maximum edge, band, side,
 games, books, seasons) give the same bet count, wins and profit (to 2e-12), closing-line value,
@@ -228,7 +241,7 @@ then confirms there was no leakage with the five `leakage_report` checks and sav
 `MODEL`, `PREDICT_DATE`, `REFRESH` (on), `RUN_TRUNCATION` (on, one cutoff, about 5 minutes),
 `FULL_LEAKAGE_CHECK` (off: all 8 cutoffs, about 40 minutes) and `SAVE_PREDICTIONS` (on).
 
-### Tests (`tests/`, 239 tests)
+### Tests (`tests/`, 253 tests)
 
 Synthetic payloads and in-memory DuckDB only: no network, no warehouse. `test_fetch_game_logs.py`
 covers payload validation, request planning, retries and idempotent loading;
@@ -238,7 +251,7 @@ the Elo updates (zero-sum, no self-sight, neutral sites, reversion, unplayed gam
 `test_team_form.py` the lag-1 windows, season resets, rest, upcoming games and that hiding a
 result changes no earlier row; `test_modeling.py` the feature-set guard, walk-forward folds,
 median fills, the candidates, the platinum allowlist and views, saved runs and the picks;
-`test_prediction_notebook.py` a non-adopted candidate fit, the input contributions adding up to the model's log-odds (with a missing input filled), the leakage checks failing on an overlapping split, a trained-on predicted game, a copy of the label and an off-allowlist input, and the daily update stopping at its first failing step; `test_reporting.py` the notebook's tables and plots; `test_lineup_metrics.py` the projected lineup (the opener has no history, later games read earlier ones, tonight's box score never enters, a missing player leaves the lineup, only each player's last 14 games count, no PER or WS/48 without a previous season), the team's last-14 defence and the possession and PIE formulas; `test_betting_dashboard.py` the dashboard's betting rule on hand-made games (best price and the first book on a tie, the side with the larger edge and a home win of equal edges, the strict minimum edge, the maximum edge, band, side, games, seasons and book filters, no-skill baseline, closing-line value, settlement), the calibration (the fit recovers its weight and stops at 0 and 1; a season's weight uses earlier seasons only) and that the template holds one data placeholder; `test_input_groups.py` the input sets (full, without each group, grown) and that a useful group shows a positive change and ranks first; `test_model_search.py` the ten families, the season split (training medians, 2010-11 left out), the selection slices, shrinkage, ensemble weights, a small search end to end (calibration, ensemble, winner on the selection slice, leaderboard, ROC and calibration plots) the search winner refit (an ensemble refits its three tuned boosters; a single winner keeps its parameters and calibration) and that a saved search is found only for the same data; `test_odds_api_pull.py` the odds pull's game days, hourly grid (23 and 25 instants on clock-change days), cost, request parameters, retries, resume, credit reserve and that a dry run or a missing key makes no odds request; `test_odds_api.py` the load (counts, duplicate listings, refusals that publish nothing), the matcher (roles, tiers, swapped orientation, aliases, unmapped names) and the close (last snapshot before tip-off, in-play prices never a close, outliers, home and away by the schedule, coverage gate); `test_backtest.py` the betting rule (side, edge, band, settlement, ROI and its error), the bet-every-home baseline, the dropped games without a close, and choose-then-bet (a losing setting is not carried forward; the bet season never informs its setting); `test_player_availability.py` the pool, the rotation (season openers have none; the deep bench never counts as missing), a missing star at his expected minutes, a traded player leaving the old pool, a newcomer near replacement, upcoming games assuming full health without a report and counting a reported absence as not appearing, and that tonight's minutes and box score never change the features; `test_injuries.py` the designation parser (weekdays, nearest designation, past-game notes), snapshot loading, name matching (accents, suffixes, team then league, unmatched) and the games each entry covers (return dates, the named day only, notes about games already played, questionable and probable playing).
+`test_prediction_notebook.py` a non-adopted candidate fit, the input contributions adding up to the model's log-odds (with a missing input filled), the leakage checks failing on an overlapping split, a trained-on predicted game, a copy of the label and an off-allowlist input, and the daily update stopping at its first failing step; `test_reporting.py` the notebook's tables and plots; `test_as_of.py` the update-time checks (legacy rows counted, a new row without a time, a missing or naive time column and a future time flagged; an unregistered fetched table flagged; every daily-update fetch registered), the timed predictions (times saved, a game that has tipped off skipped, inputs newer than the prediction refused, the latest prediction in time at each lead, an older table converted to UTC with its tip-offs), the fetch stamps (schedule in UTC, old game-log rows left unstamped) and the dashboard's logged chances; `test_lineup_metrics.py` the projected lineup (the opener has no history, later games read earlier ones, tonight's box score never enters, a missing player leaves the lineup, only each player's last 14 games count, no PER or WS/48 without a previous season), the team's last-14 defence and the possession and PIE formulas; `test_betting_dashboard.py` the dashboard's betting rule on hand-made games (best price and the first book on a tie, the side with the larger edge and a home win of equal edges, the strict minimum edge, the maximum edge, band, side, games, seasons and book filters, no-skill baseline, closing-line value, settlement), the calibration (the fit recovers its weight and stops at 0 and 1; a season's weight uses earlier seasons only) and that the template holds one data placeholder; `test_input_groups.py` the input sets (full, without each group, grown) and that a useful group shows a positive change and ranks first; `test_model_search.py` the ten families, the season split (training medians, 2010-11 left out), the selection slices, shrinkage, ensemble weights, a small search end to end (calibration, ensemble, winner on the selection slice, leaderboard, ROC and calibration plots) the search winner refit (an ensemble refits its three tuned boosters; a single winner keeps its parameters and calibration) and that a saved search is found only for the same data; `test_odds_api_pull.py` the odds pull's game days, hourly grid (23 and 25 instants on clock-change days), cost, request parameters, retries, resume, credit reserve and that a dry run or a missing key makes no odds request; `test_odds_api.py` the load (counts, duplicate listings, refusals that publish nothing), the matcher (roles, tiers, swapped orientation, aliases, unmapped names) and the close (last snapshot before tip-off, in-play prices never a close, outliers, home and away by the schedule, coverage gate); `test_backtest.py` the betting rule (side, edge, band, settlement, ROI and its error), the bet-every-home baseline, the dropped games without a close, and choose-then-bet (a losing setting is not carried forward; the bet season never informs its setting); `test_player_availability.py` the pool, the rotation (season openers have none; the deep bench never counts as missing), a missing star at his expected minutes, a traded player leaving the old pool, a newcomer near replacement, upcoming games assuming full health without a report and counting a reported absence as not appearing, and that tonight's minutes and box score never change the features; `test_injuries.py` the designation parser (weekdays, nearest designation, past-game notes), snapshot loading, name matching (accents, suffixes, team then league, unmatched) and the games each entry covers (return dates, the named day only, notes about games already played, questionable and probable playing).
 
 ## 3. Warehouse inventory
 
@@ -275,8 +288,8 @@ median fills, the candidates, the platinum allowlist and views, saved runs and t
 | `gold.team_lineup_metrics` | `game_id, team_id` | `lineup_metrics` | 43,394 team-games: `lineup14_efg_pct`, `lineup14_ts_pct`, `lineup14_tov_pct`, `lineup14_ft_rate`, `lineup14_ast_to`, `lineup14_orb_pct`, `lineup14_drb_pct`, `lineup14_usg_pct`, `lineup14_per`, `lineup14_ws48`, `lineup14_net_rating`, `lineup14_pie`; `team14_opp_efg_pct`, `team14_opp_tov_pct`, `team14_drb_pct`, `team14_opp_ft_rate`. Rotation-weighted PER averages 15.5 and WS/48 0.106. Gates: two rows per game, plausible ranges (the highest lineup eFG%, 0.78, is Brooklyn resting 8 of 9 rotation players on 2022-12-10). |
 | `gold.game_context` | `game_id` | `game_context` | 21,697 games; game-level family columns. |
 | `meta.model_experiments` | run, family | `model_experiments --record` | One row per family suite: the best candidate, both paired comparisons and whether it is adoptable. |
-| `meta.game_predictions` | prediction | `predict` | Every saved prediction with the model, `fitted_through` date and Elo's probability. |
-| `meta.build_state`, `meta.ingest_log`, `meta.dq_results`, `meta.pipeline_run` | | `warehouse_meta.py` | Provenance and history. |
+| `meta.game_predictions` | prediction | `predict` | Every saved prediction with the model, `fitted_through` date and Elo's probability; `predicted_at` (UTC), `tipoff_utc`, `lead_minutes`, `injury_snapshot_at`, `inputs_as_of` (the last two `NULL` before 2026-10-31). |
+| `meta.build_state`, `meta.ingest_log`, `meta.dq_results`, `meta.pipeline_run` | | `warehouse_meta.py` | Provenance and history (`built_at`, `loaded_at` in UTC). |
 
 Checked on load (2026-10-26): every game has exactly two team rows; each team's points equal the
 sum of its players' points in every game; the third digit of `game_id` matches `season_type`
@@ -336,6 +349,12 @@ sum of its players' points in every game; the third digit of `game_id` matches `
   `roster_detail`, whose starters/bench split had depended on row order; not a leak).
 - Closing lines are benchmarks and backtest prices, never model inputs: the odds tables feed
   neither `platinum.game_features` nor `meta.feature_columns`.
+- **A prediction never uses an input stamped after it (2026-10-31).** Every game-day fetch stamps
+  its rows (`fetched_at`, UTC); a saved prediction records `inputs_as_of`, the latest time over
+  the sources the model reads, and is refused if that is after `predicted_at`; a game that has
+  tipped off is not saved. `warehouse --validate` checks the stamps and the predictions' order
+  (`as_of`). The hour-by-hour return bets only predictions logged before that hour; games with
+  none use the final pre-game prediction (§9).
 
 ## 5. Definitions that are intentionally different
 
@@ -554,6 +573,7 @@ $PY -m src.features.player_availability
 $PY -m src.warehouse.warehouse --layers platinum
 $PY -m src.modeling.predict                              # the next day with games
 $PY -m src.modeling.predict --days 3 --no-save
+$PY -m src.modeling.predict --refresh-injuries           # new injury report, then predict and log (run at each hour wanted)
 $PY -m src.modeling.win_model --choose                   # candidates on 2012-2018
 $PY -m src.modeling.win_model --confirm                  # adopted model vs Elo, 2019-2025
 $PY -m src.modeling.win_model --record                   # save the walk-forward run
@@ -582,8 +602,8 @@ $PY -m src.modeling.input_groups                         # which inputs help (gr
 $PY -m dashboards.build_betting_roi_dashboard            # the betting dashboard (after model_search and odds_api_close)
 $PY -m src.analysis.truncation_check                     # leakage check of every gold table
 $PY -m src.warehouse.warehouse --list
-$PY -m src.warehouse.warehouse --check
-$PY -m src.warehouse.warehouse --validate
+$PY -m src.warehouse.warehouse --check                   # freshness and each game-day source's latest update time
+$PY -m src.warehouse.warehouse --validate                # contracts, update times, prediction order
 $PY -m pytest -q
 $PY -m mypy
 $PY -m ruff check src tests dashboards && $PY -m ruff format --check src tests dashboards
@@ -592,9 +612,12 @@ $PY -m ruff check src tests dashboards && $PY -m ruff format --check src tests d
 ## 9. Known gaps and technical debt
 
 1. **The injury report is good, not perfect.** It is ESPN's feed, not the NBA's official report;
-   designations for Day-To-Day players are read from free-text comments; it has no history, so
-   predictions made with it cannot be backtested (the model was trained and scored on who
-   actually appeared). A player out since opening night has not played this season, so he is in
+   designations for Day-To-Day players are read from free-text comments; its snapshots start on
+   2026-10-26, so the odds seasons before it cannot be backtested as of an hour: the dashboard's
+   hours before tip-off use the final prediction for them, whose availability inputs are who
+   actually appeared. Predictions logged from 2026-10-31 on (`predict`, with their times) are
+   time-safe. The schedule and the player bio are rewritten by each fetch (stamped, but without
+   history), so a tip-off moved later in the day is seen only as its latest value. A player out since opening night has not played this season, so he is in
    no pool and his absence is not counted (Elo carries last season's strength). Fetch it close
    to tip-off: lineups and late scratches change after it. The availability rating itself is
    simple (Game Score, no defence or on/off), with settings fixed in advance, not tuned.

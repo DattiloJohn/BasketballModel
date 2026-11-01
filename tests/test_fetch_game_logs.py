@@ -110,7 +110,8 @@ class TestRequestsFor(unittest.TestCase):
 class TestGameLogFrame(unittest.TestCase):
     def test_columns_are_lower_cased_with_season_and_type_added(self) -> None:
         frame = fgl.fetch_game_log(REGULAR_TEAM, lambda _request: TEAM_PAYLOAD)
-        self.assertEqual(list(frame.columns), list(fgl.stored_columns("team")))
+        fetched_columns = [c for c in fgl.stored_columns("team") if c != warehouse_meta.FETCHED_AT]
+        self.assertEqual(list(frame.columns), fetched_columns)  # fetched_at is added on load
         self.assertEqual(frame["season"].tolist(), [2024, 2024])
         self.assertEqual(frame["season_type"].iloc[0], "Regular Season")
         self.assertEqual(frame["game_id"].iloc[0], "0022400062")

@@ -23,7 +23,7 @@ from __future__ import annotations
 import hashlib
 import time
 from collections.abc import Iterable, Mapping, Sequence
-from datetime import datetime
+from datetime import UTC, datetime
 from typing import Final, Literal, TypeAlias
 
 import duckdb
@@ -38,6 +38,10 @@ FreshnessStatus: TypeAlias = Literal["ok", "stale", "legacy", "untracked"]
 LAYER_ORDER: Final[tuple[Layer, ...]] = ("bronze", "silver", "gold", "platinum")
 WAREHOUSE_SCHEMAS: Final[tuple[str, ...]] = ("bronze", "silver", "gold", "platinum", "meta")
 FINGERPRINT_LENGTH: Final[int] = 16
+FETCHED_AT: Final[str] = "fetched_at"
+"""The ``TIMESTAMPTZ`` (UTC) column every bronze fetch stamps on the rows it writes."""
+LOCAL_TIME_ZONE: Final[str] = "America/New_York"
+"""Where the warehouse is built: the zone older naive ``meta`` times were written in."""
 
 logger = get_logger(__name__)
 
@@ -122,7 +126,7 @@ def ensure_meta_tables(connection: duckdb.DuckDBPyConnection) -> None:
         )""")
     connection.execute("""
         CREATE TABLE IF NOT EXISTS meta.ingest_log (
-            source VARCHAR, detail VARCHAR, rows BIGINT, loaded_at TIMESTAMP
+            source VARCHAR, detail VARCHAR, rows BIGINT, loaded_at TIMESTAMPTZ
         )""")
     connection.execute("""
         CREATE TABLE IF NOT EXISTS meta.dq_results (
@@ -132,7 +136,7 @@ def ensure_meta_tables(connection: duckdb.DuckDBPyConnection) -> None:
     connection.execute("""
         CREATE TABLE IF NOT EXISTS meta.build_state (
             table_name VARCHAR PRIMARY KEY, layer VARCHAR, rows BIGINT,
-            code_fingerprint VARCHAR, built_at TIMESTAMP
+            code_fingerprint VARCHAR, built_at TIMESTAMPTZ
         )""")
     # Provenance columns, added in place so existing warehouses keep their history.
     for column, column_type in (
@@ -143,6 +147,52 @@ def ensure_meta_tables(connection: duckdb.DuckDBPyConnection) -> None:
         connection.execute(
             f"ALTER TABLE meta.build_state ADD COLUMN IF NOT EXISTS {column} {column_type}"
         )
+    for table, column in (
+        ("ingest_log", "loaded_at"),
+        ("build_state", "built_at"),
+        ("game_predictions", "predicted_at"),  # written by src.modeling.predict
+    ):
+        to_utc_column(connection, f"meta.{table}", column)
+
+
+def to_utc_column(
+    connection: duckdb.DuckDBPyConnection, table: QualifiedTableName, column: str
+) -> bool:
+    """Turn a naive local-time ``TIMESTAMP`` column into ``TIMESTAMPTZ`` in place.
+
+    Older warehouses wrote ``now()`` into ``TIMESTAMP`` columns, which DuckDB stores as the
+    machine's local time (:data:`LOCAL_TIME_ZONE`); each value keeps its instant.
+
+    Returns:
+        ``True`` if the column was converted, ``False`` if it was already ``TIMESTAMPTZ``.
+    """
+    schema, name = table.split(".")
+    row = connection.execute(
+        "SELECT data_type FROM information_schema.columns "
+        "WHERE table_schema = ? AND table_name = ? AND column_name = ?",
+        [schema, name, column],
+    ).fetchone()
+    if row is None or row[0] != "TIMESTAMP":
+        return False
+    connection.execute(
+        f"ALTER TABLE {table} ALTER {column} TYPE TIMESTAMPTZ "
+        f"USING timezone('{LOCAL_TIME_ZONE}', {column})"
+    )
+    return True
+
+
+def utc_now() -> datetime:
+    """The current time in UTC, timezone-aware: the stamp every fetch writes."""
+    return datetime.now(UTC)
+
+
+def add_fetched_at(connection: duckdb.DuckDBPyConnection, table: QualifiedTableName) -> None:
+    """Add :data:`FETCHED_AT` to a bronze table loaded before fetches were stamped.
+
+    The rows already stored keep ``NULL``: their fetch time is unknown (``as_of`` counts them
+    as legacy).
+    """
+    connection.execute(f"ALTER TABLE {table} ADD COLUMN IF NOT EXISTS {FETCHED_AT} TIMESTAMPTZ")
 
 
 def meta_table_exists(connection: duckdb.DuckDBPyConnection, table: str) -> bool:

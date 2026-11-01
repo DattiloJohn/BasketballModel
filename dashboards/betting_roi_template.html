@@ -230,7 +230,7 @@ label.toggle[data-def] span { cursor: help; }
     <p class="note" style="margin:0 0 8px">Profit per unit bet. The shaded band is the focus model's <span class="def" data-def="interval" tabindex="0">95% interval</span> from resampling game days; a band that crosses 0 means the return cannot be told from break-even.</p>
     <div class="legend" id="legend-roi"></div>
     <div class="chart-box"><canvas id="chart-roi" aria-label="Return on stake by hour before tip-off" role="img"></canvas></div>
-    <p class="note">The availability-based models use who actually played at every hour, which the market does not know six hours out (the injury report and the starting lineups come later), so the early hours flatter them. The dotted line bets both sides of every game at the best price: what the margin costs with no skill at all.</p>
+    <p class="note">Where a prediction was logged before the hour (<code>python -m src.modeling.predict</code>, from 2026-27 on), that hour bets it. Every other game uses the final pre-game prediction, and the availability-based models' final prediction uses who actually played, which the market does not know six hours out (the injury report and the starting lineups come later), so the early hours flatter them. The dotted line bets both sides of every game at the best price: what the margin costs with no skill at all.</p>
   </div>
   <div class="grid-2">
     <div class="card">
@@ -347,6 +347,8 @@ const DATA = __DATA__;
   const MODELS = DATA.models.moneyline.map((m, k) => ({
     key: m.key, name: m.name, color: "--s" + (k + 1), kind: "model",
     p: Float64Array.from(m.p, v => v ? v / 10000 : NaN),
+    // predictions logged before each hour (time-safe), as [game, chance] pairs per lead
+    logged: LEADS.map((lead, li) => new Map(((m.logged || [])[li] || []).map(([g, v]) => [g, v / 10000]))),
   })).concat([
     { key: "market", name: "Market consensus (no model)", color: "--ref", kind: "market", dashed: true },
     Object.assign({}, NO_SKILL),
@@ -396,12 +398,16 @@ const DATA = __DATA__;
     return true;
   }
 
+  // a game's chance at an hour: the prediction logged before it when there is one, else the final one
+  const isLogged = (model, li, i) => model.kind === "model" && model.logged[li].has(i);
+  const chanceAt = (model, li, i) => isLogged(model, li, i) ? model.logged[li].get(i) : model.p[i];
+
   function moneylineBets(model, li, minEdge, books) {
     const bets = [];
     const home = ML.home[li], away = ML.away[li];
     for (let i = 0; i < N; i++) {
       if (!gameOk(i)) continue;
-      const p = model.kind === "market" ? CONS[li][i] : model.p[i];
+      const p = model.kind === "market" ? CONS[li][i] : chanceAt(model, li, i);
       if (!(p > 0)) continue;
       const best = bestMoneyline(home, away, books, i);
       if (!best) continue;
@@ -416,6 +422,7 @@ const DATA = __DATA__;
       const chance = isHome ? p : 1 - p;
       const bet = settleMoneyline(i, isHome, dec, isHome ? best.homeBooks : best.awayBooks, edge, chance * dec - 1);
       calibrateMoneyline(bet, model, li, p);
+      bet.logged = isLogged(model, li, i);
       bets.push(bet);
     }
     return bets;
@@ -884,7 +891,11 @@ const DATA = __DATA__;
     const li = LEADS.indexOf(state.lead);
     const bets = results.get(m.key)[li].bets.slice().sort((a, b) => b.g - a.g || b.i - a.i);
     $("bets-title").textContent = `${m.name} bets ${hourWords(state.lead)}`;
-    $("bets-note").textContent = bets.length ? `${bets.length.toLocaleString()} bets, newest first.` : "";
+    const logged = bets.filter(b => b.logged).length;
+    const timing = m.kind !== "model" ? "" : logged
+      ? ` ${logged.toLocaleString()} use a prediction logged before this hour (time-safe); the rest use the final pre-game prediction.`
+      : " All use the final pre-game prediction: none was logged before this hour.";
+    $("bets-note").textContent = bets.length ? `${bets.length.toLocaleString()} bets, newest first.${timing}` : "";
     const head = `<thead><tr><th>Date</th><th>${def("game", "Game")}</th><th>${def("bet", "Bet")}</th><th>${def("book", "Book")}</th><th class="num">${def("price", "Price")}</th><th class="num">${def("edge", "Edge")}</th><th class="num">${def("cal-edge", "Cal. edge")}</th><th>${def("result", "Result")}</th><th class="num">${def("bet-units", "Units")}</th><th class="num">${def("clv", "Beat close")}</th></tr></thead>`;
     const shown = state.showAll ? bets : bets.slice(0, SHOW_BETS);
     const rows = shown.map(b => {

@@ -17,6 +17,13 @@ Predictions, all out of sample (each season predicted by models fitted on earlie
   first.
 * **Elo alone**: ``gold.team_strength`` before each game.
 
+**Logged predictions.** ``python -m src.modeling.predict`` logs each prediction with its time
+(``meta.game_predictions``). At each hour, a game of the adopted, lineup-14 or every-column model
+uses the latest prediction logged at least that long before tip-off
+(:func:`src.warehouse.as_of.prediction_at_lead`) instead of the final one, so the hour sees only
+what was known then. The log starts in 2026-27, so the odds seasons before it use the final
+prediction, whose availability inputs know who played; the page counts the bets of each kind.
+
 Prices. A book's price at an hour is its last snapshot before (tip-off minus the hour), by the
 rule of the closing line (``src.odds.odds_api_close``: valid margin, the game's latest event,
 within 90 minutes of the moved cutoff, not an outlier from the other books). The snapshots are
@@ -59,6 +66,7 @@ from dashboards.page_builder import (
 )
 from src.modeling import backtest, model_search, win_model
 from src.odds import odds_api_close
+from src.warehouse import as_of
 from src.warehouse.warehouse import connect
 
 FILES = dashboard_files("betting_roi")
@@ -101,6 +109,13 @@ MODEL_NAMES: Final[dict[str, str]] = {
     "winner": "Search winner",
     "elo": "Elo alone",
 }
+
+LOGGED_MODELS: Final[dict[str, str]] = {
+    "adopted": win_model.ADOPTED_MODEL,
+    "lineup14": backtest.LINEUP_COMPARISON,
+    "all_columns": backtest.ALL_COLUMNS_COMPARISON,
+}
+"""Page model key -> the candidate name its logged predictions are saved under."""
 
 PriceGrid = list[list[list[int]]]
 """Prices as the page stores them: ``[lead][book][game]``, American odds, 0 where missing."""
@@ -175,6 +190,42 @@ def model_predictions(
     return merged.merge(elo, on="game_id", how="left", validate="one_to_one")
 
 
+def logged_predictions(
+    connection: duckdb.DuckDBPyConnection, order: pd.Series[str], leads: Sequence[int] = LEADS
+) -> dict[str, list[list[list[int]]]]:
+    """Each logged model's predictions made before each lead: ``[lead][[game position, chance]]``.
+
+    Chances are in ten-thousandths, as the page stores them; a game without a logged prediction
+    that early is left out (the page then uses the final prediction).
+    """
+    game_position = pd.Series(np.arange(len(order)), index=order.to_numpy())
+    logged: dict[str, list[list[list[int]]]] = {}
+    for key, name in LOGGED_MODELS.items():
+        per_lead = []
+        for lead in leads:
+            made = as_of.prediction_at_lead(connection, lead, model=name)
+            made = made[made["game_id"].isin(game_position.index)]
+            positions = game_position[made["game_id"]].to_numpy()
+            chances = scaled(made["home_win_probability"], PROBABILITY_SCALE)
+            per_lead.append(
+                [
+                    [int(position), chance]
+                    for position, chance in zip(positions, chances, strict=True)
+                ]
+            )
+        logged[key] = per_lead
+    return logged
+
+
+def chances_at(model: dict[str, Any], lead_index: int) -> list[int]:
+    """A page model's chance per game at a lead: the logged prediction where there is one."""
+    chances = list(model["p"])
+    logged = model.get("logged") or []
+    for position, chance in logged[lead_index] if lead_index < len(logged) else []:
+        chances[position] = chance
+    return chances
+
+
 def lead_consensus(prices: pd.DataFrame, minimum_books: int = MIN_CONSENSUS_BOOKS) -> pd.DataFrame:
     """``game_id, lead, home_prob``: the median no-vig home chance over all books at each lead."""
     consensus = (
@@ -223,11 +274,12 @@ def compute() -> DashboardData:
         moneyline = lead_prices(connection)
         games = load_games(connection)
         models = model_predictions(connection, search)
-    priced = set(moneyline["game_id"])
-    games = games[games["game_id"].isin(priced)].reset_index(drop=True)
-    games = games.merge(models, on="game_id", how="left", validate="one_to_one")
+        priced = set(moneyline["game_id"])
+        games = games[games["game_id"].isin(priced)].reset_index(drop=True)
+        games = games.merge(models, on="game_id", how="left", validate="one_to_one")
+        order = games["game_id"]
+        logged = logged_predictions(connection, order)
     books = sorted(set(moneyline["bookmaker_key"]))
-    order = games["game_id"]
     consensus = lead_consensus(moneyline)
     consensus_grid = []
     for lead in LEADS:
@@ -257,7 +309,12 @@ def compute() -> DashboardData:
         },
         "models": {
             "moneyline": [
-                {"key": key, "name": name, "p": scaled(games[key], PROBABILITY_SCALE)}
+                {
+                    "key": key,
+                    "name": name,
+                    "p": scaled(games[key], PROBABILITY_SCALE),
+                    "logged": logged.get(key, []),
+                }
                 for key, name in MODEL_NAMES.items()
             ],
         },
@@ -668,7 +725,7 @@ def default_report(page_data: DashboardData) -> pd.DataFrame:
     for lead_index, lead in enumerate(page_data["leads"]):
         filters = Filters(lead_index=lead_index)
         candidates: list[tuple[str, list[Bet]]] = [
-            (model["name"], moneyline_bets(page_data, model["p"], filters))
+            (model["name"], moneyline_bets(page_data, chances_at(model, lead_index), filters))
             for model in page_data["models"]["moneyline"]
         ]
         candidates.append((MARKET, consensus_bets(page_data, filters)))

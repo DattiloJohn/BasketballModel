@@ -49,6 +49,8 @@ class Step(NamedTuple):
     arguments: tuple[str, ...] = ()
     fetches: bool = False
     """The step reads the network (skipped by ``--skip-fetch``)."""
+    writes: tuple[str, ...] = ()
+    """Bronze tables a fetch writes: each must be a timed game-day source (``as_of``)."""
 
 
 class StepResult(NamedTuple):
@@ -64,13 +66,34 @@ def steps(season: int) -> tuple[Step, ...]:
     """The update's steps in README §1 order for ``season``."""
     year = str(season)
     return (
-        Step("fetch game logs", fetch_game_logs.main, ("--seasons", year), fetches=True),
-        Step("fetch schedule", fetch_schedule.main, ("--seasons", year), fetches=True),
-        Step("fetch advanced logs", fetch_advanced_logs.main, ("--seasons", year), fetches=True),
+        Step(
+            "fetch game logs",
+            fetch_game_logs.main,
+            ("--seasons", year),
+            fetches=True,
+            writes=tuple(fetch_game_logs.TABLES.values()),
+        ),
+        Step(
+            "fetch schedule",
+            fetch_schedule.main,
+            ("--seasons", year),
+            fetches=True,
+            writes=(fetch_schedule.TABLE,),
+        ),
+        Step(
+            "fetch advanced logs",
+            fetch_advanced_logs.main,
+            ("--seasons", year),
+            fetches=True,
+            writes=(
+                *(chosen.table for chosen in fetch_advanced_logs.MEASURES),
+                fetch_advanced_logs.BIO_TABLE,
+            ),
+        ),
         Step("silver", warehouse.main, ("--layers", "silver")),
         Step("team_strength", team_strength.main),
         Step("team_form", team_form.main),
-        Step("fetch injuries", fetch_injuries.main, fetches=True),
+        Step("fetch injuries", fetch_injuries.main, fetches=True, writes=(fetch_injuries.TABLE,)),
         Step("injury report", injury_report.main),
         Step("team_availability", player_availability.main),
         Step("team_schedule", schedule_context.main),
@@ -85,6 +108,11 @@ def steps(season: int) -> tuple[Step, ...]:
         Step("odds close", odds_api_close.main),
         Step("check", warehouse.main, ("--check",)),
     )
+
+
+def fetched_tables(season: int = CURRENT_SEASON) -> list[str]:
+    """Every bronze table the update's fetches write."""
+    return [table for step in steps(season) for table in step.writes]
 
 
 def run_daily_update(
