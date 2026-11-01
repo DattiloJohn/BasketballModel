@@ -24,6 +24,7 @@ CLI
     python -m src.modeling.predict --no-save          # print only
     python -m src.modeling.predict --model "all columns C=0.01"   # any registered candidate
     python -m src.modeling.predict --refresh-injuries   # new injury report, then predict and log
+    python -m src.modeling.predict --model "availability C=0.1" "all columns C=0.01"  # several
 """
 
 from __future__ import annotations
@@ -334,7 +335,12 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--date", type=date.fromisoformat, help="a single date, YYYY-MM-DD")
     parser.add_argument("--days", type=int, default=1, help="next N dates with games")
     parser.add_argument("--no-save", action="store_true", help="do not save to meta")
-    parser.add_argument("--model", default=ADOPTED_MODEL, help="a registered candidate's name")
+    parser.add_argument(
+        "--model",
+        nargs="+",
+        default=[ADOPTED_MODEL],
+        help="registered candidates' names (each is fitted, printed and saved)",
+    )
     parser.add_argument(
         "--refresh-injuries",
         action="store_true",
@@ -350,22 +356,31 @@ def main(argv: list[str] | None = None) -> int:
         if upcoming.empty:
             print("no upcoming games found — top up the schedule and rebuild (README §1)")
             return 0
-        model, columns, medians = fit_candidate(frame, allowed, arguments.model)
-        predictions = predict(model, columns, medians, upcoming)
         fitted_through = pd.to_datetime(frame["game_date"]).max().date()
-        saved = None
-        if not arguments.no_save:
-            saved = save_predictions(connection, predictions, fitted_through, arguments.model)
+        for name in arguments.model:
+            model, columns, medians = fit_candidate(frame, allowed, name)
+            predictions = predict(model, columns, medians, upcoming)
+            saved = None
+            if not arguments.no_save:
+                saved = save_predictions(connection, predictions, fitted_through, name)
+            print_predictions(name, predictions, fitted_through, saved)
+    return 0
+
+
+def print_predictions(
+    name: str, predictions: pd.DataFrame, fitted_through: date, saved: int | None
+) -> None:
+    """Print one model's predictions and how many were saved (``None``: not saved)."""
     table = predictions[list(DISPLAY_COLUMNS)].copy()
     table["home_win_probability"] = table["home_win_probability"].round(3)
     table["elo_prob_home"] = table["elo_prob_home"].round(3)
-    print(f"{arguments.model}, fitted on games through {fitted_through}:\n")
+    print(f"{name}, fitted on games through {fitted_through}:\n")
     print(table.to_string(index=False))
     if saved is not None:
         print(
             f"\nsaved {saved} predictions to {PREDICTIONS_TABLE} at {utc_now():%Y-%m-%d %H:%M} UTC"
         )
-    return 0
+    print()
 
 
 if __name__ == "__main__":
