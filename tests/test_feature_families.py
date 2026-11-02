@@ -331,6 +331,38 @@ class TestFamilies(unittest.TestCase):
         with self.assertRaises(KeyError):
             model_experiments.family_candidates("roster", base="compact")
 
+    def test_the_lineup10_variant_swaps_the_lineup_family_only(self) -> None:
+        lineup14 = feature_sets.FAMILY_COLUMNS["lineup14"]
+        lineup10 = feature_sets.VARIANT_FAMILIES["lineup10"]
+        self.assertEqual(len(lineup10), 16)
+        self.assertEqual(lineup10, tuple(c.replace("14", "10") for c in lineup14))
+        self.assertNotIn("lineup10", feature_sets.FAMILY_COLUMNS)  # "all columns" is unchanged
+        self.assertEqual(len(feature_sets.FAMILY_COLUMNS), 13)
+        allowed = [
+            *feature_sets.COMPACT_COLUMNS,
+            *feature_sets.AVAILABILITY_COLUMNS,
+            *(c for columns in feature_sets.FAMILY_COLUMNS.values() for c in columns),
+            *lineup10,
+        ]
+        every = feature_sets.build_feature_set(feature_sets.ALL_COLUMNS_SET, allowed)
+        swapped = feature_sets.build_feature_set(feature_sets.ALL_COLUMNS_LINEUP10_SET, allowed)
+        self.assertEqual(len(swapped.columns), 135)
+        self.assertEqual(set(swapped.columns) - set(every.columns), set(lineup10))
+        self.assertEqual(set(every.columns) - set(swapped.columns), set(lineup14))
+        for column in lineup10:
+            described = feature_sets.COLUMN_DESCRIPTIONS[column]
+            self.assertEqual(described.source, "gold.team_lineup10_metrics")
+            self.assertIn("10", described.description)
+            self.assertNotIn("14", described.description)
+        names = [
+            c.name
+            for c in win_model.CANDIDATES
+            if c.feature_set == feature_sets.ALL_COLUMNS_LINEUP10_SET
+        ]
+        self.assertEqual(
+            names, [f"all columns lineup10 C={c}" for c in win_model.FAMILY_INVERSE_REGULARIZATION]
+        )
+
     def test_the_all_columns_model_and_its_input_groups(self) -> None:
         groups = feature_sets.INPUT_GROUPS
         grouped = [column for columns in groups.values() for column in columns]

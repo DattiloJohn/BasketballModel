@@ -562,6 +562,18 @@ FAMILY_COLUMNS: Final[dict[str, tuple[str, ...]]] = {
     ),
 }  # fmt: skip
 """Feature families by name: the research report's 12, then later ones."""
+VARIANT_FAMILIES: Final[dict[str, tuple[str, ...]]] = {
+    # the lineup14 family over 10 games (gold.team_lineup10_metrics), registered 2026-11-01 to
+    # compare window lengths: kept out of FAMILY_COLUMNS so "all columns" stays the same 135
+    "lineup10": tuple(column.replace("14", "10") for column in FAMILY_COLUMNS["lineup14"]),
+}  # fmt: skip
+"""Families that are alternatives to a family above, not part of the research plan: usable in a
+set name (``availability+lineup10``) but not in :data:`ALL_COLUMNS_SET` or :data:`INPUT_GROUPS`."""
+for _column in FAMILY_COLUMNS["lineup14"]:
+    _described = COLUMN_DESCRIPTIONS[_column]
+    COLUMN_DESCRIPTIONS[_column.replace("14", "10")] = ColumnDescription(
+        _described.description.replace("14", "10"), "gold.team_lineup10_metrics"
+    )
 RESEARCH_FAMILIES: Final[tuple[str, ...]] = (
     "schedule", "travel", "strength", "form", "style", "luck", "roster", "fatigue", "matchup",
     "standings", "splits", "environment",
@@ -569,6 +581,10 @@ RESEARCH_FAMILIES: Final[tuple[str, ...]] = (
 """The research report's 12 families (the LightGBM candidate registered with them uses these)."""
 ALL_COLUMNS_SET: Final[FeatureSetName] = "availability+" + "+".join(FAMILY_COLUMNS)
 """Every column in the research plan: the adopted model's 12 inputs and all 13 families."""
+ALL_COLUMNS_LINEUP10_SET: Final[FeatureSetName] = "availability+" + "+".join(
+    "lineup10" if family == "lineup14" else family for family in FAMILY_COLUMNS
+)
+""":data:`ALL_COLUMNS_SET` with the lineup family over 10 games instead of 14 (same 135 inputs)."""
 INPUT_GROUPS: Final[dict[str, tuple[str, ...]]] = {
     "elo": ("elo_logit",),
     "team_form": ("net_rating_shrunk_diff", "net_rating_r10_diff"),
@@ -646,11 +662,12 @@ def build_feature_set(name: FeatureSetName, allowed_columns: Sequence[str]) -> F
         FeatureLeakageError: If a column is not on the allowlist (a family not built yet).
     """
     base, *families = name.split("+")
-    if base not in BASE_SETS or any(family not in FAMILY_COLUMNS for family in families):
+    known = {**FAMILY_COLUMNS, **VARIANT_FAMILIES}
+    if base not in BASE_SETS or any(family not in known for family in families):
         raise UnknownFeatureSetError(f"unknown feature set {name!r}")
     base_columns = _base_columns(base, allowed_columns)
     columns = tuple(
-        dict.fromkeys([*base_columns, *(c for family in families for c in FAMILY_COLUMNS[family])])
+        dict.fromkeys([*base_columns, *(c for family in families for c in known[family])])
     )
     feature_set = FeatureSet(name=name, columns=columns)
     require_pre_game_features(feature_set, allowed_columns)

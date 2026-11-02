@@ -22,6 +22,8 @@ CLI
     python -m src.modeling.win_model --confirm    # adopted model vs Elo on 2019-2025
     python -m src.modeling.win_model --record     # save the adopted model's walk-forward run
     python -m src.modeling.win_model --compare NAME   # a candidate vs the adopted model, both sets
+    python -m src.modeling.win_model --compare NAME --against OTHER   # ... vs another candidate
+    python -m src.modeling.win_model --choose --only "all columns"   # just the matching candidates
 """
 
 from __future__ import annotations
@@ -37,6 +39,7 @@ import pandas as pd
 from pydantic import BaseModel, ConfigDict
 
 from src.features.feature_sets import (
+    ALL_COLUMNS_LINEUP10_SET,
     ALL_COLUMNS_SET,
     FAMILY_COLUMNS,
     RESEARCH_FAMILIES,
@@ -156,6 +159,17 @@ CANDIDATES: Final[tuple[Candidate, ...]] = (
             name=f"all columns C={c}",
             kind="logistic",
             feature_set=ALL_COLUMNS_SET,
+            inverse_regularization=c,
+        )
+        for c in FAMILY_INVERSE_REGULARIZATION
+    ),
+    # the same with the lineup family over 10 games instead of 14, registered 2026-11-01 before it
+    # was scored
+    *(
+        Candidate(
+            name=f"all columns lineup10 C={c}",
+            kind="logistic",
+            feature_set=ALL_COLUMNS_LINEUP10_SET,
             inverse_regularization=c,
         )
         for c in FAMILY_INVERSE_REGULARIZATION
@@ -390,11 +404,15 @@ def _allowed(connection: duckdb.DuckDBPyConnection) -> list[str]:
     return [column for column in columns if column in allowed]
 
 
-def run_choose() -> int:
-    """``--choose``: print every candidate's selection-season scores."""
+def run_choose(only: str | None = None) -> int:
+    """``--choose``: print every candidate's selection-season scores.
+
+    With ``only``, just the candidates whose name contains it.
+    """
     with connect(read_only=True) as connection:
         frame, allowed = load_training_frame(connection), _allowed(connection)
-    scores = choose(frame, allowed)
+    candidates = [c for c in CANDIDATES if only is None or only in c.name]
+    scores = choose(frame, allowed, candidates)
     table = pd.DataFrame([result.model_dump() for result in scores]).round(5)
     print(f"Selection seasons {SELECTION_SEASONS[0]}-{SELECTION_SEASONS[-1]} (best first):\n")
     print(table.to_string(index=False))
@@ -422,11 +440,11 @@ def run_confirm() -> int:
     return 0
 
 
-def run_compare(name: str) -> int:
-    """``--compare NAME``: the candidate against the adopted model on both season sets."""
+def run_compare(name: str, against: str = ADOPTED_MODEL) -> int:
+    """``--compare NAME``: the candidate against ``against`` (the adopted model) on both season sets."""
     with connect(read_only=True) as connection:
         frame, allowed = load_training_frame(connection), _allowed(connection)
-    verdict = compare(frame, allowed, name)
+    verdict = compare(frame, allowed, name, against)
     for label, result in (("selection", verdict.selection), ("confirmation", verdict.confirmation)):
         print(
             f"{label:12} {name} − {verdict.baseline}: {result.mean_difference:+.5f} "
@@ -471,13 +489,15 @@ def main(argv: list[str] | None = None) -> int:
     action.add_argument("--confirm", action="store_true", help="adopted model vs Elo, 2019-2025")
     action.add_argument("--record", action="store_true", help="save the adopted model's run")
     action.add_argument("--compare", metavar="NAME", help="a candidate vs the adopted model")
+    parser.add_argument("--against", default=ADOPTED_MODEL, help="--compare against this candidate")
+    parser.add_argument("--only", help="--choose: only candidates whose name contains this")
     arguments = parser.parse_args(argv)
     if arguments.choose:
-        return run_choose()
+        return run_choose(arguments.only)
     if arguments.confirm:
         return run_confirm()
     if arguments.compare:
-        return run_compare(arguments.compare)
+        return run_compare(arguments.compare, arguments.against)
     return run_record()
 
 

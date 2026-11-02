@@ -1,19 +1,24 @@
 """Run the daily update and log timed predictions on a schedule (macOS launchd agents).
 
-Two LaunchAgents, in the Mac's local time (New York):
+Three LaunchAgents, in the Mac's local time (New York), all inside the 3 PM to 11 PM game window:
 
-* ``com.nba.daily-update`` at 05:00: ``python -m src.warehouse.daily_update`` (last night's
-  results, the schedule, the injury report and every rebuild).
-* ``com.nba.log-predictions`` every hour at :15 from 06:15 to 23:15:
+* ``com.nba.stay-awake`` at 14:25: ``caffeinate -i -s`` until 23:15, so a laptop on power does
+  not sleep while the window runs (closing the lid still sleeps it).
+* ``com.nba.daily-update`` at 14:30: ``python -m src.warehouse.daily_update`` (last night's
+  results, the schedule, the injury report and every rebuild), done before the first prediction.
+* ``com.nba.log-predictions`` every half hour at :15 and :45 from 15:15 to 22:45:
   ``python -m src.modeling.predict --refresh-injuries --days 2 --model …`` for the models the
   betting dashboard reads (:data:`LOGGED_MODELS`). Each run (about two minutes) takes a new
   injury report, predicts the next two dates with games and saves them with their time; a game
   that has tipped off is skipped, and the evening runs cover the next day's early games. Tip-offs
-  are on the hour or the half hour, so a run at :15 is saved before the next cutoff and the
-  dashboard finds a prediction at every hour from 6 to 1 hours before tip-off.
+  are on the hour or the half hour, so the last run before one is 13-15 minutes ahead of it (the
+  :45 run for an on-the-hour tip-off, the :15 run for a half-hour one), and the dashboard finds
+  a prediction at every hour from 6 to 1 hours before tip-off and right before it. Games that
+  tip off before 3 PM (weekend afternoons) get their last prediction from the previous evening.
 
 A Mac that is asleep at a run time runs the job once when it wakes; one that is off skips it.
-Output goes to ``data/logs/<label>.log``.
+To wake a sleeping laptop for the window, run ``sudo pmset repeat wakeorpoweron MTWRFSU 14:20:00``
+(README §1). Output goes to ``data/logs/<label>.log``.
 
     python -m src.warehouse.game_day_jobs --install
     python -m src.warehouse.game_day_jobs --status
@@ -41,8 +46,11 @@ AGENTS_DIRECTORY: Final[Path] = Path.home() / "Library" / "LaunchAgents"
 LOG_DIRECTORY: Final[Path] = PROJECT_ROOT / "data" / "logs"
 LOGGED_MODELS: Final[tuple[str, ...]] = (ADOPTED_MODEL, LINEUP_COMPARISON, ALL_COLUMNS_COMPARISON)
 """The models logged every hour: the ones the betting dashboard bets by hour."""
-PREDICTION_HOURS: Final[tuple[int, ...]] = tuple(range(6, 24))
-PREDICTION_MINUTE: Final[int] = 15
+PREDICTION_HOURS: Final[tuple[int, ...]] = tuple(range(15, 23))
+PREDICTION_MINUTES: Final[tuple[int, ...]] = (15, 45)
+"""Runs at :15 and :45 from 15:15 to 22:45: the 3 PM to 11 PM window."""
+STAY_AWAKE_SECONDS: Final[int] = 8 * 3600 + 50 * 60
+"""From 14:25 to 23:15."""
 
 
 class Job(BaseModel):
@@ -51,19 +59,34 @@ class Job(BaseModel):
     model_config = ConfigDict(strict=True, frozen=True, extra="forbid")
 
     label: str
-    module: str
-    arguments: tuple[str, ...] = ()
+    program: tuple[str, ...]
+    """The command and its arguments."""
     times: tuple[tuple[int, int], ...]
     """(hour, minute) in local time."""
 
 
+def python_module(module: str, *arguments: str) -> tuple[str, ...]:
+    """The command that runs ``python -m module arguments``."""
+    return (PYTHON, "-m", module, *arguments)
+
+
 JOBS: Final[tuple[Job, ...]] = (
-    Job(label="com.nba.daily-update", module="src.warehouse.daily_update", times=((5, 0),)),
+    Job(
+        label="com.nba.stay-awake",
+        program=("/usr/bin/caffeinate", "-i", "-s", "-t", str(STAY_AWAKE_SECONDS)),
+        times=((14, 25),),
+    ),
+    Job(
+        label="com.nba.daily-update",
+        program=python_module("src.warehouse.daily_update"),
+        times=((14, 30),),
+    ),
     Job(
         label="com.nba.log-predictions",
-        module="src.modeling.predict",
-        arguments=("--refresh-injuries", "--days", "2", "--model", *LOGGED_MODELS),
-        times=tuple((hour, PREDICTION_MINUTE) for hour in PREDICTION_HOURS),
+        program=python_module(
+            "src.modeling.predict", "--refresh-injuries", "--days", "2", "--model", *LOGGED_MODELS
+        ),
+        times=tuple((hour, minute) for hour in PREDICTION_HOURS for minute in PREDICTION_MINUTES),
     ),
 )
 
@@ -73,7 +96,7 @@ def plist(job: Job) -> dict[str, Any]:
     log = str(LOG_DIRECTORY / f"{job.label}.log")
     return {
         "Label": job.label,
-        "ProgramArguments": [PYTHON, "-m", job.module, *job.arguments],
+        "ProgramArguments": list(job.program),
         "WorkingDirectory": str(PROJECT_ROOT),
         "StartCalendarInterval": [{"Hour": hour, "Minute": minute} for hour, minute in job.times],
         "StandardOutPath": log,

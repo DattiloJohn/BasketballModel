@@ -1,5 +1,11 @@
 """The projected lineup's efficiency over each player's last 14 games, and the team's last-14 defence.
 
+The table is built for two window lengths (:data:`WINDOWS`): 14 games (``gold.team_lineup_metrics``,
+columns ``lineup14_*`` and ``team14_*``, the model's inputs) and 10 games
+(``gold.team_lineup10_metrics``, ``lineup10_*`` and ``team10_*``), the same metrics over each
+player's and team's last 10 games, for the comparison of the two lengths. The text below is
+written for 14.
+
 For every team-game (played and upcoming), the **projected lineup** is the rotation of
 :func:`src.features.player_availability.rotation_ctes`: the pool players expected to play 15+
 minutes who play tonight (who appeared in a played game; everyone the injury report does not rule
@@ -45,7 +51,7 @@ The team's own last 14 games (team level: box scores cannot split defence by pla
 
 CLI
 ---
-    python -m src.features.lineup_metrics    # build gold.team_lineup_metrics
+    python -m src.features.lineup_metrics    # build both gold.team_lineup_metrics tables
 """
 
 from __future__ import annotations
@@ -77,7 +83,10 @@ SOURCES: Final[tuple[str, ...]] = (
 BUILDER_COMMAND: Final[str] = "python -m src.features.lineup_metrics"
 TABLE: Final[str] = "gold.team_lineup_metrics"
 WINDOW_GAMES: Final[int] = 14
-"""Each player's (and each team's) games in the rolling window."""
+"""Each player's (and each team's) games in the rolling window of :data:`TABLE`."""
+TABLES: Final[dict[int, str]] = {14: TABLE, 10: "gold.team_lineup10_metrics"}
+"""Window length (games) -> the table built for it."""
+WINDOWS: Final[tuple[int, ...]] = tuple(TABLES)
 LINEUP_COLUMNS: Final[tuple[str, ...]] = (
     "lineup14_efg_pct", "lineup14_ts_pct", "lineup14_tov_pct", "lineup14_ft_rate",
     "lineup14_ast_to", "lineup14_orb_pct", "lineup14_drb_pct", "lineup14_usg_pct",
@@ -240,11 +249,31 @@ def _sums(prefixes: tuple[str, ...], extra: tuple[str, ...], window: str) -> str
     return ",\n".join(f"sum({column}) OVER {window} AS {column}" for column in columns)
 
 
-def lineup_metrics_sql(spine: SqlText, with_injuries: bool = False) -> SqlText:
-    """``gold.team_lineup_metrics`` for every team-game of ``spine`` (played and upcoming)."""
+def named_for_window(sql: SqlText, window: int) -> SqlText:
+    """``sql`` written for the 14-game table, with its column names for ``window`` games."""
+    if window == WINDOW_GAMES:
+        return sql
+    return sql.replace("lineup14_", f"lineup{window}_").replace("team14_", f"team{window}_")
+
+
+def lineup_metrics_sql(
+    spine: SqlText, with_injuries: bool = False, window: int = WINDOW_GAMES
+) -> SqlText:
+    """A lineup-metrics table for every team-game of ``spine`` (played and upcoming).
+
+    Args:
+        spine: The game spine (:func:`src.warehouse.warehouse.game_spine_sql`).
+        with_injuries: Whether the injury report stands in for who appears in upcoming games.
+        window: Games in each player's and team's rolling window; the columns are named for it
+            (``lineup{window}_*``, ``team{window}_*``).
+    """
+    return named_for_window(_lineup_metrics_sql(spine, with_injuries, window), window)
+
+
+def _lineup_metrics_sql(spine: SqlText, with_injuries: bool, window: int) -> SqlText:
     counts = ", ".join(f"t.{c} AS t_{c}, t.opp_{c} AS o_{c}" for c in COUNTS)
     player_counts = ", ".join(f"p.{c}" for c in COUNTS)
-    order = f"ORDER BY game_date, game_id ROWS BETWEEN {WINDOW_GAMES - 1} PRECEDING AND CURRENT ROW"
+    order = f"ORDER BY game_date, game_id ROWS BETWEEN {window - 1} PRECEDING AND CURRENT ROW"
     player_window = f"(PARTITION BY player_id {order})"
     extra = (
         "pts", "min", "t_pts", "o_pts", "t_min", "poss", "pie_num", "pie_den", "net_poss",
@@ -388,15 +417,16 @@ def lineup_metrics_sql(spine: SqlText, with_injuries: bool = False) -> SqlText:
     """
 
 
-def build_lineup_metrics(connection: duckdb.DuckDBPyConnection) -> int:
-    """Create ``gold.team_lineup_metrics``, record it and run its quality gates."""
+def build_lineup_metrics(connection: duckdb.DuckDBPyConnection, window: int = WINDOW_GAMES) -> int:
+    """Create the ``window``-game table (:data:`TABLES`), record it and run its quality gates."""
+    table = TABLES[window]
     has_upcoming = table_exists(connection, "silver", "upcoming_games")
     spine = game_spine_sql()
     if not has_upcoming:
         spine = spine.split("UNION ALL")[0]
     with_injuries = has_upcoming and table_exists(connection, "silver", "injury_absences")
     build = TableBuild(
-        table=TABLE,
+        table=table,
         layer="gold",
         sources=SOURCES,
         depends_on=(
@@ -409,9 +439,14 @@ def build_lineup_metrics(connection: duckdb.DuckDBPyConnection) -> int:
         ),
         builder=BUILDER_COMMAND,
     )
-    rows = materialize_table(connection, build, lineup_metrics_sql(spine, with_injuries))
-    enforce_quality_rules(connection, TABLE, quality_rules(connection, spine))
+    rows = materialize_table(connection, build, lineup_metrics_sql(spine, with_injuries, window))
+    enforce_quality_rules(connection, table, quality_rules(connection, spine, window))
     return rows
+
+
+def build_lineup10_metrics(connection: duckdb.DuckDBPyConnection) -> int:
+    """:func:`build_lineup_metrics` for the 10-game table (a builder with only a connection)."""
+    return build_lineup_metrics(connection, window=10)
 
 
 PLAUSIBLE: Final[dict[str, tuple[float, float]]] = {
@@ -426,10 +461,13 @@ PLAUSIBLE: Final[dict[str, tuple[float, float]]] = {
 The highest lineup eFG% is 0.78: Brooklyn on 2022-12-10 rested 8 of its 9 rotation players."""
 
 
-def quality_rules(connection: duckdb.DuckDBPyConnection, spine: SqlText) -> list[QualityRule]:
-    """Two rows per game, plausible ranges, and a lineup for nearly every played team-game."""
+def quality_rules(
+    connection: duckdb.DuckDBPyConnection, spine: SqlText, window: int = WINDOW_GAMES
+) -> list[QualityRule]:
+    """Two rows per game and plausible ranges, for the ``window``-game table."""
+    table = TABLES[window]
     spine_games = fetch_count(connection, f"SELECT count(*) FROM ({spine})")
-    rows = count_rows(connection, TABLE)
+    rows = count_rows(connection, table)
     rules = [
         QualityRule(
             check_name="two_rows_per_game",
@@ -437,9 +475,10 @@ def quality_rules(connection: duckdb.DuckDBPyConnection, spine: SqlText) -> list
             detail=f"{rows} team rows for {spine_games} games",
         )
     ]
-    for column, (low, high) in PLAUSIBLE.items():
+    for name, (low, high) in PLAUSIBLE.items():
+        column = named_for_window(name, window)
         outside = fetch_count(
-            connection, f"SELECT count(*) FROM {TABLE} WHERE {column} NOT BETWEEN {low} AND {high}"
+            connection, f"SELECT count(*) FROM {table} WHERE {column} NOT BETWEEN {low} AND {high}"
         )
         rules.append(
             QualityRule(
@@ -452,11 +491,14 @@ def quality_rules(connection: duckdb.DuckDBPyConnection, spine: SqlText) -> list
 
 
 def main(argv: list[str] | None = None) -> int:
-    """Build ``gold.team_lineup_metrics``."""
-    argparse.ArgumentParser(description="Build gold.team_lineup_metrics").parse_args(argv)
+    """Build ``gold.team_lineup_metrics`` and ``gold.team_lineup10_metrics``."""
+    argparse.ArgumentParser(description="Build the gold.team_lineup*_metrics tables").parse_args(
+        argv
+    )
     with connect() as connection:
-        rows = build_lineup_metrics(connection)
-    print(f"{TABLE}: {rows:,} team-games")
+        for window in WINDOWS:
+            rows = build_lineup_metrics(connection, window)
+            print(f"{TABLES[window]}: {rows:,} team-games")
     return 0
 
 

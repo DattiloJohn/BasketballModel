@@ -487,6 +487,7 @@ TEAM_FEATURE_TABLES: Final[tuple[str, ...]] = (
     "gold.team_style",
     "gold.team_roster_detail",
     "gold.team_lineup_metrics",
+    "gold.team_lineup10_metrics",
 )
 """Team-grain gold tables (one row per team per game) whose numeric columns enter
 ``platinum.game_features`` as ``home_*``, ``away_*`` and ``*_diff``. ``gold.team_form`` is
@@ -734,6 +735,7 @@ WAREHOUSE_CONTRACTS: Final[tuple[TableContract, ...]] = (
     _contract("gold.team_style", "game_id, team_id"),
     _contract("gold.team_roster_detail", "game_id, team_id"),
     _contract("gold.team_lineup_metrics", "game_id, team_id"),
+    _contract("gold.team_lineup10_metrics", "game_id, team_id"),
     _contract("bronze.nba_team_advanced", "game_id, team_id"),
     _contract("bronze.nba_team_misc", "game_id, team_id"),
     _contract("bronze.nba_team_scoring", "game_id, team_id"),

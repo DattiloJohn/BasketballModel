@@ -49,6 +49,8 @@ on a module: §1 data flow and build order, §2 modules, §3 warehouse inventory
   `team_roster_detail` and `game_context`, tested by `src.modeling.model_experiments`; none was
   adopted. `gold.team_lineup_metrics` (family `lineup14`: the projected lineup's last-14-game PER,
   TS%, eFG%, USG%, WS/48, net rating, AST/TO, PIE and four factors) was added later; not adopted.
+  `gold.team_lineup10_metrics` is the same family over 10 games (variant family `lineup10`, kept
+  out of `FAMILY_COLUMNS`): `all columns lineup10` is no better than `all columns` (2026-11-01).
   The model on every column (135 inputs, `all columns` candidates) was not adopted either;
   `src.modeling.input_groups` measures which input groups help. New gold tables must pass
   `python -m src.analysis.truncation_check` (add the builder to its `BUILDERS`).

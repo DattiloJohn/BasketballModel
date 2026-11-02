@@ -46,8 +46,8 @@ def _role(index: int) -> dict[str, object]:
     return _player(index, ROLE, 24, 4, 10, 0, 1)
 
 
-def _build(games: int, players: list[dict[str, object]]) -> pd.DataFrame:
-    """A plays B every other day from 2024-11-01; A's lineup rows, indexed by game_id."""
+def _build(games: int, players: list[dict[str, object]], window: int = 14) -> pd.DataFrame:
+    """A plays B every other day from 2024-11-01; A's ``window``-game lineup rows by game_id."""
     connection = duckdb.connect()
     load_league(
         connection,
@@ -66,7 +66,7 @@ def _build(games: int, players: list[dict[str, object]]) -> pd.DataFrame:
     fgl.load_into(connection, "player", pd.DataFrame(players))
     connection.execute(fal.create_sql(fal.measure("player_advanced")))
     spine = warehouse.game_spine_sql().split("UNION ALL")[0]
-    frame = connection.execute(lm.lineup_metrics_sql(spine)).df()
+    frame = connection.execute(lm.lineup_metrics_sql(spine, window=window)).df()
     return frame[frame["team_id"] == A].set_index("game_id")
 
 
@@ -103,6 +103,23 @@ class TestProjectedLineup(unittest.TestCase):
         frame = _build(17, [*cold, *hot, _star(16)])
         self.assertAlmostEqual(_value(frame, 16, "lineup14_efg_pct"), 11 / 20)
         self.assertLess(_value(frame, 15, "lineup14_efg_pct"), 11 / 20)
+
+    def test_the_10_game_window_forgets_games_the_14_game_window_keeps(self) -> None:
+        cold = [_star(index, fgm=2) for index in range(6)]
+        hot = [_star(index, fgm=10) for index in range(6, 16)]
+        players = [*cold, *hot, _star(16)]
+        ten = _build(17, players, window=10)
+        fourteen = _build(17, players, window=14)
+        self.assertAlmostEqual(_value(ten, 16, "lineup10_efg_pct"), 11 / 20)  # the last 10 are hot
+        self.assertLess(_value(fourteen, 16, "lineup14_efg_pct"), 11 / 20)  # 4 cold games count
+
+    def test_columns_are_named_for_the_window(self) -> None:
+        players = [p for index in range(3) for p in (_star(index), _role(index))]
+        ten, fourteen = _build(3, players, window=10), _build(3, players)
+        self.assertEqual(list(ten.columns), [c.replace("14", "10") for c in fourteen.columns])
+        self.assertEqual(lm.TABLES[10], "gold.team_lineup10_metrics")
+        self.assertEqual(lm.named_for_window("lineup14_per", 14), "lineup14_per")
+        self.assertEqual(lm.named_for_window("team14_drb_pct", 10), "team10_drb_pct")
 
     def test_per_and_win_shares_need_a_previous_season(self) -> None:
         frame = _build(3, [p for index in range(3) for p in (_star(index), _role(index))])

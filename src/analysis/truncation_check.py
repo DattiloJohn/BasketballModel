@@ -55,6 +55,7 @@ BUILDERS: Final[dict[str, tuple[Builder, int]]] = {
     "gold.team_style": (team_style.build_team_style, 1),
     "gold.team_roster_detail": (roster_detail.build_roster_detail, 0),
     "gold.team_lineup_metrics": (lineup_metrics.build_lineup_metrics, 0),
+    "gold.team_lineup10_metrics": (lineup_metrics.build_lineup10_metrics, 0),
     "gold.game_context": (game_context.build_game_context, 1),
 }
 """Table -> (builder, days after the cutoff that must still match), in build order."""
