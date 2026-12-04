@@ -3,8 +3,10 @@
 Predicts **NBA home-team win probability** before tip-off (2011-12 onward, about 20,500 games),
 on BaseballModel's structure. Models are judged by **Brier score** under season-by-season
 walk-forward validation: chosen on 2012-2018, confirmed on 2019-2025. The adopted model
-(`win_model.ADOPTED_MODEL`, an Elo-anchored logistic regression with tonight's player
-availability) beats Elo alone in 7/7 seasons of each; `python -m src.modeling.predict` predicts
+(`win_model.ADOPTED_MODEL` = `all columns C=0.01`, an Elo-anchored logistic regression on all
+135 planned columns, adopted 2026-11-04 by the owner's decision although it misses the adoption
+rule on 2012-2018; the earlier `availability C=0.1` is `win_model.FAMILY_BASELINE`, the base of the
+feature-family experiments) beats Elo alone in 7/7 seasons of each; `python -m src.modeling.predict` predicts
 the upcoming games, with ESPN's injury report standing in for who appears (run
 `src.espn.fetch_injuries` and `src.espn.injury_report` before predicting).
 
@@ -41,6 +43,16 @@ on a module: §1 data flow and build order, §2 modules, §3 warehouse inventory
 - `dashboards/` builds the betting dashboard (`$PY -m dashboards.build_betting_roi_dashboard`): the
   NBA models' moneyline returns at the best line by hour before tip-off, BaseballModel's page; it
   needs the saved model search and the odds tables (README §2).
+- **Player props** (points, rebounds, assists, PRA): four notebooks, `src/notebooks/Props_Points.ipynb`,
+  `Props_Rebounds.ipynb`, `Props_Assists.ipynb` and `Props_PRA.ipynb`, generated from one template
+  (`$PY -m src.modeling.prop_notebooks`; edit the template, not the notebooks). Each models the
+  stat as a negative binomial (mean + dispersion; points and rebounds add a share of extra zeros,
+  `zero`) from `platinum.player_game_features`
+  (`gold.player_game_features`, `gold.team_allowed`, the moneyline model's team columns), judged by
+  CRPS under the same walk-forward protocol (`src.modeling.prop_model`, chosen on 2012-2018,
+  confirmed on 2019-2025). The closing prop lines (`platinum.player_prop_lines`,
+  `src.odds.odds_api_props_close`) are a benchmark and a backtest price, never an input. README
+  §2, §7 (results) and §8.
 - Gold builders compute played and upcoming games in one pass over the game spine
   (`warehouse.game_spine_sql`), so an upcoming game gets the features a played one did.
 - 2010-11 is Elo's burn-in: never trained on or scored.
@@ -78,6 +90,9 @@ on a module: §1 data flow and build order, §2 modules, §3 warehouse inventory
   order played.
 - Player availability uses one same-game fact, who appeared (known at tip-off), and only for
   rotation players; ratings and expected minutes come from earlier appearances only.
+- Player prop features come from the player's earlier appearances only (an ASOF join before the
+  game's date); the box-score labels are read inside `platinum.player_training_set` and are never
+  in `meta.player_feature_columns`; prop prices are benchmarks and never inputs.
 - `meta.feature_columns` is an allowlist built from provenance. Call
   `feature_sets.require_pre_game_features` (via `build_feature_set`) before training.
 - Walk-forward trains on earlier seasons only. Choices are made on 2012-2018 (Elo's settings on
@@ -118,3 +133,6 @@ $PY -m ruff check src tests dashboards && $PY -m ruff format --check src tests d
   entries in §3 and §8. Do not create separate per-file docs.
 - Every new table gets a `TableBuild` (recorded with `record_build`) and a contract in
   `WAREHOUSE_CONTRACTS`; `--validate` reports any table without one.
+- Decorate a table builder with `warehouse_meta.atomic_build`: it runs in one transaction, so a
+  failed quality gate rolls the table back to the last good build. A frame is written with
+  `materialize_frame`.

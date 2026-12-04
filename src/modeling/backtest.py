@@ -88,29 +88,43 @@ class BacktestResultRow(BaseModel):
 # Predictions and odds
 # ---------------------------------------------------------------------------
 LINEUP_COMPARISON: Final[str] = "availability+lineup14 C=0.01"
-"""The lineup14 family's best candidate, backtested next to the adopted model for comparison
-(README §7: not adopted, so it is description, never a choice)."""
+"""The lineup14 family's best candidate on the availability inputs, backtested next to the adopted
+model for comparison (README §7: not adopted, so it is description, never a choice)."""
+PREVIOUS_COMPARISON: Final[str] = win_model.FAMILY_BASELINE
+"""The model adopted before the all-columns model (``availability C=0.1``), backtested and logged
+next to the adopted model for comparison."""
 ALL_COLUMNS_COMPARISON: Final[str] = "all columns C=0.01"
 """The all-columns model's candidate chosen on 2012-2018 (every column in the research plan),
-backtested for comparison: not adopted (it is worse than the adopted model on 2012-2018)."""
+the adopted model's candidate (``C=0.01``; README §7)."""
+ALL_COLUMNS_LINEUP10_COMPARISON: Final[str] = "all columns lineup10 C=0.01"
+"""The all-columns model with the lineup inputs over 10 games instead of 14 (best C as for 14),
+backtested for comparison: no better than the 14-game model (README §7)."""
+RAPM_COMPARISON: Final[str] = "availability+rapm C=0.01"
+"""The previous model with the rotation's stint RAPM (family ``rapm``), backtested for comparison:
+meets the rule against it on both season sets, not adopted (README §7, 2026-12-04)."""
+ALL_COLUMNS_RAPM_COMPARISON: Final[str] = "all columns+rapm C=0.01"
+"""The adopted model with the two RAPM columns, backtested for comparison: better on 2012-2018,
+not confirmed on 2019-2025; not adopted (README §7, 2026-12-04)."""
 
 
 def out_of_sample_predictions(
     connection: duckdb.DuckDBPyConnection,
     seasons: Sequence[int] = ODDS_SEASONS,
     candidate: str = win_model.ADOPTED_MODEL,
+    use_cache: bool = False,
 ) -> pd.DataFrame:
     """A registered candidate's probability for every game of ``seasons``.
 
-    ``candidate`` defaults to the adopted model. Each season is predicted by a model fit on earlier seasons only.
+    ``candidate`` defaults to the adopted model. Each season is predicted by a model fit on
+    earlier seasons only. ``use_cache`` reuses a saved run (:func:`win_model.predictions_for`).
 
     Returns:
         Columns ``game_id, game_date, season, home_win, p_home``.
     """
     frame = win_model.load_training_frame(connection)
-    allowed = win_model._allowed(connection)
+    allowed = win_model.allowed_columns_of(connection)
     chosen = win_model.candidate(candidate)
-    predictions = win_model.predictions_for(chosen, frame, allowed, seasons)
+    predictions = win_model.predictions_for(chosen, frame, allowed, seasons, use_cache)
     return predictions.rename(columns={"probability": "p_home", "label": "home_win"})[
         ["game_id", "game_date", "season", "home_win", "p_home"]
     ]
@@ -422,6 +436,7 @@ def load_bettable(
     connection: duckdb.DuckDBPyConnection,
     seasons: Sequence[int] = ODDS_SEASONS,
     predictions: pd.DataFrame | None = None,
+    use_cache: bool = False,
 ) -> dict[int, pd.DataFrame]:
     """Each season's bettable games, predicted out of sample.
 
@@ -429,7 +444,7 @@ def load_bettable(
     e.g. :func:`search_winner_predictions`.
     """
     if predictions is None:
-        predictions = out_of_sample_predictions(connection, seasons)
+        predictions = out_of_sample_predictions(connection, seasons, use_cache=use_cache)
     games = bettable_games(predictions, load_game_odds(connection))
     return {
         int(season): games[games["season"] == season].reset_index(drop=True)
@@ -473,7 +488,9 @@ def main(argv: list[str] | None = None) -> int:
     if arguments.candidate:
         print(f"model: {arguments.candidate}")
         with connect(read_only=True) as connection:
-            predictions = out_of_sample_predictions(connection, candidate=arguments.candidate)
+            predictions = out_of_sample_predictions(
+                connection, candidate=arguments.candidate, use_cache=True
+            )
     elif arguments.search_winner:
         inputs = model_search.load_search_inputs()
         result = model_search.load_search(inputs.features, inputs.labels)
@@ -481,7 +498,7 @@ def main(argv: list[str] | None = None) -> int:
         with connect(read_only=True) as connection:
             predictions = search_winner_predictions(connection, result)
     with connect(read_only=True) as connection:
-        bettable = load_bettable(connection, predictions=predictions)
+        bettable = load_bettable(connection, predictions=predictions, use_cache=True)
     print_report(bettable, BacktestSettings())
     return 0
 

@@ -45,7 +45,7 @@ from src.core.sql_helpers import table_exists
 from src.espn.fetch_injuries import TABLE as BRONZE_TABLE
 from src.espn.fetch_injuries import WEEKDAYS
 from src.warehouse.warehouse import connect
-from src.warehouse.warehouse_meta import TableBuild, materialize_table
+from src.warehouse.warehouse_meta import TableBuild, atomic_build, materialize_table
 
 logger = get_logger(__name__)
 
@@ -218,6 +218,7 @@ def latest_report(connection: duckdb.DuckDBPyConnection) -> pd.DataFrame:
     return report
 
 
+@atomic_build
 def build_injury_tables(connection: duckdb.DuckDBPyConnection) -> tuple[int, int]:
     """Write :data:`REPORT_TABLE` and :data:`ABSENCES_TABLE`; returns their row counts."""
     teams = {str(name): int(team_id) for name, team_id in connection.execute(TEAMS_SQL).fetchall()}

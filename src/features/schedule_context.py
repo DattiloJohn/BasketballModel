@@ -55,8 +55,9 @@ from src.warehouse.warehouse import (
 from src.warehouse.warehouse_meta import (
     QualityRule,
     TableBuild,
+    atomic_build,
     enforce_quality_rules,
-    materialize_table,
+    materialize_frame,
 )
 
 logger = get_logger(__name__)
@@ -285,6 +286,7 @@ def team_schedule_frame(games: pd.DataFrame) -> pd.DataFrame:
     return pd.concat([keys, features[list(COLUMNS)]], axis=1)
 
 
+@atomic_build
 def build_team_schedule(connection: duckdb.DuckDBPyConnection) -> int:
     """Create ``gold.team_schedule``, record it and run its quality gates."""
     games = load_games(connection)
@@ -301,11 +303,7 @@ def build_team_schedule(connection: duckdb.DuckDBPyConnection) -> int:
         ),
         builder=BUILDER_COMMAND,
     )
-    connection.register("_team_schedule", frame)
-    try:
-        rows = materialize_table(connection, build, "SELECT * FROM _team_schedule")
-    finally:
-        connection.unregister("_team_schedule")
+    rows = materialize_frame(connection, build, frame)
     enforce_quality_rules(connection, TABLE, quality_rules(frame, len(games)))
     return rows
 

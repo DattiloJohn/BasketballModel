@@ -54,6 +54,7 @@ from src.warehouse.warehouse import connect, game_spine_sql
 from src.warehouse.warehouse_meta import (
     QualityRule,
     TableBuild,
+    atomic_build,
     enforce_quality_rules,
     materialize_table,
 )
@@ -207,6 +208,7 @@ def team_availability_sql(spine: SqlText, with_injuries: bool = False) -> SqlTex
     """
 
 
+@atomic_build
 def build_team_availability(connection: duckdb.DuckDBPyConnection) -> int:
     """Create ``gold.team_availability``, record it and run its quality gates."""
     has_upcoming = fetch_count(

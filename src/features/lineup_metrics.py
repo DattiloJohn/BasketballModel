@@ -69,6 +69,7 @@ from src.warehouse.warehouse import connect, game_spine_sql
 from src.warehouse.warehouse_meta import (
     QualityRule,
     TableBuild,
+    atomic_build,
     enforce_quality_rules,
     materialize_table,
 )
@@ -417,6 +418,7 @@ def _lineup_metrics_sql(spine: SqlText, with_injuries: bool, window: int) -> Sql
     """
 
 
+@atomic_build
 def build_lineup_metrics(connection: duckdb.DuckDBPyConnection, window: int = WINDOW_GAMES) -> int:
     """Create the ``window``-game table (:data:`TABLES`), record it and run its quality gates."""
     table = TABLES[window]

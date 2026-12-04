@@ -4,7 +4,9 @@ stats.nba.com's ``leaguegamelog`` endpoint returns a whole season in one respons
 team per game (``PlayerOrTeam=T``) or one row per player per game (``PlayerOrTeam=P``), each with
 the box-score line. This pulls the regular season, the play-in and the playoffs for the requested
 seasons. Loading is idempotent: rows whose key is already stored are skipped, so re-running a
-season in progress adds only its new games.
+season in progress adds only its new games. A game fetched while it was being played is listed
+with the box score so far and no result (``wl``); its rows are replaced once a fetch has the
+result.
 
     python -m src.nba.fetch_game_logs --seasons 2015 2016 2017
     python -m src.nba.fetch_game_logs --seasons 2026 --kinds team
@@ -345,6 +347,34 @@ def insert_new_rows_sql(kind: LogKind, staged: str) -> SqlText:
     """
 
 
+def unfinished_games_sql(kind: LogKind, staged: str) -> SqlText:
+    """The games stored without a result that the registered frame ``staged`` has a result for.
+
+    A log fetched while a game is being played lists it with the box score so far and no ``wl``;
+    the game's stored rows are replaced once a fetch has the final box score.
+    """
+    return f"""
+        SELECT DISTINCT game_id FROM {TABLES[kind]} WHERE wl IS NULL
+        INTERSECT
+        SELECT DISTINCT CAST(game_id AS VARCHAR) FROM {staged} WHERE wl IS NOT NULL
+    """
+
+
+def delete_unfinished_games(
+    connection: duckdb.DuckDBPyConnection, kind: LogKind, staged: str
+) -> list[str]:
+    """Delete every stored row of :func:`unfinished_games_sql`'s games; return their ids."""
+    games = sorted(
+        row[0] for row in connection.execute(unfinished_games_sql(kind, staged)).fetchall()
+    )
+    if games:
+        connection.execute(
+            f"DELETE FROM {TABLES[kind]} WHERE game_id IN ({', '.join('?' for _ in games)})", games
+        )
+        logger.info("  %s: replacing %d games stored mid-game: %s", kind, len(games), games)
+    return games
+
+
 def load_into(
     connection: duckdb.DuckDBPyConnection,
     kind: LogKind,
@@ -352,11 +382,12 @@ def load_into(
     replace: bool = False,
     fetched_at: datetime | None = None,
 ) -> int:
-    """Insert fetched rows into the kind's bronze table and return the rows inserted.
+    """Insert fetched rows into the kind's bronze table and return the rows written.
 
-    Idempotent: rows whose key is already stored are skipped. New rows are stamped with
-    ``fetched_at`` (now, in UTC, by default). The build is recorded only when rows were written,
-    so a no-op run leaves downstream tables fresh.
+    Idempotent: rows whose key is already stored are skipped, except a game stored without a
+    result (fetched while it was being played), whose rows are replaced once the fetch has its
+    result. New rows are stamped with ``fetched_at`` (now, in UTC, by default). The build is
+    recorded only when rows were written, so a no-op run leaves downstream tables fresh.
     """
     table = TABLES[kind]
     connection.execute("CREATE SCHEMA IF NOT EXISTS bronze")
@@ -364,10 +395,11 @@ def load_into(
         connection.execute(f"DROP TABLE IF EXISTS {table}")
     connection.execute(create_table_sql(kind))
     add_fetched_at(connection, table)
-    rows_before = count_rows(connection, table)
     fetched = fetched.assign(**{FETCHED_AT: fetched_at or utc_now()})
     connection.register("_nba_fetched", fetched)
     try:
+        delete_unfinished_games(connection, kind, "_nba_fetched")
+        rows_before = count_rows(connection, table)
         connection.execute(insert_new_rows_sql(kind, "_nba_fetched"))
     finally:
         connection.unregister("_nba_fetched")

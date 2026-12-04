@@ -225,5 +225,8 @@ __marimo__/
 data/raw/
 data/models/
 
+# CatBoost's training logs (written to the working directory)
+catboost_info/
+
 # macOS Finder metadata
 .DS_Store

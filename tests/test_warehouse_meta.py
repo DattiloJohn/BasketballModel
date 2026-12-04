@@ -16,6 +16,7 @@ from src.warehouse.warehouse_meta import (
     QualityRule,
     TableBuild,
     adopt_existing_table,
+    atomic_build,
     enforce_quality_rules,
     freshness_report,
     materialize_table,
@@ -196,6 +197,50 @@ class TestQualityRules(unittest.TestCase):
             connection, "gold.example", [range_rule("mean_plus", 100.0, 95.0, 105.0)]
         )
         connection.close()
+
+
+class TestAtomicBuild(unittest.TestCase):
+    def setUp(self) -> None:
+        self.connection = duckdb.connect()
+        self.connection.execute("CREATE SCHEMA gold")
+        self.connection.execute("CREATE TABLE gold.t AS SELECT 1 AS x")
+
+    @staticmethod
+    @atomic_build
+    def _rebuild(connection: duckdb.DuckDBPyConnection, passed: bool) -> int:
+        connection.execute("CREATE OR REPLACE TABLE gold.t AS SELECT 2 AS x")
+        rule = QualityRule(check_name="gate", passed=passed, detail="x is 2")
+        enforce_quality_rules(connection, "gold.t", [rule])
+        return 1
+
+    def _x(self) -> object:
+        row = self.connection.execute("SELECT x FROM gold.t").fetchone()
+        return row[0] if row else None
+
+    def test_a_passing_build_replaces_the_table(self) -> None:
+        self.assertEqual(self._rebuild(self.connection, True), 1)
+        self.assertEqual(self._x(), 2)
+
+    def test_a_failed_gate_keeps_the_last_good_table_and_records_the_failure(self) -> None:
+        with self.assertRaises(DataQualityError):
+            self._rebuild(self.connection, False)
+        self.assertEqual(self._x(), 1)
+        failed = self.connection.execute(
+            "SELECT table_name, check_name FROM meta.dq_results WHERE NOT passed"
+        ).fetchall()
+        self.assertEqual(failed, [("gold.t", "gate")])
+
+    def test_a_nested_build_joins_the_outer_transaction(self) -> None:
+        @atomic_build
+        def outer(connection: duckdb.DuckDBPyConnection) -> None:
+            self._rebuild(connection, True)
+            raise RuntimeError("later step failed")
+
+        with self.assertRaises(RuntimeError):
+            outer(self.connection)
+        self.assertEqual(self._x(), 1)
+        self._rebuild(self.connection, True)  # the connection is usable again
+        self.assertEqual(self._x(), 2)
 
 
 if __name__ == "__main__":

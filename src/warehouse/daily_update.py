@@ -21,20 +21,28 @@ from src.core.config import get_logger
 from src.espn import fetch_injuries, injury_report
 from src.features import (
     game_context,
+    league_trends,
     lineup_metrics,
     player_availability,
+    player_bayes,
+    player_extra,
+    player_game_features,
+    position_allowed,
     roster_detail,
     schedule_context,
     standings,
     strength_variants,
+    team_allowed,
+    team_bayes,
     team_form,
+    team_rapm,
     team_strength,
     team_style,
 )
 from src.modeling.win_model import CURRENT_SEASON
 from src.nba import fetch_advanced_logs, fetch_game_logs, fetch_schedule
-from src.odds import odds_api_close, odds_api_match
-from src.warehouse import warehouse
+from src.odds import odds_api_close, odds_api_match, odds_api_props_close, odds_api_props_players
+from src.warehouse import player_platinum, warehouse
 
 logger = get_logger(__name__)
 
@@ -92,6 +100,7 @@ def steps(season: int) -> tuple[Step, ...]:
         ),
         Step("silver", warehouse.main, ("--layers", "silver")),
         Step("team_strength", team_strength.main),
+        Step("game_kalman", team_bayes.main),
         Step("team_form", team_form.main),
         Step("fetch injuries", fetch_injuries.main, fetches=True, writes=(fetch_injuries.TABLE,)),
         Step("injury report", injury_report.main),
@@ -102,10 +111,20 @@ def steps(season: int) -> tuple[Step, ...]:
         Step("team_style", team_style.main),
         Step("team_roster_detail", roster_detail.main),
         Step("team_lineup_metrics", lineup_metrics.main),
+        Step("team_rapm", team_rapm.main),
         Step("game_context", game_context.main),
+        Step("league_trends", league_trends.main),
+        Step("team_allowed", team_allowed.main),
+        Step("player_game_features", player_game_features.main),
+        Step("position_allowed", position_allowed.main),
+        Step("player_bayes", player_bayes.main),
+        Step("player_extra", player_extra.main),
         Step("platinum", warehouse.main, ("--layers", "platinum")),
+        Step("player platinum", player_platinum.main),
         Step("odds match", odds_api_match.main),
         Step("odds close", odds_api_close.main),
+        Step("prop players", odds_api_props_players.main),
+        Step("prop close", odds_api_props_close.main),
         Step("check", warehouse.main, ("--check",)),
     )
 
@@ -134,6 +153,9 @@ def run_daily_update(
             code = step.main(list(step.arguments))
         except SystemExit as error:  # argparse and some CLIs exit instead of returning
             code = int(error.code) if isinstance(error.code, int) else 1
+        except Exception:  # a failed gate, a locked warehouse, a bad response: stop here
+            logger.exception("%s raised", step.name)
+            code = 1
         failed = code != 0
         logger.info("%s: exit %s", step.name, code)
         results.append(

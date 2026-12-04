@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import inspect
 import json
 import tempfile
 import unittest
@@ -267,6 +268,20 @@ class TestClose(unittest.TestCase):
         self.connection.execute("CREATE SCHEMA IF NOT EXISTS platinum")
         with self.assertRaisesRegex(Exception, "1/2 played games have a close"):
             close.build_closes(self.connection)
+        # the failed gate rolled the build back (atomic_build) and still recorded its outcome
+        self.assertEqual(
+            query_int(
+                self.connection,
+                "SELECT count(*) FROM information_schema.tables WHERE table_name = 'game_odds'",
+            ),
+            0,
+        )
+        self.assertGreater(
+            query_int(self.connection, "SELECT count(*) FROM meta.dq_results WHERE NOT passed"), 0
+        )
+        # outside the transaction the table can be read as it was built
+        with self.assertRaisesRegex(Exception, "1/2 played games have a close"):
+            inspect.unwrap(close.build_closes)(self.connection)
         self.assertEqual(query_int(self.connection, "SELECT count(*) FROM platinum.game_odds"), 2)
         self.assertIs(
             query_value(
@@ -275,6 +290,47 @@ class TestClose(unittest.TestCase):
             ),
             False,
         )
+
+    def test_platinum_leaves_out_games_before_the_first_covered_day(self) -> None:
+        # the covered season began before the odds did (the 2019-20 bubble): 'old' has no close
+        # and is not counted as a missing one
+        self.connection.execute("""
+            CREATE TABLE silver.games AS SELECT * FROM (VALUES
+                ('0021900001', DATE '2019-10-22', 2024, 'Regular Season', 'BOS', 'NYK',
+                 1610612738, 1610612752),
+                ('0022400001', DATE '2024-11-01', 2024, 'Regular Season', 'BOS', 'NYK',
+                 1610612738, 1610612752))
+                AS t(game_id, game_date, season, season_type, home_team, away_team,
+                     home_team_id, away_team_id)
+        """)
+        self.connection.execute("CREATE SCHEMA IF NOT EXISTS gold")
+        self.connection.execute("CREATE SCHEMA IF NOT EXISTS platinum")
+        counts = close.build_closes(self.connection)
+        self.assertEqual(counts[close.GAME_ODDS_TABLE], 1)
+        self.assertEqual(
+            query_int(self.connection, "SELECT count(*) FROM platinum.game_odds WHERE has_close"), 1
+        )
+
+    def test_platinum_leaves_out_games_after_the_last_pulled_snapshot(self) -> None:
+        # the pull stopped at 2024-11-02 00:55 UTC: 'later' tips off after it, so it has no close
+        # yet and is not counted as a missing one
+        self.connection.execute("""
+            INSERT INTO bronze.nba_schedule VALUES ('0022400009', 2024,
+                TIMESTAMPTZ '2024-11-03 00:00:00+00', 1610612752, 1610612738)
+        """)
+        self.connection.execute("""
+            CREATE TABLE silver.games AS SELECT * FROM (VALUES
+                ('0022400001', DATE '2024-11-01', 2024, 'Regular Season', 'BOS', 'NYK',
+                 1610612738, 1610612752),
+                ('0022400009', DATE '2024-11-02', 2024, 'Regular Season', 'NYK', 'BOS',
+                 1610612752, 1610612738))
+                AS t(game_id, game_date, season, season_type, home_team, away_team,
+                     home_team_id, away_team_id)
+        """)
+        self.connection.execute("CREATE SCHEMA IF NOT EXISTS gold")
+        self.connection.execute("CREATE SCHEMA IF NOT EXISTS platinum")
+        counts = close.build_closes(self.connection)
+        self.assertEqual(counts[close.GAME_ODDS_TABLE], 1)
 
 
 if __name__ == "__main__":

@@ -57,7 +57,9 @@ from src.warehouse.warehouse import connect
 from src.warehouse.warehouse_meta import (
     QualityRule,
     TableBuild,
+    atomic_build,
     enforce_quality_rules,
+    materialize_frame,
     materialize_table,
 )
 
@@ -107,7 +109,7 @@ BOOK_BUILD: Final[TableBuild] = _build(
 )
 GOLD_BUILD: Final[TableBuild] = _build(GOLD_TABLE, "gold", (BOOK_TABLE,))
 GAME_ODDS_BUILD: Final[TableBuild] = _build(
-    GAME_ODDS_TABLE, "platinum", (GOLD_TABLE, "silver.games")
+    GAME_ODDS_TABLE, "platinum", (GOLD_TABLE, PRICES_TABLE, "silver.games", "bronze.nba_schedule")
 )
 
 
@@ -393,6 +395,10 @@ BOOK_COLUMNS: Final[tuple[str, ...]] = (
 GAME_ODDS_SQL: Final[str] = f"""
     WITH covered AS (
         SELECT DISTINCT s.season FROM {GOLD_TABLE} c JOIN bronze.nba_schedule s USING (game_id)
+    ), first_day AS (
+        SELECT min(g.game_date) AS day FROM {GOLD_TABLE} c JOIN silver.games g USING (game_id)
+    ), last_pull AS (
+        SELECT max(snapshot_ts) AS ts FROM {PRICES_TABLE}
     )
     SELECT g.game_id, g.game_date, g.season, g.season_type, g.home_team, g.away_team,
            c.game_id IS NOT NULL                    AS has_close,
@@ -407,10 +413,19 @@ GAME_ODDS_SQL: Final[str] = f"""
            c.close_ts, c.lead_minutes               AS close_lead_minutes
     FROM silver.games g
     LEFT JOIN {GOLD_TABLE} c USING (game_id)
+    LEFT JOIN bronze.nba_schedule s USING (game_id)
     WHERE g.season IN (SELECT season FROM covered)
+      AND g.game_date >= (SELECT day FROM first_day)
+      AND (s.tipoff_utc IS NULL OR epoch(s.tipoff_utc) <= (SELECT epoch(ts) FROM last_pull))
     ORDER BY g.game_date, g.game_id
 """
-"""Every played (counted) game of the seasons the odds cover, with its consensus close or empty."""
+"""Every played (counted) game of the seasons the odds cover, from the first day with a close,
+with its consensus close or empty. The first covered season may start before the odds do (the
+2019-20 season, whose bubble is the only part with history), so its earlier games are left out
+rather than counted as missing closes. Likewise a game that tips off after the last pulled
+snapshot cannot have a close yet (the pull is run by hand), so it is left out until the pull
+reaches it. The schedule's ``tipoff_utc`` is a naive UTC timestamp, so the comparison is
+in epoch seconds (UTC for a naive timestamp)."""
 
 
 def quality_rules(connection: duckdb.DuckDBPyConnection) -> list[QualityRule]:
@@ -455,18 +470,13 @@ def quality_rules(connection: duckdb.DuckDBPyConnection) -> list[QualityRule]:
     ]
 
 
+@atomic_build
 def build_closes(connection: duckdb.DuckDBPyConnection) -> dict[str, int]:
     """Write the three tables and run the gates; returns their row counts."""
     closes = build_book_closes(connection)
     games = consensus(closes)
-    connection.register("_book_closes", closes[list(BOOK_COLUMNS)])
-    connection.register("_game_closes", games)
-    try:
-        books = materialize_table(connection, BOOK_BUILD, "SELECT * FROM _book_closes")
-        gold = materialize_table(connection, GOLD_BUILD, "SELECT * FROM _game_closes")
-    finally:
-        connection.unregister("_book_closes")
-        connection.unregister("_game_closes")
+    books = materialize_frame(connection, BOOK_BUILD, closes[list(BOOK_COLUMNS)])
+    gold = materialize_frame(connection, GOLD_BUILD, games)
     platinum = materialize_table(connection, GAME_ODDS_BUILD, GAME_ODDS_SQL)
     enforce_quality_rules(connection, GAME_ODDS_TABLE, quality_rules(connection))
     return {BOOK_TABLE: books, GOLD_TABLE: gold, GAME_ODDS_TABLE: platinum}

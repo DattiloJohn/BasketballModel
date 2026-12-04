@@ -27,11 +27,12 @@ from __future__ import annotations
 import argparse
 import sys
 from datetime import date
-from typing import Any, Final
+from typing import Any, Final, NamedTuple, cast
 
 import duckdb
 import numpy as np
 import pandas as pd
+from numpy.typing import NDArray
 
 from src.core.arenas import TEAM_GROUPS
 from src.core.config import get_logger
@@ -42,8 +43,9 @@ from src.warehouse.warehouse import connect, load_game_spine
 from src.warehouse.warehouse_meta import (
     QualityRule,
     TableBuild,
+    atomic_build,
     enforce_quality_rules,
-    materialize_table,
+    materialize_frame,
 )
 
 logger = get_logger(__name__)
@@ -64,57 +66,130 @@ COLUMNS: Final[tuple[str, ...]] = (
 )  # fmt: skip
 
 
+TEAM_IDS: Final[tuple[int, ...]] = tuple(TEAM_GROUPS)
+TEAM_INDEX: Final[dict[int, int]] = {team: position for position, team in enumerate(TEAM_IDS)}
+CONFERENCES: Final[NDArray[np.str_]] = np.array([TEAM_GROUPS[team].conference for team in TEAM_IDS])
+CONFERENCE_NAMES: Final[tuple[str, ...]] = tuple(dict.fromkeys(CONFERENCES.tolist()))
+
+
 def postseason_spots(season: int) -> int:
     """Conference teams that reach the postseason: 10 with the play-in, 8 before it."""
     return 10 if season >= FIRST_PLAY_IN_SEASON else 8
 
 
+class Table(NamedTuple):
+    """The league table as arrays, one entry per team (the standings' working form)."""
+
+    conference: NDArray[np.str_]
+    wins: NDArray[np.float64]
+    losses: NDArray[np.float64]
+    games: NDArray[np.float64]
+    pct: NDArray[np.float64]
+    conference_rank: NDArray[np.float64]
+    remaining: NDArray[np.float64]
+
+
+def table_from_counts(wins: NDArray[np.float64], games: NDArray[np.float64], season: int) -> Table:
+    """The table from each team's wins and games played, in :data:`TEAM_IDS` order."""
+    pct = np.where(games > 0, wins / np.clip(games, 1, None), 0.5)
+    rank = np.empty(len(pct))
+    for conference in CONFERENCE_NAMES:
+        members = conference == CONFERENCES
+        # a tied team takes the better rank: one more than the teams strictly ahead of it
+        rank[members] = (pct[members][None, :] > pct[members][:, None]).sum(axis=1) + 1.0
+    remaining = np.clip(SEASON_GAMES.get(season, REGULAR_SEASON_GAMES) - games, 0, None)
+    return Table(CONFERENCES, wins, games - wins, games, pct, rank, remaining)
+
+
 def table_on(results: pd.DataFrame, season: int) -> pd.DataFrame:
     """The standings from ``results`` (one row per team-game won or lost): wins, losses, rank."""
-    teams = pd.DataFrame({"team_id": list(TEAM_GROUPS)})
-    record = results.groupby("team_id")["won"].agg(wins="sum", games="size").reset_index()
-    table = teams.merge(record, on="team_id", how="left").fillna({"wins": 0, "games": 0})
-    table["losses"] = table["games"] - table["wins"]
-    table["conference"] = table["team_id"].map(lambda team: TEAM_GROUPS[team].conference)
-    table["pct"] = np.where(table["games"] > 0, table["wins"] / table["games"].clip(lower=1), 0.5)
-    table["conference_rank"] = table.groupby("conference")["pct"].rank(
-        ascending=False, method="min"
+    wins, games = np.zeros(len(TEAM_IDS)), np.zeros(len(TEAM_IDS))
+    record = results.groupby("team_id")["won"].agg(wins="sum", games="size")
+    for team, row in record.iterrows():
+        if team in TEAM_INDEX:
+            wins[TEAM_INDEX[team]], games[TEAM_INDEX[team]] = row["wins"], row["games"]
+    table = table_from_counts(wins, games, season)
+    return pd.DataFrame({"team_id": list(TEAM_IDS), **table._asdict()})
+
+
+def _table_of(frame: pd.DataFrame) -> Table:
+    return Table(
+        *(
+            frame[field].to_numpy(dtype=str if field == "conference" else float)
+            for field in Table._fields
+        )
     )
-    table["remaining"] = (SEASON_GAMES.get(season, REGULAR_SEASON_GAMES) - table["games"]).clip(
-        lower=0
-    )
-    return table
 
 
 def team_values(table: pd.DataFrame, team: int, season: int, day: date) -> dict[str, float]:
-    """One team's standings columns from the conference table."""
-    row = table.loc[table["team_id"] == team].iloc[0]
-    conference = table[(table["conference"] == row["conference"]) & (table["team_id"] != team)]
-    ordered = table[table["conference"] == row["conference"]].sort_values("pct", ascending=False)
-    sixth = ordered.iloc[DIRECT_PLAYOFF_SEEDS - 1]
-    tenth = ordered.iloc[9]
-    games_back = ((sixth["wins"] - row["wins"]) + (row["losses"] - sixth["losses"])) / 2
-    back_of_tenth = ((tenth["wins"] - row["wins"]) + (row["losses"] - tenth["losses"])) / 2
-    best_possible = row["wins"] + row["remaining"]
-    league_rank = (table["pct"] < row["pct"]).sum() + 1  # 1 = worst record
-    rank = float(row["conference_rank"])
+    """One team's standings columns from the conference table (:func:`table_on`)."""
+    position = int(np.flatnonzero(table["team_id"].to_numpy() == team)[0])
+    return table_values(_table_of(table), position, season, day)
+
+
+def table_values(table: Table, position: int, season: int, day: date) -> dict[str, float]:
+    """The standings columns of the team at ``position`` of ``table``."""
+    wins, losses = table.wins[position], table.losses[position]
+    members = np.flatnonzero(table.conference == table.conference[position])
+    others = members[members != position]
+    # best record first; tied teams stay in table order (the table's ties are not broken)
+    ordered = members[np.argsort(-table.pct[members], kind="stable")]
+    sixth, tenth = ordered[DIRECT_PLAYOFF_SEEDS - 1], ordered[9]
+    games_back = ((table.wins[sixth] - wins) + (losses - table.losses[sixth])) / 2
+    back_of_tenth = ((table.wins[tenth] - wins) + (losses - table.losses[tenth])) / 2
+    best_possible = wins + table.remaining[position]
+    league_rank = int((table.pct < table.pct[position]).sum()) + 1  # 1 = worst record
+    rank = float(table.conference_rank[position])
+    can_reach = int(((table.wins[others] + table.remaining[others]) >= wins).sum())
     return {
         "conference_rank": rank,
         "games_back_playoffs": float(games_back),
-        "games_remaining": float(row["remaining"]),
-        "clinched": float(
-            ((conference["wins"] + conference["remaining"]) >= row["wins"]).sum()
-            < DIRECT_PLAYOFF_SEEDS
-        )
-        if row["games"]
-        else 0.0,
-        "eliminated": float((conference["wins"] > best_possible).sum() >= postseason_spots(season)),
+        "games_remaining": float(table.remaining[position]),
+        "clinched": float(can_reach < DIRECT_PLAYOFF_SEEDS) if table.games[position] else 0.0,
+        "eliminated": float(
+            int((table.wins[others] > best_possible).sum()) >= postseason_spots(season)
+        ),
         "tank_mode": float(day >= date(season + 1, 2, 1) and league_rank <= TANK_TEAMS),
         "play_in_race": float(
             season >= FIRST_PLAY_IN_SEASON
             and (7 <= rank <= 10 or (rank > 10 and back_of_tenth <= PLAY_IN_MARGIN_GAMES))
         ),
     }
+
+
+def _season_rows(games: pd.DataFrame, results: pd.DataFrame, season: int) -> list[dict[str, Any]]:
+    """One season's rows: the table is carried forward a day at a time, never rebuilt."""
+    results = results.sort_values("game_date", kind="stable")
+    result_days = results["game_date"].tolist()
+    result_teams = [TEAM_INDEX.get(int(team)) for team in results["team_id"]]
+    result_wins = results["won"].astype(bool).tolist()
+    wins, played = np.zeros(len(TEAM_IDS)), np.zeros(len(TEAM_IDS))
+    cursor = 0
+    rows: list[dict[str, Any]] = []
+    for key, on_day in games.groupby("game_date"):
+        day = cast(date, key)
+        while cursor < len(result_days) and result_days[cursor] < day:
+            team = result_teams[cursor]
+            if team is not None:
+                played[team] += 1
+                wins[team] += result_wins[cursor]
+            cursor += 1
+        table = table_from_counts(wins.copy(), played.copy(), season)
+        for game in records(on_day):
+            for team_id in (int(game["home_team_id"]), int(game["away_team_id"])):
+                values = table_values(table, TEAM_INDEX[team_id], season, day)
+                if game["season_type"] != "Regular Season":
+                    values["games_remaining"] = 0.0
+                rows.append(
+                    {
+                        "game_id": game["game_id"],
+                        "team_id": team_id,
+                        "game_date": day,
+                        "season": season,
+                        **values,
+                    }
+                )
+    return rows
 
 
 def standings_frame(spine: pd.DataFrame) -> pd.DataFrame:
@@ -132,28 +207,16 @@ def standings_frame(spine: pd.DataFrame) -> pd.DataFrame:
         ]
     )[["season", "game_date", "team_id", "won"]]
     rows: list[dict[str, Any]] = []
-    for (season, day), games in spine.groupby(["season", "game_date"]):
-        season, day = int(season), day
-        table = table_on(
-            results[(results["season"] == season) & (results["game_date"] < day)], season
+    for season in sorted(int(season) for season in spine["season"].unique()):
+        rows.extend(
+            _season_rows(
+                spine[spine["season"] == season], results[results["season"] == season], season
+            )
         )
-        for game in records(games):
-            for team in (int(game["home_team_id"]), int(game["away_team_id"])):
-                values = team_values(table, team, season, day)
-                if game["season_type"] != "Regular Season":
-                    values["games_remaining"] = 0.0
-                rows.append(
-                    {
-                        "game_id": game["game_id"],
-                        "team_id": team,
-                        "game_date": day,
-                        "season": season,
-                        **values,
-                    }
-                )
     return pd.DataFrame(rows)
 
 
+@atomic_build
 def build_standings(connection: duckdb.DuckDBPyConnection) -> int:
     """Create ``gold.team_standings``, record it and run its quality gates."""
     spine = load_game_spine(connection)
@@ -166,11 +229,7 @@ def build_standings(connection: duckdb.DuckDBPyConnection) -> int:
         depends_on=("silver.games", *(("silver.upcoming_games",) if has_upcoming else ())),
         builder=BUILDER_COMMAND,
     )
-    connection.register("_standings", frame)
-    try:
-        rows = materialize_table(connection, build, "SELECT * FROM _standings")
-    finally:
-        connection.unregister("_standings")
+    rows = materialize_frame(connection, build, frame)
     enforce_quality_rules(connection, TABLE, quality_rules(frame, len(spine)))
     return rows
 

@@ -47,8 +47,9 @@ from src.warehouse.warehouse import connect, load_game_spine
 from src.warehouse.warehouse_meta import (
     QualityRule,
     TableBuild,
+    atomic_build,
     enforce_quality_rules,
-    materialize_table,
+    materialize_frame,
 )
 
 logger = get_logger(__name__)
@@ -328,6 +329,7 @@ def strength_variants_frame(
     return frame[["game_id", "team_id", "game_date", "season", *COLUMNS]]
 
 
+@atomic_build
 def build_strength_variants(connection: duckdb.DuckDBPyConnection) -> int:
     """Create ``gold.team_strength_variants``, record it and run its quality gates."""
     spine = load_game_spine(connection)
@@ -348,11 +350,7 @@ def build_strength_variants(connection: duckdb.DuckDBPyConnection) -> int:
         ),
         builder=BUILDER_COMMAND,
     )
-    connection.register("_strength_variants", frame)
-    try:
-        rows = materialize_table(connection, build, "SELECT * FROM _strength_variants")
-    finally:
-        connection.unregister("_strength_variants")
+    rows = materialize_frame(connection, build, frame)
     enforce_quality_rules(connection, TABLE, quality_rules(frame, len(spine)))
     return rows
 

@@ -8,8 +8,11 @@ builders and compared with the live warehouse tables, cell by cell:
 
 * tables built only from earlier results must match through the day after the cutoff (a game on
   that day sees only results up to the cutoff);
-* ``gold.team_availability`` uses who appeared in the game itself, so it must match through the
-  cutoff.
+* ``gold.team_availability`` and ``gold.player_game_features`` use who appeared in the game
+  itself, so they must match through the cutoff;
+* for tables in :data:`NEXT_DAY_TOTALS`, sums that do not depend on who appeared must also match
+  on the first game day after the cutoff. A comparison through the cutoff cannot see an input
+  read from the game's own date (those games stay played in the copy); this one can.
 
 Read-only for the warehouse (the rebuilds happen in memory). Any difference is a leak.
 
@@ -32,13 +35,21 @@ import pandas as pd
 from src.core.config import get_settings
 from src.features import (
     game_context,
+    league_trends,
     lineup_metrics,
     player_availability,
+    player_bayes,
+    player_extra,
+    player_game_features,
+    position_allowed,
     roster_detail,
     schedule_context,
     standings,
     strength_variants,
+    team_allowed,
+    team_bayes,
     team_form,
+    team_rapm,
     team_strength,
     team_style,
 )
@@ -56,9 +67,28 @@ BUILDERS: Final[dict[str, tuple[Builder, int]]] = {
     "gold.team_roster_detail": (roster_detail.build_roster_detail, 0),
     "gold.team_lineup_metrics": (lineup_metrics.build_lineup_metrics, 0),
     "gold.team_lineup10_metrics": (lineup_metrics.build_lineup10_metrics, 0),
+    "gold.team_rapm": (team_rapm.build_team_rapm, 0),
     "gold.game_context": (game_context.build_game_context, 1),
+    "gold.league_trends": (league_trends.build_league_trends, 1),
+    "gold.team_allowed": (team_allowed.build_team_allowed, 1),
+    "gold.player_game_features": (player_game_features.build_player_game_features, 0),
+    "gold.team_allowed_by_position": (position_allowed.build_position_allowed, 1),
+    "gold.game_kalman": (team_bayes.build_game_kalman, 1),
+    "gold.player_bayes_rates": (player_bayes.build_player_bayes, 0),
+    "gold.player_extra_features": (player_extra.build_player_extra, 0),
 }
 """Table -> (builder, days after the cutoff that must still match), in build order."""
+
+NEXT_DAY_TOTALS: Final[dict[str, dict[str, tuple[str, ...]]]] = {
+    "gold.team_rapm": {
+        "rapm_total": ("rapm_available", "rapm_missing"),
+        "rapm_total_o": ("rapm_available_o", "rapm_missing_o"),
+        "rapm_total_d": ("rapm_available_d", "rapm_missing_d"),
+    },
+}
+"""Table -> {total: its parts}: whole-rotation sums that do not use who appeared, so a game on the
+first day after the cutoff (upcoming in the copy) must get the same ones. A rating fit that read
+stints from its own date would move them."""
 DEFAULT_CUTOFFS: Final[tuple[str, ...]] = (
     "2012-02-01", "2014-03-15", "2016-12-20", "2019-04-10", "2020-08-05", "2022-01-15",
     "2024-05-01", "2026-02-10",
@@ -67,7 +97,7 @@ COPIED: Final[tuple[str, ...]] = (
     "silver.games", "silver.team_game", "silver.upcoming_games", "bronze.nba_player_game_log",
     "bronze.nba_team_game_log", "bronze.nba_schedule", "bronze.nba_team_advanced",
     "bronze.nba_team_misc", "bronze.nba_team_scoring", "bronze.nba_player_advanced",
-    "bronze.nba_player_bio",
+    "bronze.nba_player_bio", "silver.stints",
 )  # fmt: skip
 
 
@@ -90,6 +120,7 @@ def truncated_copy(cutoff: date) -> duckdb.DuckDBPyConnection:
     for table in (
         "silver.team_game", "bronze.nba_player_game_log", "bronze.nba_team_advanced",
         "bronze.nba_team_misc", "bronze.nba_team_scoring", "bronze.nba_player_advanced",
+        "silver.stints",
     ):  # fmt: skip
         connection.execute(f"DELETE FROM {table} WHERE game_id IN {after}")
     connection.execute(f"DELETE FROM silver.games WHERE game_date > DATE '{cutoff}'")
@@ -99,7 +130,9 @@ def truncated_copy(cutoff: date) -> duckdb.DuckDBPyConnection:
 
 def differing_cells(live: pd.DataFrame, rebuilt: pd.DataFrame, through: date) -> int:
     """Cells that differ between the two versions on rows dated on or before ``through``."""
-    keys = [column for column in ("game_id", "team_id") if column in live.columns]
+    keys = [
+        column for column in ("game_id", "team_id", "player_id", "bucket") if column in live.columns
+    ]
     if "game_date" not in live.columns:
         dates = live[["game_id"]].assign(game_date=live["game_id"].map(_GAME_DATES))
         live = live.assign(game_date=dates["game_date"])
@@ -119,6 +152,21 @@ def differing_cells(live: pd.DataFrame, rebuilt: pd.DataFrame, through: date) ->
 
 
 _GAME_DATES: dict[str, date] = {}
+
+
+def next_game_day(after: date) -> date:
+    """The first date after ``after`` with a game (played or upcoming), else ``after``."""
+    later = [day for day in _GAME_DATES.values() if day > after]
+    return min(later) if later else after
+
+
+def with_totals(frame: pd.DataFrame, totals: dict[str, tuple[str, ...]]) -> pd.DataFrame:
+    """The key and date columns of ``frame`` with each total as the sum of its parts."""
+    keys = [column for column in ("game_id", "team_id", "game_date") if column in frame.columns]
+    summed = {
+        name: frame[list(parts)].sum(axis=1, min_count=len(parts)) for name, parts in totals.items()
+    }
+    return frame[keys].assign(**summed)
 
 
 class TruncationResult(NamedTuple):
@@ -167,15 +215,37 @@ def check(
                 copy.execute(f"SELECT * FROM {table}").df(),
                 cutoff + timedelta(days=horizon),
             )
-            results.append(TruncationResult(cutoff, table, horizon, bad))
+            found = [TruncationResult(cutoff, table, horizon, bad)]
+            if table in NEXT_DAY_TOTALS:
+                found.append(_next_day_result(live, copy, cutoff, table))
+            results.extend(found)
             if echo:
-                print(
-                    f"{cutoff}  {table:32} through +{horizon} day: {bad} differing cells",
-                    flush=True,
-                )
+                for result in found:
+                    print(
+                        f"{cutoff}  {result.table:32} through +{result.horizon_days} day: "
+                        f"{result.differing_cells} differing cells",
+                        flush=True,
+                    )
         copy.close()
     live.close()
     return results
+
+
+def _next_day_result(
+    live: duckdb.DuckDBPyConnection,
+    copy: duckdb.DuckDBPyConnection,
+    cutoff: date,
+    table: str,
+) -> TruncationResult:
+    """The table's :data:`NEXT_DAY_TOTALS` compared through the first game day after ``cutoff``."""
+    totals = NEXT_DAY_TOTALS[table]
+    through = next_game_day(cutoff)
+    bad = differing_cells(
+        with_totals(live.execute(f"SELECT * FROM {table}").df(), totals),
+        with_totals(copy.execute(f"SELECT * FROM {table}").df(), totals),
+        through,
+    )
+    return TruncationResult(cutoff, f"{table} totals", (through - cutoff).days, bad)
 
 
 def main(argv: list[str] | None = None) -> int:

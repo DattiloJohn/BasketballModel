@@ -36,6 +36,7 @@ FeatureSetName: TypeAlias = str
 ``availability+schedule+travel``."""
 BASE_SETS: Final[tuple[str, ...]] = (
     "elo_only", "compact", "four_factors", "availability", "missing_only", "full",
+    "kalman_only", "availability_kalman",
 )  # fmt: skip
 
 COMPACT_COLUMNS: Final[tuple[str, ...]] = (
@@ -79,6 +80,24 @@ COLUMN_DESCRIPTIONS: Final[dict[str, ColumnDescription]] = {
     "elo_logit": ColumnDescription(
         "Elo's home-win log-odds before tip-off (K 20, home +80, none at a neutral site)",
         "gold.team_strength",
+    ),
+    "kalman_logit": ColumnDescription(
+        "Kalman filter's home-win log-odds before tip-off (strengths and home advantage with "
+        "uncertainty, on the scoring margin)",
+        "gold.game_kalman",
+    ),
+    "kalman_strength_diff": ColumnDescription(
+        "Home − away: Kalman team strength (points per game above average)", "gold.game_kalman"
+    ),
+    "kalman_sd_diff": ColumnDescription(
+        "Standard deviation of the home − away Kalman strength difference", "gold.game_kalman"
+    ),
+    "kalman_home_adv": ColumnDescription(
+        "The filter's current home advantage in points (learned, not fixed)", "gold.game_kalman"
+    ),
+    "kalman_margin": ColumnDescription(
+        "Kalman predicted home margin (strength difference plus home advantage)",
+        "gold.game_kalman",
     ),
     "net_rating_shrunk_diff": ColumnDescription(
         "Home − away season net rating (points per 100 possessions), shrunk toward 0 with "
@@ -492,6 +511,19 @@ COLUMN_DESCRIPTIONS: Final[dict[str, ColumnDescription]] = {
 """Plain-language meaning and source of every column in the research plan: the adopted
 model's inputs and all 13 families (the notebook's column tables)."""
 
+ERA_LEVEL_COLUMNS: Final[frozenset[str]] = frozenset(
+    {
+        "pace_product",
+        "home_3pt_matchup",
+        "away_3pt_matchup",
+        "oreb_matchup",
+        "tov_matchup",
+        "paint_matchup",
+        "league_ortg_30d",
+    }
+)
+"""The level inputs that drift with the era; ``gold.league_trends`` z-scores each as
+``<column>_era_z`` (``league_trends.ERA_COLUMNS`` builds the same list)."""
 FAMILY_COLUMNS: Final[dict[str, tuple[str, ...]]] = {
     # research report "100 potential datapoints 2026-10-26": registered before any was scored.
     # Team values enter as home − away differences; a value that only matters for one side, or is
@@ -563,12 +595,67 @@ FAMILY_COLUMNS: Final[dict[str, tuple[str, ...]]] = {
 }  # fmt: skip
 """Feature families by name: the research report's 12, then later ones."""
 VARIANT_FAMILIES: Final[dict[str, tuple[str, ...]]] = {
+    # gold.game_kalman (a Kalman filter on the scoring margin, README §7), registered 2026-11-02
+    # before it was scored: kept out of FAMILY_COLUMNS so "all columns" stays the same 135
+    "kalman": (
+        "kalman_strength_diff", "kalman_sd_diff", "kalman_home_adv", "kalman_margin",
+        "kalman_logit",
+    ),
     # the lineup14 family over 10 games (gold.team_lineup10_metrics), registered 2026-11-01 to
     # compare window lengths: kept out of FAMILY_COLUMNS so "all columns" stays the same 135
     "lineup10": tuple(column.replace("14", "10") for column in FAMILY_COLUMNS["lineup14"]),
+    # gold.league_trends (the 200-ideas report, idea 100), registered 2026-11-16 before it was
+    # scored: the league's recent home edge, as margins and win rates over 500 and 1,230 games
+    "home_trend": (
+        "league_home_margin_g500", "league_home_margin_g1230", "league_home_win_g500",
+        "league_home_win_g1230",
+    ),
+    # idea 118, registered 2026-11-16 before it was scored: the matchup and environment families
+    # with their era-drifting level columns restated as era z-scores (gold.league_trends)
+    "matchup_era": tuple(
+        f"{column}_era_z" if column in ERA_LEVEL_COLUMNS else column
+        for column in FAMILY_COLUMNS["matchup"]
+    ),
+    "environment_era": tuple(
+        f"{column}_era_z" if column in ERA_LEVEL_COLUMNS else column
+        for column in FAMILY_COLUMNS["environment"]
+    ),
+    # gold.team_rapm (the 200-ideas report, ideas 26, 29, 45, 80), registered 2026-12-04 before it
+    # was scored: the rotation rated by stint RAPM, in total and split into offence and defence
+    "rapm": ("rapm_available_diff", "rapm_missing_diff"),
+    "rapm_split": (
+        "rapm_available_o_diff", "rapm_available_d_diff", "rapm_missing_o_diff",
+        "rapm_missing_d_diff",
+    ),
 }  # fmt: skip
 """Families that are alternatives to a family above, not part of the research plan: usable in a
 set name (``availability+lineup10``) but not in :data:`ALL_COLUMNS_SET` or :data:`INPUT_GROUPS`."""
+for _window, _span in ((500, "500"), (1230, "1,230")):
+    COLUMN_DESCRIPTIONS[f"league_home_margin_g{_window}"] = ColumnDescription(
+        f"League mean home margin over the last {_span} played home-venue games before today",
+        "gold.league_trends",
+    )
+    COLUMN_DESCRIPTIONS[f"league_home_win_g{_window}"] = ColumnDescription(
+        f"League home-win rate over the last {_span} played home-venue games before today",
+        "gold.league_trends",
+    )
+for _column in sorted(ERA_LEVEL_COLUMNS):
+    COLUMN_DESCRIPTIONS[f"{_column}_era_z"] = ColumnDescription(
+        f"{_column} as a z-score against the 1,230 played games before today",
+        "gold.league_trends",
+    )
+for _column, _meaning in (
+    ("rapm_available", "available rotation players' RAPM"),
+    ("rapm_missing", "missing rotation players' RAPM"),
+    ("rapm_available_o", "available rotation players' offensive RAPM"),
+    ("rapm_available_d", "available rotation players' defensive RAPM"),
+    ("rapm_missing_o", "missing rotation players' offensive RAPM"),
+    ("rapm_missing_d", "missing rotation players' defensive RAPM"),
+):
+    COLUMN_DESCRIPTIONS[f"{_column}_diff"] = ColumnDescription(
+        f"Home − away Σ expected minutes / 48 × {_meaning} (stints of the 3 years before today)",
+        "gold.team_rapm",
+    )
 for _column in FAMILY_COLUMNS["lineup14"]:
     _described = COLUMN_DESCRIPTIONS[_column]
     COLUMN_DESCRIPTIONS[_column.replace("14", "10")] = ColumnDescription(
@@ -585,6 +672,11 @@ ALL_COLUMNS_LINEUP10_SET: Final[FeatureSetName] = "availability+" + "+".join(
     "lineup10" if family == "lineup14" else family for family in FAMILY_COLUMNS
 )
 """:data:`ALL_COLUMNS_SET` with the lineup family over 10 games instead of 14 (same 135 inputs)."""
+ALL_COLUMNS_ERA_SET: Final[FeatureSetName] = "availability+" + "+".join(
+    {"matchup": "matchup_era", "environment": "environment_era"}.get(family, family)
+    for family in FAMILY_COLUMNS
+)
+""":data:`ALL_COLUMNS_SET` with the era-drifting level inputs as era z-scores (same 135 inputs)."""
 INPUT_GROUPS: Final[dict[str, tuple[str, ...]]] = {
     "elo": ("elo_logit",),
     "team_form": ("net_rating_shrunk_diff", "net_rating_r10_diff"),
@@ -630,8 +722,15 @@ def load_allowed_feature_columns(connection: duckdb.DuckDBPyConnection) -> froze
     return frozenset(str(row[0]) for row in rows)
 
 
-def require_pre_game_features(feature_set: FeatureSet, allowed_columns: Iterable[str]) -> None:
+def require_pre_game_features(
+    feature_set: FeatureSet,
+    allowed_columns: Iterable[str],
+    identifiers: frozenset[str] = IDENTIFIER_COLUMNS,
+) -> None:
     """Fail unless every column of ``feature_set`` is on the allowlist and not an identifier.
+
+    ``identifiers`` are the columns that are allowlisted but never inputs; the player props pass
+    their own (:data:`src.features.player_feature_sets.PLAYER_IDENTIFIER_COLUMNS`).
 
     Raises:
         FeatureLeakageError: Listing the offending columns.
@@ -642,9 +741,9 @@ def require_pre_game_features(feature_set: FeatureSet, allowed_columns: Iterable
         raise FeatureLeakageError(
             f"{feature_set.name} uses columns outside the pre-game allowlist: {unknown}"
         )
-    identifiers = [column for column in feature_set.columns if column in IDENTIFIER_COLUMNS]
-    if identifiers:
-        raise FeatureLeakageError(f"{feature_set.name} uses identifiers as inputs: {identifiers}")
+    used = [column for column in feature_set.columns if column in identifiers]
+    if used:
+        raise FeatureLeakageError(f"{feature_set.name} uses identifiers as inputs: {used}")
 
 
 class UnknownFeatureSetError(ValueError):
@@ -683,6 +782,10 @@ def _base_columns(name: str, allowed_columns: Sequence[str]) -> tuple[str, ...]:
         columns = (*COMPACT_COLUMNS, *FOUR_FACTOR_COLUMNS)
     elif name == "availability":
         columns = (*COMPACT_COLUMNS, *AVAILABILITY_COLUMNS)
+    elif name == "kalman_only":
+        columns = ("kalman_logit",)
+    elif name == "availability_kalman":
+        columns = ("kalman_logit", *COMPACT_COLUMNS[1:], *AVAILABILITY_COLUMNS)
     elif name == "missing_only":
         columns = (*COMPACT_COLUMNS, "missing_strength_diff")
     else:

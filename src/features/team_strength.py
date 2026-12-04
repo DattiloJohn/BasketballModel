@@ -35,6 +35,7 @@ from src.warehouse.warehouse import connect, load_game_spine
 from src.warehouse.warehouse_meta import (
     QualityRule,
     TableBuild,
+    atomic_build,
     enforce_quality_rules,
     materialize_table,
     range_rule,
@@ -154,6 +155,7 @@ def team_strength_frame(games: pd.DataFrame, settings: EloSettings = ELO) -> pd.
     return pd.concat([games[["game_id"]], elo_ratings(games, settings)], axis=1)
 
 
+@atomic_build
 def build_team_strength(connection: duckdb.DuckDBPyConnection) -> int:
     """Create ``gold.team_strength`` from the game spine, record it and run its quality gates."""
     games = load_game_spine(connection)

@@ -22,9 +22,9 @@ CLI
     python -m src.modeling.predict --date 2026-10-28
     python -m src.modeling.predict --days 3           # the next three days with games
     python -m src.modeling.predict --no-save          # print only
-    python -m src.modeling.predict --model "all columns C=0.01"   # any registered candidate
+    python -m src.modeling.predict --model "availability C=0.1"   # any registered candidate
     python -m src.modeling.predict --refresh-injuries   # new injury report, then predict and log
-    python -m src.modeling.predict --model "availability C=0.1" "all columns C=0.01"  # several
+    python -m src.modeling.predict --model "all columns C=0.01" "availability C=0.1"  # several
 """
 
 from __future__ import annotations
@@ -45,14 +45,14 @@ from src.features.feature_sets import COLUMN_DESCRIPTIONS
 from src.modeling.run_models import (
     CALIBRATION_FRACTION,
     ProbabilityModel,
-    fill_with_training_medians,
+    SupportsSampleWeight,
     home_win_probability,
+    training_medians,
 )
 from src.modeling.win_model import (
     ADOPTED_MODEL,
     CURRENT_SEASON,
-    LABEL,
-    _allowed,
+    allowed_columns_of,
     candidate,
     feature_set_for,
     load_training_frame,
@@ -77,7 +77,12 @@ INJURY_REFRESH_STEPS: Final[tuple[str, ...]] = (
     "team_availability",
     "team_roster_detail",
     "team_lineup_metrics",
+    "player_game_features",
+    "position_allowed",
+    "player_bayes",
+    "player_extra",
     "platinum",
+    "player platinum",
 )
 """Daily-update steps that bring in a new injury report and rebuild what reads it."""
 DISPLAY_COLUMNS: Final[tuple[str, ...]] = (
@@ -106,12 +111,22 @@ def fit_candidate(
     if feature_set is None:
         raise ValueError(f"{name} is Elo alone; read elo_prob_home instead")
     columns = list(feature_set.columns)
-    split = int(len(frame) * (1 - CALIBRATION_FRACTION))
-    x_fit, x_cal = fill_with_training_medians(
-        frame[columns].iloc[:split], frame[columns].iloc[split:]
-    )
-    medians = frame[columns].iloc[:split].median(numeric_only=True).fillna(0.0)
-    model = chosen.builder()(x_fit, frame[LABEL].iloc[:split], x_cal, frame[LABEL].iloc[split:])
+    # the next season is the one walk-forward would be predicting, so a policy keeps and weights
+    # the same rows it would
+    policy, next_season = chosen.training_policy(), int(frame["season"].max()) + 1
+    rows = frame[policy.keeps(frame["season"], next_season)].reset_index(drop=True)
+    weights = policy.weights(rows["season"], next_season)
+    labels = chosen.fit_labels(rows)
+    split = int(len(rows) * (1 - CALIBRATION_FRACTION))
+    medians = training_medians(rows[columns].iloc[:split])
+    x_fit = rows[columns].iloc[:split].fillna(medians)
+    x_cal = rows[columns].iloc[split:].fillna(medians)
+    y_fit, y_cal = labels.iloc[:split], labels.iloc[split:]
+    builder = chosen.builder()
+    if weights is not None and isinstance(builder, SupportsSampleWeight):
+        model = builder.fit_weighted(x_fit, y_fit, x_cal, y_cal, weights)
+    else:
+        model = builder(x_fit, y_fit, x_cal, y_cal)
     return model, columns, medians
 
 
@@ -351,7 +366,7 @@ def main(argv: list[str] | None = None) -> int:
         print("the injury refresh failed; nothing predicted")
         return 1
     with connect(read_only=arguments.no_save) as connection:
-        frame, allowed = load_training_frame(connection), _allowed(connection)
+        frame, allowed = load_training_frame(connection), allowed_columns_of(connection)
         upcoming = load_upcoming(connection, arguments.date, arguments.days)
         if upcoming.empty:
             print("no upcoming games found — top up the schedule and rebuild (README §1)")

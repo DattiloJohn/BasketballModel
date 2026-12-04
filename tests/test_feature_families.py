@@ -320,7 +320,8 @@ class TestFamilies(unittest.TestCase):
         booster = win_model.candidate("lightgbm availability+all families")
         self.assertEqual(booster.feature_set, "availability+" + "+".join(research))
         for family in feature_sets.FAMILY_COLUMNS:
-            self.assertEqual(len(model_experiments.family_candidates(family)), 3)
+            extra = len(win_model.EXTRA_INVERSE_REGULARIZATION) if family == "lineup14" else 0
+            self.assertEqual(len(model_experiments.family_candidates(family)), 3 + extra)
         with self.assertRaises(KeyError):
             model_experiments.family_candidates("nonsense")
         swapped = model_experiments.family_candidates("lineup14", base="compact")
@@ -373,11 +374,14 @@ class TestFamilies(unittest.TestCase):
         built = feature_sets.build_feature_set(feature_sets.ALL_COLUMNS_SET, grouped)
         self.assertEqual(set(built.columns), set(grouped))
         names = [
-            c.name for c in win_model.CANDIDATES if c.feature_set == feature_sets.ALL_COLUMNS_SET
+            c.name
+            for c in win_model.CANDIDATES
+            if c.feature_set == feature_sets.ALL_COLUMNS_SET
+            and c.kind == "logistic"
+            and c.policy is None  # the first batch's policy candidates are judged on their own
         ]
-        self.assertEqual(
-            names, [f"all columns C={c}" for c in win_model.FAMILY_INVERSE_REGULARIZATION]
-        )
+        grid = (*win_model.FAMILY_INVERSE_REGULARIZATION, *win_model.EXTRA_INVERSE_REGULARIZATION)
+        self.assertEqual(names, [f"all columns C={c}" for c in grid])
 
 
 if __name__ == "__main__":

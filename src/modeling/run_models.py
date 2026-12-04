@@ -10,7 +10,15 @@ Builders take ``(x_fit, y_fit, x_cal, y_cal)`` and return a fitted model with ``
 
 * :func:`logistic_builder` — standardised L2 logistic regression (already calibrated, so the
   calibration slice is folded back into the fit), as the Baseball Model's compact model;
-* :func:`lightgbm_builder` — a shallow, regularised LightGBM, Platt-calibrated on the slice.
+* :func:`lightgbm_builder` — a shallow, regularised LightGBM, Platt-calibrated on the slice;
+* :class:`WeightedLogisticBuilder` — the logistic regression with per-row weights, for a
+  :class:`TrainingPolicy` with a half-life;
+* :func:`margin_ridge_builder` — a ridge regression on the home margin, turned into a home-win
+  probability with the normal CDF (the labels it is fit on are margins, not wins).
+
+A :class:`TrainingPolicy` changes which earlier seasons a fold trains on (a rolling window,
+excluded seasons) and how much each counts (a half-life in seasons). Without one, every earlier
+season counts fully, as before.
 """
 
 from __future__ import annotations
@@ -24,7 +32,8 @@ from lightgbm import LGBMClassifier
 from numpy.typing import NDArray
 from pydantic import BaseModel, ConfigDict
 from scipy.special import expit, logit
-from sklearn.linear_model import LogisticRegression
+from scipy.stats import norm
+from sklearn.linear_model import LogisticRegression, Ridge
 from sklearn.metrics import brier_score_loss, log_loss, roc_auc_score
 from sklearn.pipeline import Pipeline, make_pipeline
 from sklearn.preprocessing import StandardScaler
@@ -77,6 +86,125 @@ def logistic_builder(inverse_regularization: float) -> EstimatorBuilder:
         return fitted
 
     return build
+
+
+@runtime_checkable
+class SupportsSampleWeight(Protocol):
+    """A builder that can also fit with one weight per training row."""
+
+    def fit_weighted(
+        self,
+        x_fit: Features,
+        y_fit: Labels,
+        x_cal: Features,
+        y_cal: Labels,
+        weights: NDArray[np.float64],
+    ) -> ProbabilityModel:
+        """Fit on the fit and calibration rows, weighting row ``i`` by ``weights[i]``."""
+        ...
+
+
+class WeightedLogisticBuilder:
+    """:func:`logistic_builder`, plus :meth:`fit_weighted` for weighted training rows."""
+
+    def __init__(self, inverse_regularization: float) -> None:
+        """Store ``C``."""
+        self.inverse_regularization = inverse_regularization
+
+    def __call__(self, x_fit: Features, y_fit: Labels, x_cal: Features, y_cal: Labels) -> Pipeline:
+        """Fit unweighted, exactly as :func:`logistic_builder`."""
+        weights = np.ones(len(x_fit) + len(x_cal))
+        return self.fit_weighted(x_fit, y_fit, x_cal, y_cal, weights)
+
+    def fit_weighted(
+        self,
+        x_fit: Features,
+        y_fit: Labels,
+        x_cal: Features,
+        y_cal: Labels,
+        weights: NDArray[np.float64],
+    ) -> Pipeline:
+        """Standardise (unweighted) and fit the L2 logistic regression with row weights.
+
+        The weights are rescaled to average 1, so ``C`` means what it does unweighted.
+        """
+        features = pd.concat([x_fit, x_cal])
+        labels = np.concatenate([np.asarray(y_fit), np.asarray(y_cal)])
+        scaled = np.asarray(weights, dtype=float) / float(np.mean(weights))
+        model = make_pipeline(
+            StandardScaler(), LogisticRegression(C=self.inverse_regularization, max_iter=1000)
+        )
+        fitted: Pipeline = model.fit(features, labels, logisticregression__sample_weight=scaled)
+        return fitted
+
+
+class MarginModel:
+    """A margin regression read as a home-win probability: ``P(margin > 0) = Φ(μ / σ)``."""
+
+    def __init__(self, regression: Pipeline, residual_sd: float) -> None:
+        """Store the fitted regression and the margin's residual standard deviation."""
+        self.regression = regression
+        self.residual_sd = residual_sd
+
+    def predict_proba(self, features: Features) -> Probabilities:
+        """``(n, 2)`` probabilities of (away win, home win)."""
+        mean = np.asarray(self.regression.predict(features), dtype=float)
+        home = norm.cdf(mean / self.residual_sd)
+        probabilities: Probabilities = np.column_stack([1 - home, home])
+        return probabilities
+
+
+def margin_ridge_builder(alpha: float) -> EstimatorBuilder:
+    """Fit a standardised ridge on the home margin (the labels are margins).
+
+    The residual standard deviation comes from the calibration slice, predicted by a ridge fit on
+    the fit slice only; the regression that predicts is then refit on both slices.
+    """
+
+    def build(x_fit: Features, y_fit: Labels, x_cal: Features, y_cal: Labels) -> MarginModel:
+        early = make_pipeline(StandardScaler(), Ridge(alpha=alpha)).fit(x_fit, np.asarray(y_fit))
+        residuals = np.asarray(y_cal, dtype=float) - early.predict(x_cal)
+        residual_sd = float(np.sqrt(np.mean(residuals**2)))
+        features = pd.concat([x_fit, x_cal])
+        margins = np.concatenate([np.asarray(y_fit), np.asarray(y_cal)])
+        regression: Pipeline = make_pipeline(StandardScaler(), Ridge(alpha=alpha)).fit(
+            features, margins
+        )
+        return MarginModel(regression, residual_sd)
+
+    return build
+
+
+class TrainingPolicy(BaseModel):
+    """Which earlier seasons a fold trains on, and how much each counts.
+
+    ``window_seasons`` keeps only the last N seasons before the test season; ``excluded_seasons``
+    are never trained on; ``half_life_seasons`` weights a row by ``0.5 ** (age / half_life)``,
+    where ``age`` is 0 for the season just before the test season.
+    """
+
+    model_config = ConfigDict(strict=True, frozen=True, extra="forbid")
+
+    window_seasons: int | None = None
+    excluded_seasons: tuple[int, ...] = ()
+    half_life_seasons: float | None = None
+
+    def keeps(self, seasons: pd.Series[int], test_season: int) -> pd.Series[bool]:
+        """Rows of an earlier season that this policy trains on."""
+        kept = seasons < test_season
+        if self.window_seasons is not None:
+            kept &= seasons >= test_season - self.window_seasons
+        if self.excluded_seasons:
+            kept &= ~seasons.isin(self.excluded_seasons)
+        return kept
+
+    def weights(self, seasons: pd.Series[int], test_season: int) -> NDArray[np.float64] | None:
+        """Each training row's weight, or ``None`` when every row counts fully."""
+        if self.half_life_seasons is None:
+            return None
+        age = (test_season - 1 - seasons.to_numpy()).astype(float)
+        weights: NDArray[np.float64] = 0.5 ** (age / self.half_life_seasons)
+        return weights
 
 
 class PlattCalibrated:
@@ -139,9 +267,14 @@ def lightgbm_builder(settings: LightGbmSettings | None = None) -> EstimatorBuild
 # ---------------------------------------------------------------------------
 # Walk-forward
 # ---------------------------------------------------------------------------
+def training_medians(x_fit: Features) -> pd.Series[float]:
+    """``x_fit``'s column medians (0 for a column with no value): what fills a missing input."""
+    return x_fit.median(numeric_only=True).fillna(0.0)
+
+
 def fill_with_training_medians(x_fit: Features, *others: Features) -> tuple[Features, ...]:
     """Fill every frame's missing values with ``x_fit``'s column medians (0 if all missing)."""
-    medians = x_fit.median(numeric_only=True).fillna(0.0)
+    medians = training_medians(x_fit)
     return tuple(frame.fillna(medians) for frame in (x_fit, *others))
 
 
@@ -150,14 +283,26 @@ def fold_probabilities(
     x_test: Features,
     estimator_builder: EstimatorBuilder,
     calibration_fraction: float = CALIBRATION_FRACTION,
+    weights: NDArray[np.float64] | None = None,
 ) -> Probabilities:
-    """Fit on ``train`` (time-ordered fit/calibration split) and predict ``x_test``."""
+    """Fit on ``train`` (time-ordered fit/calibration split) and predict ``x_test``.
+
+    With ``weights`` (one per training row), the builder must support them.
+
+    Raises:
+        TypeError: If ``weights`` are given to a builder without :meth:`fit_weighted`.
+    """
     x_train, y_train = train
     split = int(len(x_train) * (1 - calibration_fraction))
     x_fit, x_cal = x_train.iloc[:split], x_train.iloc[split:]
     y_fit, y_cal = y_train.iloc[:split], y_train.iloc[split:]
     x_fit, x_cal, x_test_filled = fill_with_training_medians(x_fit, x_cal, x_test)
-    model = estimator_builder(x_fit, y_fit, x_cal, y_cal)
+    if weights is None:
+        model = estimator_builder(x_fit, y_fit, x_cal, y_cal)
+    elif isinstance(estimator_builder, SupportsSampleWeight):
+        model = estimator_builder.fit_weighted(x_fit, y_fit, x_cal, y_cal, weights)
+    else:
+        raise TypeError("this builder cannot fit with row weights")
     return home_win_probability(model, x_test_filled)
 
 
@@ -168,11 +313,12 @@ def walk_forward_predictions(
     estimator_builder: EstimatorBuilder,
     test_seasons: Sequence[int],
     calibration_fraction: float = CALIBRATION_FRACTION,
+    policy: TrainingPolicy | None = None,
 ) -> pd.DataFrame:
     """Out-of-sample probability for every game of ``test_seasons``.
 
-    Each test season is predicted by a model fit on every row of an earlier season. Rows must be
-    in game order.
+    Each test season is predicted by a model fit on every row of an earlier season (or the
+    earlier seasons ``policy`` keeps, weighted as it says). Rows must be in game order.
 
     Returns:
         One row per test game, indexed like ``features``, with ``season``, ``label`` and
@@ -183,16 +329,21 @@ def walk_forward_predictions(
     """
     labels = pd.Series(np.asarray(labels), index=features.index)
     seasons = pd.Series(np.asarray(seasons), index=features.index)
+    chosen = policy or TrainingPolicy()
     folds: list[pd.DataFrame] = []
     for test_season in test_seasons:
-        in_train, in_test = seasons < test_season, seasons == test_season
+        in_train, in_test = chosen.keeps(seasons, test_season), seasons == test_season
         if not in_train.any():
             raise ValueError(f"season {test_season} has no earlier season to train on")
         if not in_test.any():
             continue
         train = (features[in_train].reset_index(drop=True), labels[in_train].reset_index(drop=True))
         probabilities = fold_probabilities(
-            train, features[in_test].reset_index(drop=True), estimator_builder, calibration_fraction
+            train,
+            features[in_test].reset_index(drop=True),
+            estimator_builder,
+            calibration_fraction,
+            chosen.weights(seasons[in_train], test_season),
         )
         folds.append(
             pd.DataFrame(

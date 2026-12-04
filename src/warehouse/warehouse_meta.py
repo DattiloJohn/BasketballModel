@@ -20,13 +20,15 @@ which ``python -O`` would strip).
 
 from __future__ import annotations
 
+import functools
 import hashlib
 import time
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from datetime import UTC, datetime
-from typing import Final, Literal, TypeAlias
+from typing import Concatenate, Final, Literal, TypeAlias
 
 import duckdb
+import pandas as pd
 from pydantic import BaseModel, ConfigDict, field_validator
 
 from src.core.config import PROJECT_ROOT, get_logger
@@ -48,6 +50,17 @@ logger = get_logger(__name__)
 
 class DataQualityError(RuntimeError):
     """Raised when a data-quality gate fails after a table is built."""
+
+    def __init__(
+        self,
+        message: str,
+        table: QualifiedTableName = "",
+        rules: Sequence[QualityRule] = (),
+    ) -> None:
+        """Keep the table and its rule outcomes, so they can be recorded after a rollback."""
+        super().__init__(message)
+        self.table = table
+        self.rules = tuple(rules)
 
 
 class TableBuild(BaseModel):
@@ -267,6 +280,22 @@ def materialize_table(
         "  %-32s %10s rows  (%.1fs)", build.table, f"{row_count:,}", time.time() - started_at
     )
     return row_count
+
+
+def materialize_frame(
+    connection: duckdb.DuckDBPyConnection, build: TableBuild, frame: pd.DataFrame
+) -> int:
+    """:func:`materialize_table` from a DataFrame's rows (in the frame's order and columns).
+
+    Returns:
+        The number of rows written.
+    """
+    view = "_frame_" + build.table.replace(".", "_")
+    connection.register(view, frame)
+    try:
+        return materialize_table(connection, build, f"SELECT * FROM {view}")
+    finally:
+        connection.unregister(view)
 
 
 def adopt_existing_table(connection: duckdb.DuckDBPyConnection, build: TableBuild) -> bool:
@@ -516,13 +545,62 @@ def enforce_quality_rules(
         DataQualityError: If any rule failed.
     """
     if persist:
-        ensure_meta_tables(connection)
-        run_id = int(time.time())
-        for rule in rules:
-            connection.execute(
-                "INSERT INTO meta.dq_results VALUES (?, ?, ?, ?, ?, now())",
-                [run_id, table, rule.check_name, rule.passed, rule.detail],
-            )
+        _persist_rules(connection, table, rules)
     failures = [rule.detail for rule in rules if not rule.passed]
     if failures:
-        raise DataQualityError(f"{table} failed data-quality checks: " + "; ".join(failures))
+        raise DataQualityError(
+            f"{table} failed data-quality checks: " + "; ".join(failures), table, rules
+        )
+
+
+def _persist_rules(
+    connection: duckdb.DuckDBPyConnection, table: QualifiedTableName, rules: Sequence[QualityRule]
+) -> None:
+    ensure_meta_tables(connection)
+    run_id = int(time.time())
+    for rule in rules:
+        connection.execute(
+            "INSERT INTO meta.dq_results VALUES (?, ?, ?, ?, ?, now())",
+            [run_id, table, rule.check_name, rule.passed, rule.detail],
+        )
+
+
+_OPEN_BUILDS: Final[set[int]] = set()
+"""Connections (by ``id``) inside an :func:`atomic_build`, so a nested build joins it."""
+
+
+def atomic_build[**Arguments, Result](
+    build: Callable[Concatenate[duckdb.DuckDBPyConnection, Arguments], Result],
+) -> Callable[Concatenate[duckdb.DuckDBPyConnection, Arguments], Result]:
+    """Run a table builder in one transaction: its tables are replaced only if it succeeds.
+
+    A builder replaces its table and then runs its quality gates. Inside the transaction a failed
+    gate (or any other error) rolls the replacement back, so the last good table stays in place
+    for whatever reads it next. The failed gate's outcomes are still written to
+    ``meta.dq_results``, after the rollback. A builder called by another atomic builder joins
+    its transaction.
+    """
+
+    def wrapper(
+        connection: duckdb.DuckDBPyConnection, /, *args: Arguments.args, **kwargs: Arguments.kwargs
+    ) -> Result:
+        key = id(connection)
+        if key in _OPEN_BUILDS:
+            return build(connection, *args, **kwargs)
+        _OPEN_BUILDS.add(key)
+        connection.execute("BEGIN TRANSACTION")
+        try:
+            result = build(connection, *args, **kwargs)
+        except BaseException as error:
+            connection.execute("ROLLBACK")
+            if isinstance(error, DataQualityError) and error.table:
+                logger.error("%s kept as it was: its rebuild failed a quality gate", error.table)
+                _persist_rules(connection, error.table, error.rules)
+            raise
+        finally:
+            _OPEN_BUILDS.discard(key)
+        connection.execute("COMMIT")
+        return result
+
+    functools.update_wrapper(wrapper, build)
+    return wrapper

@@ -181,6 +181,33 @@ class TestSilverGames(_SilverTestCase):
         with self.assertRaisesRegex(DataQualityError, "minutes"):
             self.build()
 
+    def schedule_final(self, game_id: str, hours_ago: int) -> None:
+        """A schedule row for a regular-season ``game_id`` that is final and tipped off then."""
+        self.connection.execute(fetch_schedule.create_table_sql())
+        self.connection.execute(
+            "INSERT INTO bronze.nba_schedule (game_id, season, game_status, tipoff_utc, "
+            "home_team_id, away_team_id) "
+            f"VALUES (?, 2024, 3, now() - INTERVAL {hours_ago} HOUR, {BOS}, {NYK})",
+            [game_id],
+        )
+
+    def test_a_final_game_missing_from_silver_fails_the_quality_gate(self) -> None:
+        mid_game = _game("0022400002", BOS, NYK, 49, 49, minutes=120.0)
+        for row in mid_game:
+            row["wl"] = None
+        self.load(_game("0022400001", BOS, NYK, 100, 99), mid_game)
+        self.schedule_final("0022400001", hours_ago=30)
+        self.schedule_final("0022400002", hours_ago=30)
+        with self.assertRaisesRegex(DataQualityError, "1 games final on the schedule"):
+            self.build()
+
+    def test_a_game_that_just_ended_may_still_be_missing(self) -> None:
+        self.load(_game("0022400001", BOS, NYK, 100, 99))
+        self.schedule_final("0022400001", hours_ago=30)
+        self.schedule_final("0022400002", hours_ago=warehouse.FINAL_GRACE_HOURS - 3)
+        self.build()
+        self.assertEqual(query_value(self.connection, "SELECT count(*) FROM silver.games"), 1)
+
     def test_build_is_recorded_with_its_run(self) -> None:
         self.load(_game("001", BOS, NYK, 100, 99))
         self.build()

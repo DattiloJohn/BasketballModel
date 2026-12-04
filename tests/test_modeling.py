@@ -2,7 +2,11 @@
 
 from __future__ import annotations
 
+import tempfile
 import unittest
+from datetime import date
+from pathlib import Path
+from unittest import mock
 
 import duckdb
 import numpy as np
@@ -11,6 +15,7 @@ import pandas as pd
 from src.features import feature_sets, team_form, team_strength
 from src.features.feature_sets import FeatureLeakageError, FeatureSet
 from src.modeling import model_runs, predict, run_models, win_model
+from src.nba.stats_api import season_on
 from src.warehouse import warehouse
 from tests.support import game_rows, load_league, query_int
 
@@ -121,6 +126,77 @@ class TestCandidates(unittest.TestCase):
         result = win_model.candidate_score("x", predictions)
         self.assertAlmostEqual(result.brier_vs_elo, 0.04 - 0.16)
         self.assertEqual(result.seasons_better_than_elo, 1)
+
+
+def _win_frame() -> pd.DataFrame:
+    """Three seasons of games whose home win follows ``elo_logit``."""
+    rng = np.random.default_rng(1)
+    seasons = np.repeat((2011, 2012, 2013), 200)
+    logit = rng.normal(size=len(seasons))
+    probability = 1 / (1 + np.exp(-logit))
+    return pd.DataFrame(
+        {
+            "game_id": [f"{number:010d}" for number in range(len(seasons))],
+            "game_date": pd.date_range("2011-11-01", periods=len(seasons), freq="D"),
+            "season": seasons,
+            "elo_logit": logit,
+            "elo_prob_home": probability,
+            win_model.LABEL: (rng.random(len(seasons)) < probability).astype(int),
+        }
+    )
+
+
+class TestSavedWalkForwardRuns(unittest.TestCase):
+    def setUp(self) -> None:
+        self.frame = _win_frame()
+        self.chosen = win_model.candidate("elo recalibrated")
+        patch = mock.patch.object(win_model, "CACHE_SUBDIRECTORY", Path(tempfile.mkdtemp()))
+        patch.start()
+        self.addCleanup(patch.stop)
+
+    def _run(self, frame: pd.DataFrame, use_cache: bool = True) -> tuple[pd.DataFrame, int]:
+        with mock.patch.object(
+            win_model, "walk_forward_predictions", wraps=run_models.walk_forward_predictions
+        ) as fitted:
+            result = win_model.predictions_for(
+                self.chosen, frame, ["elo_logit"], (2012, 2013), use_cache
+            )
+        return result, fitted.call_count
+
+    def test_a_saved_run_is_read_back_instead_of_refit(self) -> None:
+        first, fits = self._run(self.frame)
+        again, refits = self._run(self.frame)
+        self.assertEqual((fits, refits), (1, 0))
+        pd.testing.assert_frame_equal(first, again)
+
+    def test_changed_inputs_or_labels_are_refit(self) -> None:
+        self._run(self.frame)
+        moved = self.frame.assign(elo_logit=self.frame["elo_logit"] + 0.1)
+        flipped = self.frame.assign(**{win_model.LABEL: 1 - self.frame[win_model.LABEL]})
+        self.assertEqual(self._run(moved)[1], 1)
+        self.assertEqual(self._run(flipped)[1], 1)
+
+    def test_nothing_is_saved_without_the_cache(self) -> None:
+        self._run(self.frame, use_cache=False)
+        self.assertEqual(self._run(self.frame, use_cache=False)[1], 1)
+        self.assertEqual(list(win_model.CACHE_SUBDIRECTORY.iterdir()), [])
+
+    def test_scores_do_not_depend_on_the_number_of_processes(self) -> None:
+        candidates = [self.chosen, win_model.candidate("elo")]
+        serial = win_model.choose(self.frame, ["elo_logit"], candidates)
+        parallel = win_model.choose(self.frame, ["elo_logit"], candidates, n_jobs=2)
+        self.assertEqual(serial, parallel)
+
+
+class TestSeasonOn(unittest.TestCase):
+    def test_a_season_runs_from_october_through_the_summer(self) -> None:
+        self.assertEqual(season_on(date(2026, 10, 1)), 2026)
+        self.assertEqual(season_on(date(2027, 6, 15)), 2026)
+        self.assertEqual(season_on(date(2027, 9, 30)), 2026)
+
+    def test_every_season_since_confirmation_is_reported(self) -> None:
+        self.assertEqual(win_model.REPORTED_SEASONS[0], win_model.CONFIRMATION_SEASONS[-1] + 1)
+        self.assertEqual(win_model.REPORTED_SEASONS[-1], win_model.CURRENT_SEASON)
 
 
 def _league() -> duckdb.DuckDBPyConnection:

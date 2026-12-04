@@ -38,6 +38,7 @@ from src.warehouse.warehouse import connect, game_spine_sql
 from src.warehouse.warehouse_meta import (
     QualityRule,
     TableBuild,
+    atomic_build,
     enforce_quality_rules,
     materialize_table,
 )
@@ -152,6 +153,7 @@ def team_style_sql(spine: SqlText) -> SqlText:
     """
 
 
+@atomic_build
 def build_team_style(connection: duckdb.DuckDBPyConnection) -> int:
     """Create ``gold.team_style``, record it and run its quality gates."""
     has_upcoming = table_exists(connection, "silver", "upcoming_games")

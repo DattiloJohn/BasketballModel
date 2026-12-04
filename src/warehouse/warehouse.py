@@ -40,6 +40,7 @@ from pydantic import BaseModel, ConfigDict
 
 from src.core.arenas import NEUTRAL_VENUE_HOSTS, NEUTRAL_VENUES
 from src.core.config import get_logger, get_settings
+from src.core.http_client import RetryPolicy, with_retries
 from src.core.sql_helpers import SqlText, count_rows, fetch_count, table_exists
 from src.warehouse import as_of
 from src.warehouse.warehouse_meta import (
@@ -49,6 +50,7 @@ from src.warehouse.warehouse_meta import (
     QualityRule,
     TableBuild,
     TableFreshness,
+    atomic_build,
     enforce_quality_rules,
     ensure_meta_tables,
     freshness_report,
@@ -74,6 +76,18 @@ BUBBLE_LAST_DATE: Final[str] = "2020-10-11"
 """The 2019-20 restart in the Orlando bubble: every game at one neutral site."""
 SCHEDULE_FINAL_STATUS: Final[int] = 3
 """``bronze.nba_schedule.game_status`` of a finished game (1 = scheduled, 2 = in progress)."""
+FINAL_GRACE_HOURS: Final[int] = 6
+"""Hours after tip-off within which a final game may still be missing its box score."""
+
+
+LOCK_RETRY: Final[RetryPolicy] = RetryPolicy(
+    attempts=10, first_wait_seconds=2.0, growth="exponential", max_wait_seconds=30.0
+)
+"""Tries to open a locked warehouse: waits of 2, 4, 8, 16, then 30 seconds (about 3 minutes)."""
+
+
+class WarehouseLockedError(duckdb.IOException):
+    """Raised when another process still holds the warehouse's lock after every retry."""
 
 
 class WarehouseNotBuiltError(FileNotFoundError):
@@ -101,10 +115,33 @@ def connect(read_only: bool = False, path: Path | None = None) -> duckdb.DuckDBP
             "Load it with: python -m src.nba.fetch_game_logs --seasons <seasons>"
         )
     warehouse_path.parent.mkdir(parents=True, exist_ok=True)
-    connection = duckdb.connect(str(warehouse_path), read_only=read_only)
+    connection = _open_when_unlocked(warehouse_path, read_only)
     if settings.runtime.duckdb_threads is not None:
         connection.execute(f"SET threads={settings.runtime.duckdb_threads}")
     return connection
+
+
+def _open_when_unlocked(warehouse_path: Path, read_only: bool) -> duckdb.DuckDBPyConnection:
+    """Open the file, waiting (:data:`LOCK_RETRY`) while another process holds its lock.
+
+    DuckDB lets one process write, and a writer shuts every other process out. The scheduled
+    jobs and an open notebook share the file, so a busy lock is waited out, not raised at once.
+    """
+
+    def attempt(_number: int) -> duckdb.DuckDBPyConnection:
+        try:
+            return duckdb.connect(str(warehouse_path), read_only=read_only)
+        except duckdb.IOException as error:
+            if "lock" in str(error).lower():
+                raise WarehouseLockedError(str(error)) from error
+            raise
+
+    def log_retry(number: int, _error: Exception, wait: float) -> None:
+        logger.warning(
+            "warehouse is locked by another process (attempt %d); retrying in %.0fs", number, wait
+        )
+
+    return with_retries(attempt, LOCK_RETRY, (WarehouseLockedError,), on_retry=log_retry)
 
 
 def bootstrap(connection: duckdb.DuckDBPyConnection) -> None:
@@ -270,6 +307,23 @@ def build_silver_games(connection: duckdb.DuckDBPyConnection, run_id: int) -> No
     _materialise(connection, run_id, _silver_build("silver.games", sources), create)
 
 
+def schedule_finals_missing_sql() -> SqlText:
+    """Count the games the schedule lists as final that are not in ``silver.games``.
+
+    Only games that tipped off at least :data:`FINAL_GRACE_HOURS` ago count, so stats.nba.com
+    publishing a final box score a little after the schedule marks the game final is not a
+    failure. The cancelled 2013 game is never final, so it is not counted.
+    """
+    digits = ", ".join(f"'{digit}'" for digit in SEASON_TYPE_BY_GAME_ID_DIGIT)
+    return f"""
+        SELECT count(*) FROM bronze.nba_schedule AS s
+        WHERE s.game_status = {SCHEDULE_FINAL_STATUS}
+          AND substr(s.game_id, 3, 1) IN ({digits})
+          AND s.tipoff_utc <= now() - INTERVAL {FINAL_GRACE_HOURS} HOUR
+          AND s.game_id NOT IN (SELECT game_id FROM silver.games)
+    """
+
+
 def silver_games_quality_rules(connection: duckdb.DuckDBPyConnection) -> list[QualityRule]:
     """Every bronze game reaches the spine once, with a valid home side, length and result."""
     bronze_games = fetch_count(
@@ -292,7 +346,20 @@ def silver_games_quality_rules(connection: duckdb.DuckDBPyConnection) -> list[Qu
     ties = fetch_count(
         connection, "SELECT count(*) FROM silver.games WHERE home_score = away_score"
     )
+    finals_missing = (
+        fetch_count(connection, schedule_finals_missing_sql())
+        if table_exists(connection, "bronze", "nba_schedule")
+        else 0
+    )
     return [
+        QualityRule(
+            check_name="every_schedule_final_game",
+            passed=finals_missing == 0,
+            detail=(
+                f"{finals_missing} games final on the schedule for {FINAL_GRACE_HOURS} hours "
+                "are not in silver.games (a box score fetched mid-game? refetch the game logs)"
+            ),
+        ),
         QualityRule(
             check_name="every_game_once",
             passed=bronze_games == spine_games,
@@ -466,6 +533,7 @@ def load_game_spine(connection: duckdb.DuckDBPyConnection) -> pd.DataFrame:
     return connection.execute(f"SELECT * FROM ({sql}) ORDER BY game_date, game_id").df()
 
 
+@atomic_build
 def build_silver(connection: duckdb.DuckDBPyConnection, run_id: int) -> None:
     """Build every silver table owned by this module."""
     logger.info("\nSILVER (cleaned / conformed)")
@@ -488,11 +556,16 @@ TEAM_FEATURE_TABLES: Final[tuple[str, ...]] = (
     "gold.team_roster_detail",
     "gold.team_lineup_metrics",
     "gold.team_lineup10_metrics",
+    "gold.team_rapm",
 )
 """Team-grain gold tables (one row per team per game) whose numeric columns enter
 ``platinum.game_features`` as ``home_*``, ``away_*`` and ``*_diff``. ``gold.team_form`` is
 required; a later table is joined when it has been built."""
-GAME_FEATURE_TABLES: Final[tuple[str, ...]] = ("gold.game_context",)
+GAME_FEATURE_TABLES: Final[tuple[str, ...]] = (
+    "gold.game_context",
+    "gold.game_kalman",
+    "gold.league_trends",
+)
 """Game-grain gold tables (one row per game) whose numeric columns enter as they are."""
 SAFE_ID_COLUMNS: Final[tuple[str, ...]] = (
     "game_id",
@@ -624,6 +697,7 @@ def create_serving_views(
     """)
 
 
+@atomic_build
 def build_platinum(connection: duckdb.DuckDBPyConnection, run_id: int) -> None:
     """Materialise ``platinum.game_features`` and publish the serving views.
 
@@ -701,6 +775,8 @@ class TableContract(BaseModel):
     table: str
     kind: Literal["table", "view"] = "table"
     grain: tuple[str, ...] = ()
+    optional: bool = False
+    """Created on first use (a saved run or prediction), so a missing table is not an issue."""
 
 
 class ValidationIssue(BaseModel):
@@ -713,9 +789,9 @@ class ValidationIssue(BaseModel):
     detail: str
 
 
-def _contract(table: str, grain: str = "") -> TableContract:
+def _contract(table: str, grain: str = "", optional: bool = False) -> TableContract:
     columns = tuple(column.strip() for column in grain.split(",") if column.strip())
-    return TableContract(table=table, grain=columns)
+    return TableContract(table=table, grain=columns, optional=optional)
 
 
 WAREHOUSE_CONTRACTS: Final[tuple[TableContract, ...]] = (
@@ -736,15 +812,32 @@ WAREHOUSE_CONTRACTS: Final[tuple[TableContract, ...]] = (
     _contract("gold.team_roster_detail", "game_id, team_id"),
     _contract("gold.team_lineup_metrics", "game_id, team_id"),
     _contract("gold.team_lineup10_metrics", "game_id, team_id"),
+    _contract("gold.team_rapm", "game_id, team_id"),
     _contract("bronze.nba_team_advanced", "game_id, team_id"),
     _contract("bronze.nba_team_misc", "game_id, team_id"),
     _contract("bronze.nba_team_scoring", "game_id, team_id"),
     _contract("bronze.nba_player_advanced", "game_id, player_id"),
     _contract("bronze.nba_player_bio", "season, player_id, team_id"),
+    _contract("bronze.nba_team_rosters", "season, team_id, player_id"),
     _contract("bronze.espn_injury_reports", "fetched_at, espn_team, player_name"),
+    _contract("bronze.nba_pbp", "game_id, seq"),
+    _contract("bronze.nba_rotation", "game_id, player_id, in_time"),
+    _contract("bronze.nba_game_summary", "game_id"),
+    _contract("bronze.nba_officials", "game_id, official_id"),
+    _contract("bronze.nba_period_scores", "game_id, team_id, period"),
+    _contract("silver.stints", "game_id, stint"),
+    _contract("bronze.nba_injury_reports", "file, game_date, matchup, team_id, player"),
     _contract("silver.injury_report", "espn_team, player_name"),
     _contract("silver.injury_absences", "game_id, team_id, player_id"),
+    _contract("gold.team_allowed", "game_id, team_id"),
+    _contract("gold.player_game_features", "game_id, player_id"),
+    _contract("gold.team_allowed_by_position", "game_id, team_id, bucket"),
+    _contract("gold.game_kalman", "game_id"),
+    _contract("gold.league_trends", "game_id"),
+    _contract("gold.player_bayes_rates", "game_id, player_id"),
+    _contract("gold.player_extra_features", "game_id, player_id"),
     _contract("platinum.game_features", "game_id"),
+    _contract("platinum.player_game_features", "game_id, player_id"),
     _contract("bronze.odds_api_snapshots", "requested_ts"),
     _contract("silver.odds_api_events", "requested_ts, event_id, copy_no"),
     _contract(
@@ -754,8 +847,33 @@ WAREHOUSE_CONTRACTS: Final[tuple[TableContract, ...]] = (
     _contract("silver.odds_api_close_h2h", "game_id, bookmaker_key"),
     _contract("gold.odds_api_close_by_game", "game_id"),
     _contract("platinum.game_odds", "game_id"),
+    _contract("bronze.odds_api_player_prop_snapshots", "event_id, offset_minutes, request_markets"),
+    _contract(
+        "silver.odds_api_player_prop_prices",
+        "game_id, market_key, player_name, bookmaker_key, offset_minutes, outcome_name, point, "
+        "line_copy",
+    ),
+    _contract("silver.odds_api_player_prop_players", "game_id, player_name"),
+    _contract(
+        "silver.odds_api_player_prop_book_lines", "game_id, player_id, market_key, bookmaker_key"
+    ),
+    _contract("platinum.player_prop_lines", "game_id, player_id, market_key"),
+    _contract("meta.build_state", "table_name", optional=True),
+    _contract("meta.ingest_log", "source, loaded_at", optional=True),
+    _contract("meta.feature_columns", "column_name", optional=True),
+    _contract("meta.player_feature_columns", "column_name", optional=True),
+    _contract("meta.game_predictions", "predicted_at, model, game_id", optional=True),
+    _contract("meta.model_runs", "run_id", optional=True),
+    _contract("meta.model_run_seasons", "run_id, season", optional=True),
+    _contract("meta.model_run_predictions", "run_id, game_id", optional=True),
+    _contract("meta.model_experiments", "run_at, family", optional=True),
+    _contract("meta.prop_model_runs", "run_id", optional=True),
+    _contract("meta.prop_model_run_predictions", "run_id, game_id, player_id", optional=True),
+    _contract("meta.player_prop_predictions", optional=True),
     TableContract(table="platinum.training_set", kind="view"),
     TableContract(table="platinum.inference_set", kind="view"),
+    TableContract(table="platinum.player_training_set", kind="view"),
+    TableContract(table="platinum.player_inference_set", kind="view"),
 )
 
 
@@ -764,6 +882,8 @@ def _contract_issues(
 ) -> list[ValidationIssue]:
     schema, table_name = contract.table.split(".")
     if not table_exists(connection, schema, table_name):
+        if contract.optional:
+            return []
         return [ValidationIssue(table=contract.table, check="exists", detail="missing")]
     try:
         connection.execute(f"SELECT * FROM {contract.table} LIMIT 0").fetchall()

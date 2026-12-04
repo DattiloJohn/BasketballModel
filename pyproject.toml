@@ -17,10 +17,14 @@ mypy_path = "."
 [[tool.mypy.overrides]]
 # Third-party libraries that ship no type information.
 module = [
+    "arviz.*",
     "catboost.*",
     "joblib.*",
     "lightgbm.*",
     "nba_api.*",
+    "pdfplumber.*",
+    "pymc.*",
+    "pytensor.*",
     "scipy.*",
     "sklearn.*",
     "xgboost.*",

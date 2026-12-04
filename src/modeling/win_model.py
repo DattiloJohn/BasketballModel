@@ -29,16 +29,21 @@ CLI
 from __future__ import annotations
 
 import argparse
+import hashlib
 import sys
 from collections.abc import Sequence
+from datetime import date
+from pathlib import Path
 from typing import Final, Literal
 
 import duckdb
-import numpy as np
 import pandas as pd
-from pydantic import BaseModel, ConfigDict
+from joblib import Parallel, delayed
+from pydantic import BaseModel, ConfigDict, model_validator
 
+from src.core.config import get_logger, get_settings
 from src.features.feature_sets import (
+    ALL_COLUMNS_ERA_SET,
     ALL_COLUMNS_LINEUP10_SET,
     ALL_COLUMNS_SET,
     FAMILY_COLUMNS,
@@ -52,25 +57,47 @@ from src.modeling.calibration_metrics import PairedBrierComparison, paired_brier
 from src.modeling.model_runs import record_run
 from src.modeling.run_models import (
     EstimatorBuilder,
+    TrainingPolicy,
+    WeightedLogisticBuilder,
     lightgbm_builder,
     logistic_builder,
+    margin_ridge_builder,
     score,
     walk_forward_predictions,
 )
+from src.nba.stats_api import season_on
 from src.warehouse.warehouse import connect
+from src.warehouse.warehouse_meta import source_fingerprint
 
+logger = get_logger(__name__)
+
+FAMILY_BASELINE: Final[str] = "availability C=0.1"
+"""The model the feature-family experiments build on and are compared with: the model adopted
+2026-10-26, before the all-columns model was adopted (README §7). Not ``ADOPTED_MODEL``."""
 FAMILY_INVERSE_REGULARIZATION: Final[tuple[float, ...]] = (0.01, 0.1, 1.0)
+EXTRA_INVERSE_REGULARIZATION: Final[tuple[float, ...]] = (0.0001, 0.0003, 0.001, 0.003, 0.03, 0.3)
+"""A finer ``C`` grid around the three tracked models, registered 2026-11-04 before it was scored."""
 FIRST_TRAINING_SEASON: Final[int] = 2011
 """2010-11 is Elo's burn-in (every team starts at the mean), so it is never trained on."""
 SELECTION_SEASONS: Final[tuple[int, ...]] = tuple(range(2012, 2019))
 """Test seasons that choose the model: 2012-13 to 2018-19."""
 CONFIRMATION_SEASONS: Final[tuple[int, ...]] = tuple(range(2019, 2026))
 """Test seasons that confirm it and informed no choice: 2019-20 to 2025-26."""
-CURRENT_SEASON: Final[int] = 2026
-"""The season in progress: reported, never part of a choice."""
+CURRENT_SEASON: Final[int] = season_on(date.today())
+"""The season in progress (by today's date): reported, never part of a choice."""
+REPORTED_SEASONS: Final[tuple[int, ...]] = tuple(
+    range(CONFIRMATION_SEASONS[-1] + 1, CURRENT_SEASON + 1)
+)
+"""Seasons after the confirmation set, up to the one in progress: reported, never part of a choice."""
+CACHE_SUBDIRECTORY: Final[Path] = Path("models") / "win"
+"""Saved walk-forward runs, under the project's ``data`` directory (as the prop models')."""
+CACHE_SOURCES: Final[tuple[str, ...]] = ("src/modeling/run_models.py", "src/modeling/win_bayes.py")
+"""The code that fits a candidate: a saved run is reused only while these files are unchanged."""
 LABEL: Final[str] = "home_win"
 
-ModelKind = Literal["elo", "logistic", "lightgbm"]
+ModelKind = Literal["elo", "logistic", "lightgbm", "bayes_logistic", "margin_ridge"]
+MARGIN_COLUMNS: Final[tuple[str, str]] = ("home_score", "away_score")
+"""What a ``margin_ridge`` candidate is fit on (the home margin), read from the training rows."""
 
 
 class Candidate(BaseModel):
@@ -84,6 +111,29 @@ class Candidate(BaseModel):
     """``None`` only for Elo alone, which is not fit."""
     inverse_regularization: float = 1.0
     """``C`` of the logistic regression (logistic candidates only)."""
+    ridge_alpha: float = 1.0
+    """``alpha`` of the margin ridge (``margin_ridge`` candidates only)."""
+    policy: TrainingPolicy | None = None
+    """Which earlier seasons each fold trains on and their weights (``None``: all, equally)."""
+
+    @model_validator(mode="after")
+    def _weights_need_a_weighted_fit(self) -> Candidate:
+        if self.policy and self.policy.half_life_seasons is not None and self.kind != "logistic":
+            raise ValueError("a half-life needs a logistic candidate")
+        return self
+
+    def training_policy(self) -> TrainingPolicy:
+        """:attr:`policy`, or the default that trains on every earlier season equally."""
+        return self.policy or TrainingPolicy()
+
+    def fit_labels(self, rows: pd.DataFrame) -> pd.Series[int]:
+        """What the candidate is fit on: the home margin for a margin model, else the home win."""
+        if self.kind == "margin_ridge":
+            home, away = MARGIN_COLUMNS
+            margins: pd.Series[int] = (rows[home] - rows[away]).astype(int)
+            return margins
+        labels: pd.Series[int] = rows[LABEL]
+        return labels
 
     def builder(self) -> EstimatorBuilder:
         """The estimator builder walk-forward fits.
@@ -91,12 +141,86 @@ class Candidate(BaseModel):
         Raises:
             ValueError: For Elo alone, which has no builder.
         """
+        if self.kind == "logistic" and self.policy and self.policy.half_life_seasons is not None:
+            return WeightedLogisticBuilder(self.inverse_regularization)
         if self.kind == "logistic":
             return logistic_builder(self.inverse_regularization)
+        if self.kind == "margin_ridge":
+            return margin_ridge_builder(self.ridge_alpha)
         if self.kind == "lightgbm":
             return lightgbm_builder()
+        if self.kind == "bayes_logistic":
+            from src.modeling.win_bayes import hierarchical_logit_builder  # deferred: PyMC
+
+            return hierarchical_logit_builder()
         raise ValueError("Elo alone is read from the table, not fit")
 
+
+BATCH_BASES: Final[dict[str, tuple[FeatureSetName, float]]] = {
+    "all columns C=0.01": (ALL_COLUMNS_SET, 0.01),
+    "availability C=0.1": ("availability", 0.1),
+}
+"""The two models each first-batch idea is tried on: the adopted model and the family baseline,
+with their inputs and ``C``. A batch candidate is named ``<base> <idea>`` and judged against its
+base."""
+HALF_LIVES: Final[tuple[float, ...]] = (2.0, 4.0, 8.0)
+"""Idea 90: training rows weighted by ``0.5 ** (age in seasons / half-life)``."""
+WINDOWS: Final[tuple[int, ...]] = (3, 5)
+"""Idea 91: train on the last N seasons only."""
+SHORT_SEASONS: Final[tuple[int, ...]] = (2019, 2020)
+"""Idea 106: the bubble season and the 72-game season with few fans, never trained on."""
+RIDGE_ALPHAS: Final[tuple[float, ...]] = (1.0, 30.0, 1000.0)
+"""Idea 86: ``alpha`` of the margin ridge (inputs standardised, about 10,000-17,000 rows)."""
+
+
+def _logistic(
+    name: str, feature_set: FeatureSetName, c: float, policy: TrainingPolicy | None = None
+) -> Candidate:
+    return Candidate(
+        name=name, kind="logistic", feature_set=feature_set, inverse_regularization=c, policy=policy
+    )
+
+
+def _first_batch() -> tuple[Candidate, ...]:
+    """Ideas 86, 90, 91, 100, 106 and 118 on :data:`BATCH_BASES`."""
+    batch: list[Candidate] = []
+    for base, (feature_set, c) in BATCH_BASES.items():
+        batch += [
+            _logistic(
+                f"{base} half-life {h:g}", feature_set, c, TrainingPolicy(half_life_seasons=h)
+            )
+            for h in HALF_LIVES
+        ]
+        batch += [
+            _logistic(f"{base} window {n}", feature_set, c, TrainingPolicy(window_seasons=n))
+            for n in WINDOWS
+        ]
+        batch.append(
+            _logistic(
+                f"{base} without 2019-2020",
+                feature_set,
+                c,
+                TrainingPolicy(excluded_seasons=SHORT_SEASONS),
+            )
+        )
+        batch += [
+            Candidate(
+                name=f"{base} margin ridge alpha={a:g}",
+                kind="margin_ridge",
+                feature_set=feature_set,
+                ridge_alpha=a,
+            )
+            for a in RIDGE_ALPHAS
+        ]
+        batch.append(_logistic(f"{base} +home_trend", f"{feature_set}+home_trend", c))
+    era_base, (_, era_c) = next(iter(BATCH_BASES.items()))
+    batch.append(_logistic(f"{era_base} era", ALL_COLUMNS_ERA_SET, era_c))
+    return tuple(batch)
+
+
+FIRST_BATCH_CANDIDATES: Final[tuple[Candidate, ...]] = _first_batch()
+"""Registered 2026-11-16 before any was scored. Idea 118 (era z-scores) applies only to the
+adopted model: the family baseline has none of the era-drifting level inputs."""
 
 CANDIDATES: Final[tuple[Candidate, ...]] = (
     Candidate(name="elo", kind="elo"),
@@ -174,10 +298,79 @@ CANDIDATES: Final[tuple[Candidate, ...]] = (
         )
         for c in FAMILY_INVERSE_REGULARIZATION
     ),
+    # finer C grid for the three tracked models, registered 2026-11-04 before it was scored
+    *(
+        Candidate(
+            name=f"{label} C={c}",
+            kind="logistic",
+            feature_set=feature_set,
+            inverse_regularization=c,
+        )
+        for label, feature_set in (
+            ("availability", "availability"),
+            ("availability+lineup14", "availability+lineup14"),
+            ("all columns", ALL_COLUMNS_SET),
+        )
+        for c in EXTRA_INVERSE_REGULARIZATION
+    ),
+    # the Kalman filter on the scoring margin (gold.game_kalman), registered 2026-11-02 before it
+    # was scored: alone, in place of Elo in the adopted model, and added to it
+    Candidate(name="kalman recalibrated", kind="logistic", feature_set="kalman_only"),
+    *(
+        Candidate(
+            name=f"availability kalman-for-elo C={c}",
+            kind="logistic",
+            feature_set="availability_kalman",
+            inverse_regularization=c,
+        )
+        for c in FAMILY_INVERSE_REGULARIZATION
+    ),
+    *(
+        Candidate(
+            name=f"availability+kalman C={c}",
+            kind="logistic",
+            feature_set="availability+kalman",
+            inverse_regularization=c,
+        )
+        for c in FAMILY_INVERSE_REGULARIZATION
+    ),
+    # the hierarchical Bayesian logistic regression (src.modeling.win_bayes), registered 2026-11-02
+    # before it was scored: the adopted inputs, with the Kalman family, and every column
+    Candidate(name="bayes availability", kind="bayes_logistic", feature_set="availability"),
+    Candidate(
+        name="bayes availability+kalman", kind="bayes_logistic", feature_set="availability+kalman"
+    ),
+    Candidate(name="bayes all columns", kind="bayes_logistic", feature_set=ALL_COLUMNS_SET),
     Candidate(
         name="lightgbm availability+all families",
         kind="lightgbm",
         feature_set="availability+" + "+".join(RESEARCH_FAMILIES),
+    ),
+    # the 200-ideas report's first batch (data/research/reports), registered 2026-11-16 before
+    # any was scored, each on the adopted model and on the family baseline (BATCH_BASES)
+    *FIRST_BATCH_CANDIDATES,
+    # stint RAPM behind tonight's rotation (gold.team_rapm; 200-ideas 26, 29, 45, 80), registered
+    # 2026-12-04 before any was scored: added to the family baseline, split into offence and
+    # defence, in place of the Game Score availability inputs, and added to the adopted model
+    *(
+        Candidate(
+            name=f"{label} C={c}",
+            kind="logistic",
+            feature_set=feature_set,
+            inverse_regularization=c,
+        )
+        for label, feature_set in (
+            ("availability+rapm", "availability+rapm"),
+            ("availability+rapm_split", "availability+rapm_split"),
+            ("compact+rapm", "compact+rapm"),
+        )
+        for c in FAMILY_INVERSE_REGULARIZATION
+    ),
+    Candidate(
+        name="all columns+rapm C=0.01",
+        kind="logistic",
+        feature_set=f"{ALL_COLUMNS_SET}+rapm",
+        inverse_regularization=0.01,
     ),
 )
 """The first nine were registered 2026-10-26 before any was scored; the four availability
@@ -186,8 +379,17 @@ the LightGBM on their columns, before any of them was scored; then, each before 
 the lineup14 candidates, the compact+lineup14 candidates and the all-columns candidates. Every
 candidate is registered before it is scored."""
 
-ADOPTED_MODEL: Final[str] = "availability C=0.1"
+ADOPTED_MODEL: Final[str] = "all columns C=0.01"
 """The adopted model (README §7). ``--confirm``, the backtest and the predictions use it.
+
+2026-11-04, adopted by the owner's decision, overriding the adoption rule: ``all columns C=0.01``
+(135 inputs; Brier 0.20770 on 2012-2018). ``--compare`` against ``availability C=0.1``: +0.00231
+on 2012-2018 (95% interval +0.00084 to +0.00373, 2/7 seasons better: the rule is NOT met) and
+−0.00152 on 2019-2025 (−0.00288 to −0.00021, 5/7). Fit once on 2011-2021 and tested on 2022-2025
+it scores 0.20687 against 0.20908. A widened ``C`` grid (:data:`EXTRA_INVERSE_REGULARIZATION`) found
+``all columns C=0.001`` better (0.20514 on 2012-2018; −0.00025 vs ``availability C=0.1`` there,
+not significant; −0.00234 on 2019-2025, 7/7), adopted for a few hours the same day and then
+reverted by the owner. The family experiments build on :data:`FAMILY_BASELINE`. Before it, ``availability C=0.1``:
 
 2026-10-26, player availability: ``--choose`` picked ``availability C=0.1`` on 2012-2018 (Brier
 0.20534 against 0.20864 for the previously adopted ``compact C=0.1`` and 0.20942 for Elo alone).
@@ -237,36 +439,81 @@ def feature_set_for(chosen: Candidate, allowed_columns: Sequence[str]) -> Featur
 # ---------------------------------------------------------------------------
 # Walk-forward
 # ---------------------------------------------------------------------------
+KEY_COLUMNS: Final[tuple[str, ...]] = ("game_id", "game_date", "season", "elo_prob_home")
+
+
+def cache_path(
+    chosen: Candidate, frame: pd.DataFrame, columns: Sequence[str], test_seasons: Sequence[int]
+) -> Path:
+    """Where a walk-forward run is saved, keyed by everything that determines it.
+
+    The key covers the candidate, the test seasons, the fitting code (:data:`CACHE_SOURCES`) and
+    the values of every row the run reads: its games, labels and input columns. A rebuilt table,
+    a new game or an edited builder therefore gives a new key, never a stale run.
+    """
+    margins = list(MARGIN_COLUMNS) if chosen.kind == "margin_ridge" else []
+    used = frame[[*KEY_COLUMNS, LABEL, *margins, *columns]]
+    rows = pd.util.hash_pandas_object(used, index=False).to_numpy()
+    text = "|".join(
+        (
+            chosen.model_dump_json(),
+            str(list(test_seasons)),
+            str(list(columns)),
+            source_fingerprint(CACHE_SOURCES),
+            hashlib.sha256(rows.tobytes()).hexdigest(),
+        )
+    )
+    key = hashlib.sha256(text.encode()).hexdigest()[:16]
+    slug = chosen.name.replace(" ", "_").replace("/", "-")
+    name = f"{slug}__{test_seasons[0]}-{test_seasons[-1]}__{key}.parquet"
+    return get_settings().paths.data_dir / CACHE_SUBDIRECTORY / name
+
+
 def predictions_for(
     chosen: Candidate,
     frame: pd.DataFrame,
     allowed_columns: Sequence[str],
     test_seasons: Sequence[int],
+    use_cache: bool = False,
 ) -> pd.DataFrame:
     """Out-of-sample probabilities of ``chosen`` for every game of ``test_seasons``.
+
+    With ``use_cache``, a run saved for the same candidate, seasons, code and data
+    (:func:`cache_path`) is read back instead of being refit, and a new run is saved.
 
     Returns:
         One row per game: ``game_id``, ``game_date``, ``season``, ``label``, ``probability``
         and Elo's ``elo_prob_home`` for comparison.
     """
     games = frame[frame["season"].isin(test_seasons)]
-    keep = ["game_id", "game_date", "season", "elo_prob_home"]
+    keep = list(KEY_COLUMNS)
     feature_set = feature_set_for(chosen, allowed_columns)
     if feature_set is None:
         result = games[keep].assign(label=games[LABEL], probability=games["elo_prob_home"])
         return result.reset_index(drop=True)
+    columns = list(feature_set.columns)
+    path = cache_path(chosen, frame, columns, test_seasons) if use_cache else None
+    if path is not None and path.exists():
+        logger.info("%s: saved run %s", chosen.name, path.name)
+        return pd.read_parquet(path)
     predictions = walk_forward_predictions(
-        frame[list(feature_set.columns)],
-        frame[LABEL],
+        frame[columns],
+        chosen.fit_labels(frame),
         frame["season"],
         chosen.builder(),
         test_seasons,
+        policy=chosen.policy,
     )
-    return (
+    result = (
         frame.loc[predictions.index, keep]
-        .join(predictions[["label", "probability"]])
+        .assign(label=frame.loc[predictions.index, LABEL])
+        .join(predictions[["probability"]])
         .reset_index(drop=True)
     )
+    if path is not None:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        result.to_parquet(path)
+    return result
 
 
 class CandidateScore(BaseModel):
@@ -302,24 +549,53 @@ def candidate_score(name: str, predictions: pd.DataFrame) -> CandidateScore:
     )
 
 
+def _selection_score(
+    registered: Candidate, frame: pd.DataFrame, allowed_columns: Sequence[str], use_cache: bool
+) -> CandidateScore:
+    predictions = predictions_for(registered, frame, allowed_columns, SELECTION_SEASONS, use_cache)
+    return candidate_score(registered.name, predictions)
+
+
+def _inputs_of(
+    registered: Candidate, frame: pd.DataFrame, allowed_columns: Sequence[str]
+) -> pd.DataFrame:
+    """The rows a worker needs to score ``registered``: the keys, the label and its inputs."""
+    feature_set = feature_set_for(registered, allowed_columns)
+    columns = list(feature_set.columns) if feature_set else []
+    return frame[list(dict.fromkeys([*KEY_COLUMNS, LABEL, *columns]))]
+
+
 def choose(
     frame: pd.DataFrame,
     allowed_columns: Sequence[str],
     candidates: Sequence[Candidate] = CANDIDATES,
+    use_cache: bool = False,
+    n_jobs: int = 1,
 ) -> list[CandidateScore]:
-    """Every candidate scored on :data:`SELECTION_SEASONS`, best Brier first."""
-    scores = [
-        candidate_score(
-            registered.name,
-            predictions_for(registered, frame, allowed_columns, SELECTION_SEASONS),
+    """Every candidate scored on :data:`SELECTION_SEASONS`, best Brier first.
+
+    With ``n_jobs`` above 1 the logistic regressions are scored in that many processes; the
+    boosters and the Bayesian models, which use several cores each, are scored one at a time.
+    Every fit is seeded, so the scores do not depend on ``n_jobs``.
+    """
+    alone = [c for c in candidates if n_jobs == 1 or c.kind != "logistic"]
+    together = [c for c in candidates if c not in alone]
+    scores = [_selection_score(c, frame, allowed_columns, use_cache) for c in alone]
+    if together:
+        scores += Parallel(n_jobs=n_jobs)(
+            delayed(_selection_score)(
+                c, _inputs_of(c, frame, allowed_columns), allowed_columns, use_cache
+            )
+            for c in together
         )
-        for registered in candidates
-    ]
     return sorted(scores, key=lambda result: result.brier)
 
 
 def confirm(
-    frame: pd.DataFrame, allowed_columns: Sequence[str], name: str = ADOPTED_MODEL
+    frame: pd.DataFrame,
+    allowed_columns: Sequence[str],
+    name: str = ADOPTED_MODEL,
+    use_cache: bool = False,
 ) -> tuple[pd.DataFrame, PairedBrierComparison]:
     """The adopted model against Elo alone on :data:`CONFIRMATION_SEASONS`.
 
@@ -327,7 +603,9 @@ def confirm(
         The per-season table (games, model and Elo Brier, accuracy of each) and the paired
         comparison over every confirmation game.
     """
-    predictions = predictions_for(candidate(name), frame, allowed_columns, CONFIRMATION_SEASONS)
+    predictions = predictions_for(
+        candidate(name), frame, allowed_columns, CONFIRMATION_SEASONS, use_cache
+    )
     return season_report(predictions), paired_brier_difference(
         predictions["label"],
         predictions["elo_prob_home"],
@@ -376,6 +654,7 @@ def compare(
     allowed_columns: Sequence[str],
     name: str,
     baseline: str = ADOPTED_MODEL,
+    use_cache: bool = False,
 ) -> AdoptionVerdict:
     """Candidate ``name`` against ``baseline``, game by game, on both season sets."""
     results: dict[str, PairedBrierComparison] = {}
@@ -383,8 +662,8 @@ def compare(
         ("selection", SELECTION_SEASONS),
         ("confirmation", CONFIRMATION_SEASONS),
     ):
-        base = predictions_for(candidate(baseline), frame, allowed_columns, seasons)
-        new = predictions_for(candidate(name), frame, allowed_columns, seasons)
+        base = predictions_for(candidate(baseline), frame, allowed_columns, seasons, use_cache)
+        new = predictions_for(candidate(name), frame, allowed_columns, seasons, use_cache)
         results[label] = paired_brier_difference(
             base["label"],
             base["probability"],
@@ -398,21 +677,22 @@ def compare(
 # ---------------------------------------------------------------------------
 # CLI
 # ---------------------------------------------------------------------------
-def _allowed(connection: duckdb.DuckDBPyConnection) -> list[str]:
+def allowed_columns_of(connection: duckdb.DuckDBPyConnection) -> list[str]:
+    """``platinum.game_features``' columns on the pre-tip-off allowlist, in table order."""
     allowed = load_allowed_feature_columns(connection)
     columns = [row[0] for row in connection.execute("DESCRIBE platinum.game_features").fetchall()]
     return [column for column in columns if column in allowed]
 
 
-def run_choose(only: str | None = None) -> int:
+def run_choose(only: str | None = None, use_cache: bool = True) -> int:
     """``--choose``: print every candidate's selection-season scores.
 
     With ``only``, just the candidates whose name contains it.
     """
     with connect(read_only=True) as connection:
-        frame, allowed = load_training_frame(connection), _allowed(connection)
+        frame, allowed = load_training_frame(connection), allowed_columns_of(connection)
     candidates = [c for c in CANDIDATES if only is None or only in c.name]
-    scores = choose(frame, allowed, candidates)
+    scores = choose(frame, allowed, candidates, use_cache, get_settings().runtime.n_jobs)
     table = pd.DataFrame([result.model_dump() for result in scores]).round(5)
     print(f"Selection seasons {SELECTION_SEASONS[0]}-{SELECTION_SEASONS[-1]} (best first):\n")
     print(table.to_string(index=False))
@@ -420,11 +700,11 @@ def run_choose(only: str | None = None) -> int:
     return 0
 
 
-def run_confirm() -> int:
+def run_confirm(use_cache: bool = True) -> int:
     """``--confirm``: print the adopted model against Elo on the confirmation seasons."""
     with connect(read_only=True) as connection:
-        frame, allowed = load_training_frame(connection), _allowed(connection)
-    report, comparison = confirm(frame, allowed)
+        frame, allowed = load_training_frame(connection), allowed_columns_of(connection)
+    report, comparison = confirm(frame, allowed, use_cache=use_cache)
     print(f"{ADOPTED_MODEL} vs Elo alone, confirmation seasons:\n")
     print(report.to_string())
     print(
@@ -433,18 +713,20 @@ def run_confirm() -> int:
         f"{comparison.seasons_improved}/{len(comparison.season_differences)} seasons improved; "
         f"adoption rule {'met' if comparison.meets_adoption_rule() else 'NOT met'}"
     )
-    current = predictions_for(candidate(ADOPTED_MODEL), frame, allowed, (CURRENT_SEASON,))
+    current = predictions_for(candidate(ADOPTED_MODEL), frame, allowed, REPORTED_SEASONS, use_cache)
     if not current.empty:
-        print(f"\n{CURRENT_SEASON} so far (not part of any choice):")
+        print(
+            f"\nSince the confirmation seasons, to {CURRENT_SEASON} so far (not part of any choice):"
+        )
         print(season_report(current).to_string())
     return 0
 
 
-def run_compare(name: str, against: str = ADOPTED_MODEL) -> int:
+def run_compare(name: str, against: str = ADOPTED_MODEL, use_cache: bool = True) -> int:
     """``--compare NAME``: the candidate against ``against`` (the adopted model) on both season sets."""
     with connect(read_only=True) as connection:
-        frame, allowed = load_training_frame(connection), _allowed(connection)
-    verdict = compare(frame, allowed, name, against)
+        frame, allowed = load_training_frame(connection), allowed_columns_of(connection)
+    verdict = compare(frame, allowed, name, against, use_cache)
     for label, result in (("selection", verdict.selection), ("confirmation", verdict.confirmation)):
         print(
             f"{label:12} {name} − {verdict.baseline}: {result.mean_difference:+.5f} "
@@ -458,9 +740,9 @@ def run_compare(name: str, against: str = ADOPTED_MODEL) -> int:
 
 def run_record() -> int:
     """``--record``: save the adopted model's walk-forward run over every test season."""
-    test_seasons = (*SELECTION_SEASONS, *CONFIRMATION_SEASONS, CURRENT_SEASON)
+    test_seasons = (*SELECTION_SEASONS, *CONFIRMATION_SEASONS, *REPORTED_SEASONS)
     with connect() as connection:
-        frame, allowed = load_training_frame(connection), _allowed(connection)
+        frame, allowed = load_training_frame(connection), allowed_columns_of(connection)
         chosen = candidate(ADOPTED_MODEL)
         predictions = predictions_for(chosen, frame, allowed, test_seasons)
         feature_set = feature_set_for(chosen, allowed)
@@ -491,16 +773,19 @@ def main(argv: list[str] | None = None) -> int:
     action.add_argument("--compare", metavar="NAME", help="a candidate vs the adopted model")
     parser.add_argument("--against", default=ADOPTED_MODEL, help="--compare against this candidate")
     parser.add_argument("--only", help="--choose: only candidates whose name contains this")
+    parser.add_argument(
+        "--no-cache", action="store_true", help="refit every run; neither read nor save runs"
+    )
     arguments = parser.parse_args(argv)
+    use_cache = not arguments.no_cache
     if arguments.choose:
-        return run_choose(arguments.only)
+        return run_choose(arguments.only, use_cache)
     if arguments.confirm:
-        return run_confirm()
+        return run_confirm(use_cache)
     if arguments.compare:
-        return run_compare(arguments.compare, arguments.against)
+        return run_compare(arguments.compare, arguments.against, use_cache)
     return run_record()
 
 
 if __name__ == "__main__":
-    np.seterr(all="ignore")
     sys.exit(main())

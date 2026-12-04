@@ -43,6 +43,7 @@ season, stamping every row again; ``snapshot``: every fetch is kept whole."""
 STAMPED_SINCE: Final[date] = date(2026, 10, 31)
 """The first day fetches were stamped. A row dated earlier with no time is legacy."""
 PREDICTIONS_TABLE: Final[str] = "meta.game_predictions"
+PROP_PREDICTIONS_TABLE: Final[str] = "meta.player_prop_predictions"
 FUTURE_TOLERANCE: Final[timedelta] = timedelta(minutes=5)
 """Clock skew allowed before a time counts as in the future."""
 
@@ -83,7 +84,15 @@ GAME_DAY_SOURCES: Final[tuple[TimedSource, ...]] = (
         model_input=False,
     ),
     TimedSource(
+        table="bronze.odds_api_player_prop_snapshots", time_column="snapshot_ts", kind="snapshot",
+        row_date="CAST(cutoff_ts AS DATE)", model_input=False,
+    ),
+    TimedSource(
         table=PREDICTIONS_TABLE, time_column="predicted_at", kind="appended", model_input=False
+    ),
+    TimedSource(
+        table=PROP_PREDICTIONS_TABLE, time_column="predicted_at", kind="appended",
+        model_input=False,
     ),
     TimedSource(table="meta.ingest_log", time_column="loaded_at", kind="appended", model_input=False),
 )  # fmt: skip
@@ -196,22 +205,27 @@ def _source_issues(
     return issues
 
 
-def prediction_issues(connection: duckdb.DuckDBPyConnection) -> list[TimingIssue]:
-    """Predictions made at or after tip-off, or before the latest input they could have used."""
-    columns = column_types(connection, PREDICTIONS_TABLE)
+def prediction_issues(
+    connection: duckdb.DuckDBPyConnection,
+    tables: Iterable[str] = (PREDICTIONS_TABLE, PROP_PREDICTIONS_TABLE),
+) -> list[TimingIssue]:
+    """Predictions made at or after tip-off, or before the latest input they could have used.
+
+    Checks each saved-predictions table that exists (the game and the player prop predictions).
+    """
     issues = []
     checks = (
         ("tipoff_utc", "after tip-off", "predicted_at >= tipoff_utc", "made at or after tip-off"),
         ("inputs_as_of", "inputs after", "inputs_as_of > predicted_at", "made before their inputs"),
     )
-    for column, check, condition, detail in checks:
-        if column not in columns:
-            continue
-        count = fetch_count(
-            connection, f"SELECT count(*) FROM {PREDICTIONS_TABLE} WHERE {condition}"
-        )
-        if count:
-            issues.append(TimingIssue(PREDICTIONS_TABLE, check, f"{count} predictions {detail}"))
+    for table in tables:
+        columns = column_types(connection, table)
+        for column, check, condition, detail in checks:
+            if column not in columns:
+                continue
+            count = fetch_count(connection, f"SELECT count(*) FROM {table} WHERE {condition}")
+            if count:
+                issues.append(TimingIssue(table, check, f"{count} predictions {detail}"))
     return issues
 
 

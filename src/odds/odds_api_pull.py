@@ -65,6 +65,9 @@ DEFAULT_BOOKS: Final[tuple[str, ...]] = (
 )
 DEFAULT_SEASONS: Final[tuple[int, ...]] = (2023, 2024, 2025)
 """Seasons by start year: 2023 is 2023-24."""
+HISTORY_START: Final[dt.date] = dt.date(2020, 6, 6)
+"""The first day The Odds API has historical featured-market (moneyline) odds. Game days before
+it are skipped, so the 2019-20 season is pulled from the bubble (2020-07-30) on."""
 LOCAL_TIME: Final[ZoneInfo] = ZoneInfo("America/New_York")
 SLOT: Final[dt.timedelta] = dt.timedelta(hours=1)
 CREDITS_PER_MARKET_REGION: Final[int] = 10
@@ -110,10 +113,14 @@ def redact(text: str, api_key: str) -> str:
     return text.replace(api_key, "***") if api_key else text
 
 
-def game_dates(connection: duckdb.DuckDBPyConnection, seasons: Sequence[int]) -> list[dt.date]:
-    """Every date with a counted game in ``seasons``, from ``silver.games``."""
+def game_dates(
+    connection: duckdb.DuckDBPyConnection,
+    seasons: Sequence[int],
+    since: dt.date = HISTORY_START,
+) -> list[dt.date]:
+    """Every date from ``since`` with a counted game in ``seasons``, from ``silver.games``."""
     rows = connection.execute(GAME_DATES_SQL, [list(seasons)]).fetchall()
-    return [row[0] for row in rows]
+    return [row[0] for row in rows if row[0] >= since]
 
 
 def day_instants(day: dt.date) -> list[dt.datetime]:
@@ -361,6 +368,14 @@ def parse_seasons(text: str) -> tuple[int, ...]:
     return tuple(seasons)
 
 
+def parse_date(text: str) -> dt.date:
+    """A ``YYYY-MM-DD`` date."""
+    try:
+        return dt.date.fromisoformat(text)
+    except ValueError:
+        raise argparse.ArgumentTypeError(f"not a YYYY-MM-DD date: {text}") from None
+
+
 def parse_args(argv: Sequence[str] | None) -> argparse.Namespace:
     """Command-line options; ``argv=None`` reads ``sys.argv``."""
     parser = argparse.ArgumentParser(description=(__doc__ or "").split("\n", 1)[0])
@@ -369,6 +384,12 @@ def parse_args(argv: Sequence[str] | None) -> argparse.Namespace:
         type=parse_seasons,
         default=DEFAULT_SEASONS,
         help="season start years, comma-separated (default: 2023,2024,2025)",
+    )
+    parser.add_argument(
+        "--since",
+        type=parse_date,
+        default=HISTORY_START,
+        help=f"skip game days before this date (default: {HISTORY_START}, when the history starts)",
     )
     parser.add_argument(
         "--out", type=Path, default=None, help=f"output file (default: {OUTPUT_NAME})"
@@ -415,7 +436,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     args = parse_args(argv)
     out = output_path(args)
     with connect(read_only=True) as connection:
-        dates = game_dates(connection, args.seasons)
+        dates = game_dates(connection, args.seasons, args.since)
     if not dates:
         print(f"no games in silver.games for seasons {list(args.seasons)}", file=sys.stderr)
         return 1

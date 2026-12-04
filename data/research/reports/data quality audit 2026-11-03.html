@@ -1,0 +1,147 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>NBA Warehouse Audit</title>
+<style>
+  body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; max-width: 960px; margin: 0 auto; padding: 32px 16px; color: #1a1a1a; background: #fff; }
+  h1 { font-size: 1.6rem; font-weight: 700; margin-bottom: 4px; }
+  h2 { font-size: 1.1rem; font-weight: 600; margin-top: 32px; margin-bottom: 8px; border-bottom: 2px solid #e5e5e5; padding-bottom: 4px; }
+  h3 { font-size: 0.95rem; font-weight: 600; margin-top: 20px; color: #444; }
+  .meta { font-size: 0.85rem; color: #666; margin-bottom: 24px; }
+  .badge { display: inline-block; padding: 2px 10px; border-radius: 12px; font-size: 0.75rem; font-weight: 600; white-space: nowrap; }
+  .pass  { background: #d1fae5; color: #065f46; }
+  .warn  { background: #fef3c7; color: #92400e; }
+  .fail  { background: #fee2e2; color: #991b1b; }
+  .skip  { background: #f3f4f6; color: #6b7280; }
+  .wrap { overflow-x: auto; }
+  table { border-collapse: collapse; width: 100%; font-size: 0.85rem; margin-top: 8px; }
+  th { background: #f4f4f4; font-weight: 600; padding: 8px 10px; text-align: left; border: 1px solid #ddd; }
+  td { padding: 6px 10px; border: 1px solid #eee; vertical-align: top; }
+  tr:nth-child(even) { background: #fafafa; }
+  code { font-size: 0.8rem; background: #f4f4f4; padding: 0 3px; border-radius: 3px; }
+  .score-box { display: flex; gap: 12px; flex-wrap: wrap; margin: 12px 0; }
+  .score-card { border: 1px solid #e5e5e5; border-radius: 8px; padding: 12px 16px; min-width: 110px; text-align: center; }
+  .score-card .label { font-size: 0.75rem; color: #666; margin-bottom: 4px; }
+  .score-card .value { font-size: 1.8rem; font-weight: 700; }
+  .overall { background: #f0f9ff; border-color: #bae6fd; }
+</style>
+</head>
+<body>
+
+<h1>Data Quality Audit Report</h1>
+<div class="meta">
+  <strong>Dataset:</strong> <code>data/warehouse.duckdb</code> (56 tables, 4 views) &nbsp;|&nbsp;
+  <strong>Assessed by:</strong> Claude, for John &nbsp;|&nbsp;
+  <strong>Date:</strong> 2026-11-03 &nbsp;|&nbsp;
+  <strong>Rows assessed:</strong> about 23.5 million, full tables, read-only (nothing changed)
+</div>
+
+<h2>Overall Quality Score</h2>
+<div class="score-box">
+  <div class="score-card overall"><div class="label">Overall</div><div class="value" style="color:#1d4ed8">7.7</div><div class="label">/ 10</div></div>
+  <div class="score-card"><div class="label">Completeness</div><div class="value">7.0</div></div>
+  <div class="score-card"><div class="label">Accuracy</div><div class="value">7.5</div></div>
+  <div class="score-card"><div class="label">Consistency</div><div class="value">8.0</div></div>
+  <div class="score-card"><div class="label">Timeliness</div><div class="value">6.0</div></div>
+  <div class="score-card"><div class="label">Uniqueness</div><div class="value">9.5</div></div>
+  <div class="score-card"><div class="label">Validity</div><div class="value">8.5</div></div>
+</div>
+
+<p><strong>Verdict:</strong> <span class="badge warn">CONDITIONAL</span> The history (2011-2025) is clean and reconciles exactly. Three finished games from Oct 31 and Nov 1 are missing from every game table, so game-day predictions for six teams use stale state until they are fixed.</p>
+
+<p><strong>Status, 2026-11-03 evening:</strong> findings 1-4, 7 and 11 are fixed and the warehouse rebuilt (README §7, "Data-quality audit"). 8 and 9 needed no change: the matchers already handle the name variants, and the close rules drop the extreme prices. 5, 6 and 10 can't be fixed in the data: missed predictions can't be made after the fact, the rebound percentages are missing at the source, and 2026-27 odds need a paid pull. They are listed in README §9.</p>
+
+<h2>Check Results</h2>
+
+<h3>1. Completeness: Null Audit (every column of every table)</h3>
+<div class="wrap"><table>
+  <tr><th>Column</th><th>Null %</th><th>Threshold</th><th>Status</th><th>Notes</th></tr>
+  <tr><td>Contract key columns (all tables)</td><td>0%</td><td>0%</td><td><span class="badge pass">PASS</span></td><td>No NULL in any part of any grain</td></tr>
+  <tr><td><code>silver.games</code> rows vs schedule finals</td><td>3 of 20,604 games missing</td><td>0</td><td><span class="badge fail">FAIL</span></td><td>Finding #1</td></tr>
+  <tr><td><code>gold.player_game_features.experience_years</code></td><td>14.4%</td><td>5%</td><td><span class="badge fail">FAIL</span></td><td>NULL for every undrafted player (finding #4)</td></tr>
+  <tr><td><code>bronze.nba_team_advanced.reb_pct</code> (2010-16)</td><td>12.2% overall</td><td>5%</td><td><span class="badge warn">WARN</span></td><td>0% from 2017; nothing reads it</td></tr>
+  <tr><td><code>meta.game_predictions</code> coverage, 2026-27</td><td>75 played games with no prediction</td><td>0</td><td><span class="badge warn">WARN</span></td><td>Before hourly logging began</td></tr>
+  <tr><td><code>min_rank_on_team</code>, <code>usage_rank_on_team</code></td><td>24.5%</td><td>by definition</td><td><span class="badge pass">PASS</span></td><td>Defined only for the available rotation</td></tr>
+  <tr><td>Rolling gold features (form, style, lineup)</td><td>1-11%</td><td>season start</td><td><span class="badge pass">PASS</span></td><td>Early-season windows; next game days fully populated</td></tr>
+</table></div>
+
+<h3>2. Uniqueness: Duplicate Detection</h3>
+<div class="wrap"><table>
+  <tr><th>Check</th><th>Count</th><th>%</th><th>Status</th><th>Notes</th></tr>
+  <tr><td>Contract grains (45 tables, <code>--validate</code>)</td><td>0</td><td>0%</td><td><span class="badge pass">PASS</span></td><td></td></tr>
+  <tr><td>Full-row duplicates in <code>meta.*</code></td><td>0</td><td>0%</td><td><span class="badge pass">PASS</span></td><td>11 tables</td></tr>
+  <tr><td>Natural keys: predictions, run predictions, build state</td><td>0</td><td>0%</td><td><span class="badge pass">PASS</span></td><td></td></tr>
+  <tr><td>Team twice on a date; same matchup twice on a date</td><td>0</td><td>0%</td><td><span class="badge pass">PASS</span></td><td>Played and upcoming</td></tr>
+  <tr><td>Same name, different player</td><td>4 names</td><td>n/a</td><td><span class="badge warn">WARN</span></td><td>Real people; a risk only for name matching</td></tr>
+</table></div>
+
+<h3>3. Consistency: Referential Integrity (64 relationships)</h3>
+<div class="wrap"><table>
+  <tr><th>Relationship</th><th>Orphan rows</th><th>Orphan %</th><th>Status</th></tr>
+  <tr><td>Game spine ↔ every gold / platinum team and game table (both directions)</td><td>0</td><td>0%</td><td><span class="badge pass">PASS</span></td></tr>
+  <tr><td>Odds, closes, injury absences, predictions → games</td><td>0</td><td>0%</td><td><span class="badge pass">PASS</span></td></tr>
+  <tr><td>Allowlists → platinum columns; labels absent from allowlists</td><td>0</td><td>0%</td><td><span class="badge pass">PASS</span></td></tr>
+  <tr><td>Box score (played) → <code>gold.player_game_features</code></td><td>323</td><td>0.07%</td><td><span class="badge fail">FAIL</span></td></tr>
+  <tr><td><code>gold.player_bayes_rates</code> → <code>gold.player_game_features</code></td><td>6</td><td>0.00%</td><td><span class="badge fail">FAIL</span></td></tr>
+  <tr><td><code>platinum.player_prop_lines</code> → box score</td><td>3,847</td><td>1.59%</td><td><span class="badge pass">PASS</span></td></tr>
+  <tr><td>Player-seasons → <code>bronze.nba_player_bio</code></td><td>9</td><td>0.10%</td><td><span class="badge pass">PASS</span></td></tr>
+  <tr><td>Team box score → team advanced / misc / scoring</td><td>2</td><td>0.00%</td><td><span class="badge pass">PASS</span></td></tr>
+</table></div>
+<p style="font-size:0.8rem;color:#666">Of the 323, 322 are zero-minute appearances (excluded by design); the other is Booker (#2). The prop orphans are priced players who did not play, the bio orphans are the documented 9 player-seasons, and the 2 team orphans are the cancelled 2013 Boston game.</p>
+
+<h3>4. Accuracy / Validity: Value Ranges and Cross-Field Rules (49 rules)</h3>
+<div class="wrap"><table>
+  <tr><th>Column</th><th>Rule</th><th>Violations</th><th>Status</th><th>Notes</th></tr>
+  <tr><td>Team and player box scores</td><td>pts = 2·FGM + 3PM + FTM; made ≤ attempted; reb = oreb + dreb</td><td>0</td><td><span class="badge pass">PASS</span></td><td>477k rows</td></tr>
+  <tr><td>Team points vs sum of player points</td><td>equal</td><td>0</td><td><span class="badge pass">PASS</span></td><td>41,202 team-games</td></tr>
+  <tr><td><code>silver.games</code></td><td>scores 50-200, home_win = score order, OT 0-6</td><td>0</td><td><span class="badge pass">PASS</span></td><td></td></tr>
+  <tr><td>Box-score vs advanced minutes</td><td>within 5 min</td><td>53</td><td><span class="badge fail">FAIL</span></td><td>The 3 stuck games and Booker (#1, #2)</td></tr>
+  <tr><td>Elo, Kalman, model probabilities</td><td>Elo 1100-1900; probabilities 0-1</td><td>0</td><td><span class="badge pass">PASS</span></td><td></td></tr>
+  <tr><td><code>platinum.game_odds</code></td><td>no-vig sums to 1, decimal &gt; 1, overround 1.00-1.12, close before tip</td><td>0</td><td><span class="badge pass">PASS</span></td><td></td></tr>
+  <tr><td><code>silver.odds_api_h2h_prices.price</code></td><td>|price| ≤ 20,000</td><td>454</td><td><span class="badge warn">WARN</span></td><td>452 in-play, kept by design</td></tr>
+  <tr><td><code>meta.game_predictions</code></td><td>before tip-off; inputs and injury snapshot ≤ predicted_at</td><td>0</td><td><span class="badge pass">PASS</span></td><td>Leakage guard holds</td></tr>
+  <tr><td><code>bronze.nba_player_bio.draft_number</code></td><td>1-60 or NULL</td><td>19</td><td><span class="badge warn">WARN</span></td><td>0 used for undrafted (#7)</td></tr>
+</table></div>
+
+<h3>5. Timeliness: Freshness</h3>
+<div class="wrap"><table>
+  <tr><th>Source</th><th>Latest record</th><th>Lag</th><th>SLA</th><th>Status</th></tr>
+  <tr><td>Game logs / schedule (<code>fetched_at</code>)</td><td>2026-11-03 19:30 UTC</td><td>3.5 h</td><td>25 h</td><td><span class="badge pass">PASS</span></td></tr>
+  <tr><td>Played games in <code>silver.games</code></td><td>through 2026-11-02</td><td>3 games stuck since Oct 31 / Nov 1</td><td>next update</td><td><span class="badge fail">FAIL</span></td></tr>
+  <tr><td>ESPN injury report</td><td>2026-11-03 22:45 UTC</td><td>0.2 h</td><td>before tip</td><td><span class="badge pass">PASS</span></td></tr>
+  <tr><td>Saved predictions</td><td>2026-11-03 22:47 UTC</td><td>0.2 h</td><td>hourly</td><td><span class="badge pass">PASS</span></td></tr>
+  <tr><td>Player and prop chain (<code>--check</code>)</td><td>5 tables stale</td><td>built before upstream</td><td>0</td><td><span class="badge fail">FAIL</span></td></tr>
+  <tr><td>Moneyline and prop odds</td><td>2026-06-13</td><td>~4.5 months</td><td>manual pull</td><td><span class="badge skip">KNOWN</span></td></tr>
+</table></div>
+
+<h2>Findings and Recommendations</h2>
+<div class="wrap"><table>
+  <tr><th>#</th><th>Severity</th><th>Dimension</th><th>Finding</th><th>Recommendation</th><th>Owner</th></tr>
+  <tr><td>1</td><td><span class="badge fail">CRITICAL</span></td><td>Completeness</td>
+    <td>CHA–PHI (Oct 31), ORL–BOS and IND–BKN (Nov 1) are final on the schedule but missing from <code>silver.games</code>, <code>upcoming_games</code> and <code>platinum.game_features</code>. Bronze holds box scores fetched mid-game (120 min, no W/L, 49–49 / 60–50 / 40–43). The insert-only fetch never replaces them; silver needs a W/L and upcoming excludes finals, so they fall through both. The <code>no_ties</code> and minutes gates failed for this on Oct 26 but no longer see it.</td>
+    <td>Refetch rows for games that are final on the schedule but have no result; add a gate that every schedule-final game is in <code>silver.games</code>.</td><td>John</td></tr>
+  <tr><td>2</td><td><span class="badge fail">HIGH</span></td><td>Accuracy</td>
+    <td>Booker, PHX at OKC Oct 26: box score 34 min, advanced log 0 min. The builder prefers the advanced minutes, so the appearance is dropped, and the matching gate uses the same rule.</td>
+    <td>Prefer the box score, or flag, when the two sources differ by more than a few minutes.</td><td>John</td></tr>
+  <tr><td>3</td><td><span class="badge fail">HIGH</span></td><td>Timeliness</td>
+    <td>5 stale tables in the player/prop chain; <code>gold.player_bayes_rates</code> has 6 rows the current spine lacks.</td>
+    <td>Run the rebuild commands <code>--check</code> prints.</td><td>John</td></tr>
+  <tr><td>4</td><td><span class="badge warn">MEDIUM</span></td><td>Completeness</td>
+    <td><code>experience_years</code> NULL for every undrafted player (14.4% of player-games).</td>
+    <td>Derive experience from first NBA appearance; update README §9.7.</td><td>John</td></tr>
+  <tr><td>5</td><td><span class="badge skip">LOW</span></td><td>Completeness</td><td>75 early-season games have no saved prediction.</td><td>Note as the start of the live log.</td><td>John</td></tr>
+  <tr><td>6</td><td><span class="badge skip">LOW</span></td><td>Completeness</td><td>Team advanced rebound % missing in 2010-2016.</td><td>Document; unused.</td><td>John</td></tr>
+  <tr><td>7</td><td><span class="badge skip">LOW</span></td><td>Validity</td><td><code>draft_number</code> 0 vs NULL for undrafted; Walker Russell drafted "1982 #78".</td><td>Normalise 0 to NULL.</td><td>John</td></tr>
+  <tr><td>8</td><td><span class="badge skip">LOW</span></td><td>Consistency</td><td>4 shared names, 4 players with accent or suffix variants.</td><td>Match on id where possible.</td><td>John</td></tr>
+  <tr><td>9</td><td><span class="badge skip">LOW</span></td><td>Accuracy</td><td>454 extreme moneyline prices, 2 of them pre-tip.</td><td>None; close rules handle them.</td><td>John</td></tr>
+  <tr><td>10</td><td><span class="badge skip">LOW</span></td><td>Timeliness</td><td>No 2026-27 odds.</td><td>Known (README §9.5).</td><td>John</td></tr>
+  <tr><td>11</td><td><span class="badge skip">LOW</span></td><td>Documentation</td><td>README §3 lists three <code>meta.prop_*</code> tables that do not exist; <code>meta.*</code> has no contracts.</td><td>Update README or contracts.</td><td>John</td></tr>
+</table></div>
+
+<p style="font-size:0.75rem;color:#aaa;margin-top:32px">
+  Generated by the data-quality-audit skill. Checks ran as read-only SQL against the warehouse; the scorecard is in the matching .md file.
+</p>
+</body>
+</html>

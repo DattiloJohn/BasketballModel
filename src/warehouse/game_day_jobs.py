@@ -38,13 +38,13 @@ from typing import Any, Final
 from pydantic import BaseModel, ConfigDict
 
 from src.core.config import PROJECT_ROOT
-from src.modeling.backtest import ALL_COLUMNS_COMPARISON, LINEUP_COMPARISON
+from src.modeling.backtest import LINEUP_COMPARISON, PREVIOUS_COMPARISON
 from src.modeling.win_model import ADOPTED_MODEL
 
 PYTHON: Final[str] = "/Library/Frameworks/Python.framework/Versions/3.12/bin/python3"
 AGENTS_DIRECTORY: Final[Path] = Path.home() / "Library" / "LaunchAgents"
 LOG_DIRECTORY: Final[Path] = PROJECT_ROOT / "data" / "logs"
-LOGGED_MODELS: Final[tuple[str, ...]] = (ADOPTED_MODEL, LINEUP_COMPARISON, ALL_COLUMNS_COMPARISON)
+LOGGED_MODELS: Final[tuple[str, ...]] = (ADOPTED_MODEL, LINEUP_COMPARISON, PREVIOUS_COMPARISON)
 """The models logged every hour: the ones the betting dashboard bets by hour."""
 PREDICTION_HOURS: Final[tuple[int, ...]] = tuple(range(15, 23))
 PREDICTION_MINUTES: Final[tuple[int, ...]] = (15, 45)

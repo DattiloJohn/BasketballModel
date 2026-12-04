@@ -17,7 +17,7 @@ from sklearn.calibration import calibration_curve
 from sklearn.metrics import accuracy_score, brier_score_loss, log_loss, roc_auc_score, roc_curve
 from sklearn.pipeline import Pipeline
 
-from src.features.feature_sets import COLUMN_DESCRIPTIONS
+from src.features.feature_sets import COLUMN_DESCRIPTIONS, ColumnDescription
 from src.modeling.model_search import DECISION_THRESHOLD, ModelSearchResult
 from src.modeling.run_models import Features, Labels, ProbabilityModel, home_win_probability
 from src.modeling.win_model import ADOPTED_MODEL, CandidateScore
@@ -32,15 +32,21 @@ LEADERBOARD_COLUMNS: Final[tuple[str, ...]] = (
 )  # fmt: skip
 
 
-def feature_table(frame: pd.DataFrame, columns: Sequence[str]) -> pd.DataFrame:
+def feature_table(
+    frame: pd.DataFrame,
+    columns: Sequence[str],
+    descriptions: Mapping[str, ColumnDescription] = COLUMN_DESCRIPTIONS,
+) -> pd.DataFrame:
     """One row per model input, in model order: meaning, source table and summary statistics.
+
+    ``descriptions`` names each column (the player props pass their own).
 
     ``missing_pct`` is the share of games with no value (season openers have no form yet; the
     model fills them with training medians).
     """
     rows = []
     for position, column in enumerate(columns, start=1):
-        described = COLUMN_DESCRIPTIONS.get(column)
+        described = descriptions.get(column)
         values = pd.to_numeric(frame[column], errors="coerce")
         rows.append(
             {

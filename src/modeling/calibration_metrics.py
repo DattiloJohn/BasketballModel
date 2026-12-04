@@ -277,6 +277,40 @@ def calendar_day_codes(dates: ArrayLike) -> NDArray[np.int64]:
     return codes.astype(np.int64)
 
 
+def paired_loss_difference(
+    baseline_loss: ArrayLike,
+    candidate_loss: ArrayLike,
+    dates: ArrayLike,
+    seasons: ArrayLike,
+    n_resamples: int = 2000,
+    seed: int = 0,
+    confidence: float = 0.95,
+) -> PairedBrierComparison:
+    """Compare two models' per-row losses on the same rows (candidate minus baseline).
+
+    Rows on one calendar day share conditions (league-wide scoring, injury news), so the
+    bootstrap resamples calendar days, not rows. Any loss works: a squared error, a CRPS, a log
+    loss. The result is named for the Brier score it was first written for.
+    """
+    difference = np.asarray(candidate_loss, dtype=float) - np.asarray(baseline_loss, dtype=float)
+    date_codes = calendar_day_codes(dates)
+    date_sums = np.bincount(date_codes, weights=difference)
+    date_counts = np.bincount(date_codes).astype(float)
+    rng = np.random.default_rng(seed)
+    draws = rng.integers(0, len(date_sums), size=(n_resamples, len(date_sums)))
+    resampled = date_sums[draws].sum(axis=1) / date_counts[draws].sum(axis=1)
+    tail = (1 - confidence) / 2
+    by_season = pd.Series(difference).groupby(np.asarray(seasons)).mean()
+    return PairedBrierComparison(
+        games=len(difference),
+        mean_difference=float(difference.mean()),
+        ci_low=float(np.quantile(resampled, tail)),
+        ci_high=float(np.quantile(resampled, 1 - tail)),
+        season_differences={int(season): float(value) for season, value in by_season.items()},
+        seasons_improved=int((by_season < 0).sum()),
+    )
+
+
 def paired_brier_difference(
     labels: ArrayLike,
     baseline: ArrayLike,
@@ -293,22 +327,12 @@ def paired_brier_difference(
     bootstrap resamples calendar days, not games.
     """
     outcome = np.asarray(labels, dtype=float)
-    difference = (np.asarray(candidate, dtype=float) - outcome) ** 2 - (
-        np.asarray(baseline, dtype=float) - outcome
-    ) ** 2
-    date_codes = calendar_day_codes(dates)
-    date_sums = np.bincount(date_codes, weights=difference)
-    date_counts = np.bincount(date_codes).astype(float)
-    rng = np.random.default_rng(seed)
-    draws = rng.integers(0, len(date_sums), size=(n_resamples, len(date_sums)))
-    resampled = date_sums[draws].sum(axis=1) / date_counts[draws].sum(axis=1)
-    tail = (1 - confidence) / 2
-    by_season = pd.Series(difference).groupby(np.asarray(seasons)).mean()
-    return PairedBrierComparison(
-        games=len(difference),
-        mean_difference=float(difference.mean()),
-        ci_low=float(np.quantile(resampled, tail)),
-        ci_high=float(np.quantile(resampled, 1 - tail)),
-        season_differences={int(season): float(value) for season, value in by_season.items()},
-        seasons_improved=int((by_season < 0).sum()),
+    return paired_loss_difference(
+        (np.asarray(baseline, dtype=float) - outcome) ** 2,
+        (np.asarray(candidate, dtype=float) - outcome) ** 2,
+        dates,
+        seasons,
+        n_resamples,
+        seed,
+        confidence,
     )

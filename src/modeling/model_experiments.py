@@ -20,6 +20,7 @@ CLI
     python -m src.modeling.model_experiments --suite schedule
     python -m src.modeling.model_experiments --suite schedule travel strength --record
     python -m src.modeling.model_experiments --all-columns --record
+    python -m src.modeling.model_experiments --first-batch --record   # 200-ideas report, batch 1
     python -m src.modeling.model_experiments --history
 """
 
@@ -36,7 +37,7 @@ import pandas as pd
 from pydantic import BaseModel, ConfigDict
 
 from src.core.sql_helpers import table_exists
-from src.features.feature_sets import ALL_COLUMNS_SET, FAMILY_COLUMNS
+from src.features.feature_sets import ALL_COLUMNS_SET, FAMILY_COLUMNS, VARIANT_FAMILIES
 from src.modeling import win_model
 from src.modeling.calibration_metrics import PairedBrierComparison
 from src.modeling.model_runs import code_state
@@ -79,12 +80,14 @@ def family_candidates(family: str, base: str | None = None) -> list[win_model.Ca
     Raises:
         KeyError: If the family has no registered candidates on that base.
     """
-    base_set = base or win_model.candidate(win_model.ADOPTED_MODEL).feature_set
+    base_set = base or win_model.candidate(win_model.FAMILY_BASELINE).feature_set
     wanted = f"{base_set}+{family}"
     found = [
         registered
         for registered in win_model.CANDIDATES
-        if registered.feature_set == wanted and registered.kind == "logistic"
+        if registered.feature_set == wanted
+        and registered.kind == "logistic"
+        and registered.policy is None
     ]
     if not found:
         raise KeyError(f"no registered candidates for {wanted!r}")
@@ -93,6 +96,15 @@ def family_candidates(family: str, base: str | None = None) -> list[win_model.Ca
 
 ALL_COLUMNS_LABEL: Final[str] = "all columns"
 """How the all-columns model's verdict is labelled in :data:`TABLE`."""
+BAYES_LABEL: Final[str] = "bayes hierarchical"
+"""How the hierarchical Bayesian logistic regressions' verdict is labelled in :data:`TABLE`."""
+
+
+def bayes_candidates() -> list[win_model.Candidate]:
+    """The registered hierarchical Bayesian logistic regressions (:mod:`src.modeling.win_bayes`)."""
+    return [
+        registered for registered in win_model.CANDIDATES if registered.kind == "bayes_logistic"
+    ]
 
 
 def all_columns_candidates() -> list[win_model.Candidate]:
@@ -100,12 +112,47 @@ def all_columns_candidates() -> list[win_model.Candidate]:
     return [
         registered
         for registered in win_model.CANDIDATES
-        if registered.feature_set == ALL_COLUMNS_SET and registered.kind == "logistic"
+        if registered.feature_set == ALL_COLUMNS_SET
+        and registered.kind == "logistic"
+        and registered.policy is None
     ]
 
 
+FIRST_BATCH_IDEAS: Final[dict[str, str]] = {
+    "half-life": "90 time-decayed weights",
+    "window": "91 rolling window",
+    "without 2019-2020": "106 short seasons out",
+    "margin ridge": "86 margin model",
+    "+home_trend": "100 online home edge",
+    "era": "118 era z-scores",
+}
+"""The first batch's ideas (``win_model.FIRST_BATCH_CANDIDATES``): name fragment -> label."""
+
+
+def first_batch_suites() -> list[tuple[str, str, list[win_model.Candidate]]]:
+    """``(label, base, candidates)`` for every idea of the first batch on every base it was tried on.
+
+    A suite's candidates are named ``<base> <idea>...``; its best is judged against ``base``.
+    """
+    suites = []
+    for base in win_model.BATCH_BASES:
+        for fragment, idea in FIRST_BATCH_IDEAS.items():
+            found = [
+                c
+                for c in win_model.FIRST_BATCH_CANDIDATES
+                if c.name.startswith(f"{base} {fragment}")
+            ]
+            if found:
+                suites.append((f"{idea} on {base}", base, found))
+    return suites
+
+
 def run_family(
-    frame: pd.DataFrame, allowed: Sequence[str], family: str, base: str | None = None
+    frame: pd.DataFrame,
+    allowed: Sequence[str],
+    family: str,
+    base: str | None = None,
+    use_cache: bool = False,
 ) -> FamilyResult:
     """Score a family's candidates, then compare the best with the adopted model.
 
@@ -114,7 +161,7 @@ def run_family(
     ``family on base``.
     """
     label = family if base is None else f"{family} on {base}"
-    return run_candidates(frame, allowed, label, family_candidates(family, base))
+    return run_candidates(frame, allowed, label, family_candidates(family, base), use_cache)
 
 
 def run_candidates(
@@ -122,19 +169,21 @@ def run_candidates(
     allowed: Sequence[str],
     label: str,
     candidates: Sequence[win_model.Candidate],
+    use_cache: bool = False,
+    baseline_name: str = win_model.FAMILY_BASELINE,
 ) -> FamilyResult:
-    """Score registered candidates, then compare the best with the adopted model.
+    """Score registered candidates, then compare the best with ``baseline_name``.
 
     The candidates are scored on the selection seasons; the comparison covers both season sets.
     """
-    scores = win_model.choose(frame, allowed, candidates)
+    scores = win_model.choose(frame, allowed, candidates, use_cache)
     best = scores[0]
-    baseline = win_model.choose(frame, allowed, [win_model.candidate(win_model.ADOPTED_MODEL)])[0]
-    verdict = win_model.compare(frame, allowed, best.name)
+    baseline = win_model.choose(frame, allowed, [win_model.candidate(baseline_name)], use_cache)[0]
+    verdict = win_model.compare(frame, allowed, best.name, baseline_name, use_cache)
     return FamilyResult(
         family=label,
         candidate=best.name,
-        baseline=win_model.ADOPTED_MODEL,
+        baseline=baseline_name,
         selection_brier=best.brier,
         baseline_selection_brier=baseline.brier,
         selection=verdict.selection,
@@ -202,11 +251,21 @@ def history(connection: duckdb.DuckDBPyConnection) -> pd.DataFrame:
 def main(argv: list[str] | None = None) -> int:
     """Run family suites, or print the recorded history."""
     parser = argparse.ArgumentParser(description="Feature-family experiments")
-    parser.add_argument("--suite", nargs="+", choices=[*FAMILY_COLUMNS, "all"])
+    parser.add_argument("--suite", nargs="+", choices=[*FAMILY_COLUMNS, *VARIANT_FAMILIES, "all"])
     parser.add_argument(
         "--all-columns",
         action="store_true",
         help="score the model on every column in the research plan against the adopted model",
+    )
+    parser.add_argument(
+        "--bayes",
+        action="store_true",
+        help="score the hierarchical Bayesian logistic regressions (PyMC) against the adopted model",
+    )
+    parser.add_argument(
+        "--first-batch",
+        action="store_true",
+        help="score the 200-ideas report's first batch, each idea against its base",
     )
     parser.add_argument(
         "--base", help="add the families to this set instead of the adopted model's (e.g. compact)"
@@ -218,20 +277,34 @@ def main(argv: list[str] | None = None) -> int:
         with connect(read_only=True) as connection:
             print(history(connection).to_string(index=False))
         return 0
-    if not arguments.suite and not arguments.all_columns:
-        parser.error("give --suite, --all-columns or --history")
+    if not (arguments.suite or arguments.all_columns or arguments.bayes or arguments.first_batch):
+        parser.error("give --suite, --all-columns, --bayes, --first-batch or --history")
     families = list(FAMILY_COLUMNS) if "all" in (arguments.suite or []) else arguments.suite or []
     with connect(read_only=not arguments.record) as connection:
-        frame, allowed = win_model.load_training_frame(connection), win_model._allowed(connection)
+        frame, allowed = (
+            win_model.load_training_frame(connection),
+            win_model.allowed_columns_of(connection),
+        )
         results = []
         for family in families:
-            result = run_family(frame, allowed, family, arguments.base)
+            result = run_family(frame, allowed, family, arguments.base, use_cache=True)
             print(describe(result), flush=True)
             results.append(result)
         if arguments.all_columns:
-            result = run_candidates(frame, allowed, ALL_COLUMNS_LABEL, all_columns_candidates())
+            result = run_candidates(
+                frame, allowed, ALL_COLUMNS_LABEL, all_columns_candidates(), use_cache=True
+            )
             print(describe(result), flush=True)
             results.append(result)
+        if arguments.bayes:
+            result = run_candidates(frame, allowed, BAYES_LABEL, bayes_candidates(), use_cache=True)
+            print(describe(result), flush=True)
+            results.append(result)
+        if arguments.first_batch:
+            for label, base, candidates in first_batch_suites():
+                result = run_candidates(frame, allowed, label, candidates, True, base)
+                print(describe(result), flush=True)
+                results.append(result)
         if arguments.record:
             record(connection, results)
     return 0

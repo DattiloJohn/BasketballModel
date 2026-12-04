@@ -88,6 +88,32 @@ class TestGameDates(unittest.TestCase):
         )
 
 
+class TestSince(unittest.TestCase):
+    def test_game_days_before_the_history_starts_are_skipped(self) -> None:
+        connection = duckdb.connect()
+        connection.execute("CREATE SCHEMA silver")
+        connection.execute("""
+            CREATE TABLE silver.games AS SELECT * FROM (VALUES
+                (2019, DATE '2020-03-10'), (2019, DATE '2020-06-05'), (2019, DATE '2020-06-06'),
+                (2019, DATE '2020-07-30'), (2020, DATE '2020-12-22')
+            ) t(season, game_date)""")
+        seasons = [2019, 2020]
+        self.assertEqual(
+            oap.game_dates(connection, seasons),
+            [dt.date(2020, 6, 6), dt.date(2020, 7, 30), dt.date(2020, 12, 22)],
+        )
+        self.assertEqual(
+            oap.game_dates(connection, seasons, since=dt.date(2020, 8, 1)), [dt.date(2020, 12, 22)]
+        )
+        self.assertEqual(oap.HISTORY_START, dt.date(2020, 6, 6))
+
+    def test_since_is_a_date(self) -> None:
+        self.assertEqual(oap.parse_args(["--since", "2021-01-02"]).since, dt.date(2021, 1, 2))
+        self.assertEqual(oap.parse_args([]).since, oap.HISTORY_START)
+        with self.assertRaises(SystemExit):
+            oap.parse_args(["--since", "soon"])
+
+
 class TestPlan(unittest.TestCase):
     def test_hourly_instants_in_new_york_time(self) -> None:
         instants = oap.day_instants(dt.date(2024, 1, 15))

@@ -50,6 +50,11 @@ def _payload(
     }
 
 
+def _without_result(frame: pd.DataFrame) -> pd.DataFrame:
+    """The rows as a log fetched mid-game lists them: no ``wl``."""
+    return frame.assign(wl=pd.Series([None] * len(frame), dtype="object"))
+
+
 TEAM_PAYLOAD: JsonObject = _payload(
     TEAM_HEADERS,
     [
@@ -229,6 +234,49 @@ class TestLoadInto(unittest.TestCase):
         fgl.load_into(self.connection, "team", self.team)
         self.assertEqual(
             fgl.load_into(self.connection, "team", self.team.iloc[:1], replace=True), 1
+        )
+
+    def _mid_game(self) -> pd.DataFrame:
+        return _without_result(self.team.assign(min=120.0, pts=pd.Series([49, 52])))
+
+    def test_a_game_stored_mid_game_is_replaced_by_its_final_box_score(self) -> None:
+        fgl.load_into(self.connection, "team", self._mid_game())
+        first_build = query_value(self.connection, "SELECT built_at FROM meta.build_state")
+        self.assertEqual(fgl.load_into(self.connection, "team", self.team), 2)
+        rows = self.connection.execute(
+            "SELECT wl, min, pts FROM bronze.nba_team_game_log ORDER BY pts"
+        ).fetchall()
+        self.assertEqual(rows, [("L", 240.0, 103), ("L", 240.0, 110)])
+        self.assertNotEqual(
+            query_value(self.connection, "SELECT built_at FROM meta.build_state"), first_build
+        )
+
+    def test_a_game_still_without_a_result_is_left_alone(self) -> None:
+        fgl.load_into(self.connection, "team", self._mid_game())
+        self.assertEqual(fgl.load_into(self.connection, "team", self._mid_game()), 0)
+        self.assertEqual(
+            query_int(self.connection, "SELECT count(*) FROM bronze.nba_team_game_log"), 2
+        )
+
+    def test_a_final_game_is_never_replaced(self) -> None:
+        fgl.load_into(self.connection, "team", self.team)
+        changed = self.team.assign(pts=pd.Series([1, 2]))
+        self.assertEqual(fgl.load_into(self.connection, "team", changed), 0)
+        self.assertEqual(
+            query_int(self.connection, "SELECT sum(pts) FROM bronze.nba_team_game_log"), 213
+        )
+
+    def test_a_mid_game_player_log_is_replaced_whole(self) -> None:
+        player = fgl.fetch_game_log(REGULAR_PLAYER, lambda _request: PLAYER_PAYLOAD)
+        both = pd.concat([player, player.assign(player_id=201144)], ignore_index=True)
+        first_half = _without_result(both.assign(min=10.0))
+        fgl.load_into(self.connection, "player", first_half)
+        self.assertEqual(fgl.load_into(self.connection, "player", player), 1)
+        self.assertEqual(
+            self.connection.execute(
+                "SELECT player_id, wl, min FROM bronze.nba_player_game_log"
+            ).fetchall(),
+            [(201143, "W", 26.0)],
         )
 
     def test_build_is_recorded_with_its_rebuild_command(self) -> None:

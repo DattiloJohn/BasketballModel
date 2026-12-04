@@ -898,14 +898,14 @@ class SearchInputs(NamedTuple):
 
 
 def load_search_inputs() -> SearchInputs:
-    """The adopted model's checked feature columns, the label and the season of every game.
+    """The search base model's (``FAMILY_BASELINE``) checked feature columns, the label and the season of every game.
 
     Raises:
-        ValueError: If the adopted model has no feature set.
+        ValueError: If the base model has no feature set.
     """
-    adopted = win_model.candidate(win_model.ADOPTED_MODEL)
+    adopted = win_model.candidate(win_model.FAMILY_BASELINE)
     if adopted.feature_set is None:
-        raise ValueError(f"{win_model.ADOPTED_MODEL} has no feature set")
+        raise ValueError(f"{win_model.FAMILY_BASELINE} has no feature set")
     with connect(read_only=True) as connection:
         frame = win_model.load_training_frame(connection)
         feature_set = build_feature_set(
@@ -919,12 +919,12 @@ def load_search_inputs() -> SearchInputs:
 
 
 def reference_models(x_train: Features, y_train: Labels) -> dict[str, ProbabilityModel]:
-    """The adopted model fitted on the same training rows, and Elo alone, for comparison."""
-    adopted = win_model.candidate(win_model.ADOPTED_MODEL)
+    """The search base model fitted on the same training rows, and Elo alone, for comparison."""
+    adopted = win_model.candidate(win_model.FAMILY_BASELINE)
     fitted = logistic_builder(adopted.inverse_regularization)(
         x_train, y_train, x_train.iloc[:0], y_train.iloc[:0]
     )
-    return {f"Adopted ({win_model.ADOPTED_MODEL})": fitted, "Elo alone": EloProbability()}
+    return {f"Previous model ({win_model.FAMILY_BASELINE})": fitted, "Elo alone": EloProbability()}
 
 
 def main(argv: list[str] | None = None) -> int:

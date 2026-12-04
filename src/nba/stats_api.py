@@ -7,6 +7,7 @@ stats.nba.com expects. Seasons are named by the calendar year they start in: ``2
 
 from __future__ import annotations
 
+from datetime import date
 from typing import Final, Literal, TypeAlias
 
 SeasonType: TypeAlias = Literal["Regular Season", "IST", "PlayIn", "Playoffs"]
@@ -37,6 +38,15 @@ TEAM_ID_RANGE: Final[tuple[int, int]] = (1610612737, 1610612766)
 
 GAME_ID_LENGTH: Final[int] = 10
 """``GAME_ID`` is ten digits with leading zeros (``0022400062``), so it is kept as text."""
+
+
+SEASON_FIRST_MONTH: Final[int] = 10
+"""October: a season's games (preseason included) start then; the Finals end in June."""
+
+
+def season_on(day: date) -> int:
+    """The season in progress on ``day``, by start year (the last one, over the summer)."""
+    return day.year if day.month >= SEASON_FIRST_MONTH else day.year - 1
 
 
 def season_label(season: int) -> str:

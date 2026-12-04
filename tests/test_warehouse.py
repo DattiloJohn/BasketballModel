@@ -2,10 +2,14 @@
 
 from __future__ import annotations
 
+import tempfile
 import unittest
+from pathlib import Path
+from unittest import mock
 
 import duckdb
 
+from src.warehouse import warehouse
 from src.warehouse.warehouse import bootstrap, validate_warehouse
 from tests.support import query_value
 
@@ -41,6 +45,55 @@ class TestValidateWarehouse(unittest.TestCase):
         checks = {(issue.table, issue.check) for issue in validate_warehouse(self.connection)}
         self.assertIn(("bronze.nba_team_game_log", "grain"), checks)
         self.assertIn(("bronze.stray", "documented"), checks)
+
+    def test_meta_tables_are_optional_but_their_grain_is_checked(self) -> None:
+        checks = {(issue.table, issue.check) for issue in validate_warehouse(self.connection)}
+        self.assertNotIn(("meta.model_runs", "exists"), checks)
+        self.connection.execute(
+            "CREATE TABLE meta.model_runs AS SELECT * FROM (VALUES ('a'), ('a')) AS t(run_id)"
+        )
+        checks = {(issue.table, issue.check) for issue in validate_warehouse(self.connection)}
+        self.assertIn(("meta.model_runs", "grain"), checks)
+
+
+class TestLockedWarehouse(unittest.TestCase):
+    def setUp(self) -> None:
+        self.path = Path(tempfile.mkdtemp()) / "warehouse.duckdb"
+        self.real_connect = duckdb.connect
+        self.waits: list[float] = []
+
+    def _locked_times(self, failures: int, message: str) -> mock.Mock:
+        outcomes: list[object] = [duckdb.IOException(message)] * failures
+        return mock.Mock(side_effect=[*outcomes, self.real_connect()])
+
+    def test_a_busy_lock_is_waited_out(self) -> None:
+        opener = self._locked_times(2, "IO Error: Could not set lock on file")
+        with (
+            mock.patch.object(duckdb, "connect", opener),
+            mock.patch("time.sleep", self.waits.append),
+        ):
+            connection = warehouse.connect(path=self.path)
+        self.assertEqual(connection.execute("SELECT 1").fetchone(), (1,))
+        self.assertEqual(self.waits, [2.0, 4.0])
+
+    def test_a_lock_that_never_clears_is_raised(self) -> None:
+        opener = self._locked_times(warehouse.LOCK_RETRY.attempts, "Could not set lock on file")
+        with (
+            mock.patch.object(duckdb, "connect", opener),
+            mock.patch("time.sleep", self.waits.append),
+            self.assertRaises(warehouse.WarehouseLockedError),
+        ):
+            warehouse.connect(path=self.path)
+
+    def test_other_io_errors_are_not_retried(self) -> None:
+        opener = self._locked_times(1, "IO Error: disk full")
+        with (
+            mock.patch.object(duckdb, "connect", opener),
+            mock.patch("time.sleep", self.waits.append),
+            self.assertRaisesRegex(duckdb.IOException, "disk full"),
+        ):
+            warehouse.connect(path=self.path)
+        self.assertEqual(self.waits, [])
 
 
 if __name__ == "__main__":

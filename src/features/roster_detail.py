@@ -41,22 +41,24 @@ from __future__ import annotations
 
 import argparse
 import sys
-from datetime import timedelta
-from typing import Final
+from typing import Any, Final, NamedTuple
 
 import duckdb
 import numpy as np
 import pandas as pd
+from numpy.typing import NDArray
 
 from src.core.config import get_logger
 from src.core.sql_helpers import SqlText, table_exists
 from src.features.player_availability import rotation_ctes
+from src.features.player_sources import player_bio_sql
 from src.warehouse.warehouse import connect, game_spine_sql
 from src.warehouse.warehouse_meta import (
     QualityRule,
     TableBuild,
+    atomic_build,
     enforce_quality_rules,
-    materialize_table,
+    materialize_frame,
 )
 
 logger = get_logger(__name__)
@@ -64,6 +66,7 @@ logger = get_logger(__name__)
 SOURCES: Final[tuple[str, ...]] = (
     "src/features/roster_detail.py",
     "src/features/player_availability.py",
+    "src/features/player_sources.py",
     "src/warehouse/warehouse.py",
 )
 BUILDER_COMMAND: Final[str] = "python -m src.features.roster_detail"
@@ -122,7 +125,7 @@ def player_rows_sql(spine: SqlText, with_injuries: bool) -> SqlText:
         bio AS (
             SELECT player_id, season, any_value(age) AS age, any_value(height_inches) AS height,
                    any_value(draft_year) AS draft_year
-            FROM bronze.nba_player_bio GROUP BY player_id, season
+            FROM ({player_bio_sql()}) GROUP BY player_id, season
         )
         SELECT r.game_id, r.team_id, r.game_date, ts.season, r.player_id, r.exp_min, r.rating,
                r.value, r.available,
@@ -155,99 +158,170 @@ def player_rows_sql(spine: SqlText, with_injuries: bool) -> SqlText:
     """
 
 
-def _share(mask: pd.Series[bool], minutes: pd.Series[float]) -> float:
-    total = float(minutes.sum())
-    return float(minutes[mask].sum() / total) if total else np.nan
+class Rotation(NamedTuple):
+    """Rotation-player rows as arrays (missing values are ``NaN`` / ``NaT``)."""
+
+    player_id: NDArray[np.int64]
+    game_date: NDArray[np.datetime64]
+    season: NDArray[np.float64]
+    exp_min: NDArray[np.float64]
+    rating: NDArray[np.float64]
+    value: NDArray[np.float64]
+    available: NDArray[np.bool_]
+    onoff: NDArray[np.float64]
+    ortg: NDArray[np.float64]
+    usg: NDArray[np.float64]
+    team_apps: NDArray[np.float64]
+    first_team_date: NDArray[np.datetime64]
+    prev_minutes: NDArray[np.float64]
+    prev_date: NDArray[np.datetime64]
+    prev_overtimes: NDArray[np.float64]
+    minutes_3d: NDArray[np.float64]
+    missed_team_games: NDArray[np.float64]
+    age: NDArray[np.float64]
+    height: NDArray[np.float64]
+    draft_year: NDArray[np.float64]
+    first_season: NDArray[np.float64]
 
 
-def _weighted(values: pd.Series[float], minutes: pd.Series[float]) -> float:
-    known = values.notna()
-    total = float(minutes[known].sum())
-    return float((values[known] * minutes[known]).sum() / total) if total else np.nan
+def rotation_arrays(players: pd.DataFrame) -> Rotation:
+    """The columns of :func:`player_rows_sql` rows the roll-up reads, as arrays."""
+
+    def column(name: str) -> NDArray[Any]:
+        values = players[name]
+        if name == "player_id":
+            return values.to_numpy(dtype=np.int64)
+        if name == "available":
+            return values.to_numpy(dtype=np.bool_)
+        if name in ("game_date", "first_team_date", "prev_date"):
+            return pd.to_datetime(values).to_numpy(dtype="datetime64[ns]")
+        return pd.to_numeric(values).to_numpy(dtype=np.float64, na_value=np.nan)
+
+    return Rotation(*(column(name) for name in Rotation._fields))
 
 
-def team_values(group: pd.DataFrame) -> dict[str, float]:
-    """The columns for one team-game from its rotation players."""
-    available = group[group["available"]]
+def _rows(rotation: Rotation, rows: NDArray[np.intp] | slice) -> Rotation:
+    return Rotation._make(column[rows] for column in rotation)
+
+
+def _total(values: NDArray[np.float64]) -> float:
+    """The sum in row order, missing values as 0 (as ``Series.sum``)."""
+    return float(np.where(np.isnan(values), 0.0, values).sum())
+
+
+def _share(mask: NDArray[np.bool_], minutes: NDArray[np.float64]) -> float:
+    total = _total(minutes)
+    return _total(minutes[mask]) / total if total else np.nan
+
+
+def _weighted(values: NDArray[np.float64], minutes: NDArray[np.float64]) -> float:
+    known = ~np.isnan(values)
+    total = _total(minutes[known])
+    return _total(values[known] * minutes[known]) / total if total else np.nan
+
+
+def _usage_ortg(available: Rotation) -> float:
+    usage_weight = available.usg * available.exp_min
+    known = ~np.isnan(available.ortg) & ~np.isnan(usage_weight)
+    weight = _total(usage_weight[known])
+    if not known.any() or weight <= 0:
+        return np.nan
+    return _total(usage_weight[known] * available.ortg[known]) / weight
+
+
+def _roster_values(group: Rotation, available: Rotation) -> dict[str, float]:
+    """The roster columns (who is available and who they are)."""
     # ties broken by value, then player id, so the same rows always give the same split
-    by_value = group.sort_values(["value", "player_id"], ascending=[False, True])
-    by_minutes = available.sort_values(
-        ["exp_min", "value", "player_id"], ascending=[False, False, True]
+    top2 = np.lexsort((group.player_id, -group.value))[:2]
+    season = float(group.season[0])
+    day = group.game_date[0]
+    drafted = ~np.isnan(available.draft_year)
+    rookie = (available.draft_year == season) | (
+        ~drafted & (available.first_season == season) & (season > 2010)
     )
-    starters = by_minutes.head(STARTERS)
-    bench = by_minutes.iloc[STARTERS:]
-    day = group["game_date"].iloc[0]
-    season = int(group["season"].iloc[0])
-    star = available.sort_values(["value", "player_id"], ascending=[False, True]).head(1)
-    rookie = (available["draft_year"] == season) | (
-        available["draft_year"].isna() & (available["first_season"] == season) & (season > 2010)
-    )
-    experience = np.where(
-        available["draft_year"].notna(),
-        season - available["draft_year"],
-        season - available["first_season"],
-    )
-    usage_weight = available["usg"] * available["exp_min"]
-    known_ortg = available["ortg"].notna() & usage_weight.notna()
-    back_to_back = pd.notna(group["prev_date"].iloc[0]) and (
-        pd.Timestamp(day) - pd.Timestamp(group["prev_date"].iloc[0]) == pd.Timedelta(days=1)
-    )
-    minutes = available["exp_min"]
+    experience = np.where(drafted, season - available.draft_year, season - available.first_season)
+    values = available.value[~np.isnan(available.value)]
+    minutes = available.exp_min
+    known_ratings = available.rating[~np.isnan(available.rating)]
     return {
-        "star_missing": float(not bool(by_value["available"].iloc[0])),
-        "top2_missing_strength": float(
-            by_value.head(2).loc[~by_value.head(2)["available"], "value"].sum()
-        ),
-        "star_rating": float(available["rating"].max()) if len(available) else np.nan,
-        "top3_available_strength": float(available["value"].nlargest(3).sum()),
-        "bench_strength": float(bench["value"].sum()),
-        "starters_strength": float(starters["value"].sum()),
-        "available_onoff_strength": float((available["exp_min"] / 48 * available["onoff"]).sum()),
-        "available_usage_ortg": float(
-            (usage_weight[known_ortg] * available.loc[known_ortg, "ortg"]).sum()
-            / usage_weight[known_ortg].sum()
-        )
-        if known_ortg.any() and usage_weight[known_ortg].sum() > 0
-        else np.nan,
-        "minutes_continuity": _share(available["team_apps"].fillna(0) >= CONTINUITY_GAMES, minutes),
+        "star_missing": float(not bool(group.available[top2[0]])),
+        "top2_missing_strength": _total(group.value[top2][~group.available[top2]]),
+        "star_rating": float(known_ratings.max()) if len(known_ratings) else np.nan,
+        "top3_available_strength": _total(np.sort(values)[::-1][:3]),
+        "available_onoff_strength": _total(available.exp_min / 48 * available.onoff),
+        "available_usage_ortg": _usage_ortg(available),
+        "minutes_continuity": _share(available.team_apps >= CONTINUITY_GAMES, minutes),
         "new_player_minutes": _share(
-            pd.to_datetime(available["first_team_date"])
-            >= pd.Timestamp(day - timedelta(days=NEW_PLAYER_DAYS)),
-            minutes,
+            available.first_team_date >= day - np.timedelta64(NEW_PLAYER_DAYS, "D"), minutes
         ),
         "rookie_minutes": _share(rookie, minutes),
-        "rotation_age": _weighted(available["age"], minutes),
-        "rotation_height": _weighted(available["height"], minutes),
-        "returning_strength": float(
-            available.loc[available["missed_team_games"] >= RETURN_AFTER_MISSED, "value"].sum()
+        "rotation_age": _weighted(available.age, minutes),
+        "rotation_height": _weighted(available.height, minutes),
+        "returning_strength": _total(
+            available.value[available.missed_team_games >= RETURN_AFTER_MISSED]
         ),
-        "starters_minutes_last": float(starters["prev_minutes"].sum()),
-        "starters_minutes_3d": float(starters["minutes_3d"].sum()),
-        "heavy_minute_players": float((group["prev_minutes"] >= HEAVY_MINUTES).sum()),
-        "star_b2b_minutes": float(star["prev_minutes"].iloc[0])
+        "rotation_experience": _weighted(experience, minutes),
+    }
+
+
+def _fatigue_values(group: Rotation, available: Rotation) -> dict[str, float]:
+    """The starters / bench split and the fatigue columns."""
+    by_minutes = np.lexsort((available.player_id, -available.value, -available.exp_min))
+    starters, bench = by_minutes[:STARTERS], by_minutes[STARTERS:]
+    star = np.lexsort((available.player_id, -available.value))[:1]
+    day, previous = group.game_date[0], group.prev_date[0]
+    back_to_back = not np.isnat(previous) and day - previous == np.timedelta64(1, "D")
+    overtimes = 0.0 if np.isnan(group.prev_overtimes[0]) else float(group.prev_overtimes[0])
+    return {
+        "bench_strength": _total(available.value[bench]),
+        "starters_strength": _total(available.value[starters]),
+        "starters_minutes_last": _total(available.prev_minutes[starters]),
+        "starters_minutes_3d": _total(available.minutes_3d[starters]),
+        "heavy_minute_players": float((group.prev_minutes >= HEAVY_MINUTES).sum()),
+        "star_b2b_minutes": float(available.prev_minutes[star[0]])
         if back_to_back and len(star)
         else 0.0,
         "rotation_ot_minutes": float(
-            5
-            * (group["prev_overtimes"].fillna(0).iloc[0])
-            * (group["prev_minutes"] >= OT_PLAYER_MINUTES).sum()
-        ),
-        "rotation_experience": _weighted(
-            pd.Series(experience, index=available.index, dtype=float), minutes
+            5 * overtimes * (group.prev_minutes >= OT_PLAYER_MINUTES).sum()
         ),
     }
 
 
+def rotation_values(group: Rotation) -> dict[str, float]:
+    """The columns for one team-game from its rotation players' arrays."""
+    available = _rows(group, np.flatnonzero(group.available))
+    return {**_roster_values(group, available), **_fatigue_values(group, available)}
+
+
+def team_values(group: pd.DataFrame) -> dict[str, float]:
+    """The columns for one team-game from its rotation players."""
+    return rotation_values(rotation_arrays(group))
+
+
 def roster_detail_frame(players: pd.DataFrame, team_games: pd.DataFrame) -> pd.DataFrame:
     """``gold.team_roster_detail`` rows: one per team-game (empty columns without a rotation)."""
+    # each team-game's rows together, in the order given (the roll-up's float sums depend on it)
+    players = players.sort_values(["game_id", "team_id"], kind="stable")
+    game_ids, team_ids = players["game_id"].to_numpy(), players["team_id"].to_numpy()
+    changed = (game_ids[1:] != game_ids[:-1]) | (team_ids[1:] != team_ids[:-1])
+    starts = (
+        np.concatenate([[0], np.flatnonzero(changed) + 1]) if len(players) else np.array([], int)
+    )
+    stops = np.append(starts[1:], len(players))
+    rotation = rotation_arrays(players)
     rolled = [
-        {"game_id": game_id, "team_id": team_id, **team_values(group)}
-        for (game_id, team_id), group in players.groupby(["game_id", "team_id"], sort=False)
+        {
+            "game_id": game_ids[start],
+            "team_id": team_ids[start],
+            **rotation_values(_rows(rotation, slice(start, stop))),
+        }
+        for start, stop in zip(starts.tolist(), stops.tolist(), strict=True)
     ]
     detail = pd.DataFrame(rolled, columns=["game_id", "team_id", *COLUMNS])
     return team_games.merge(detail, on=["game_id", "team_id"], how="left")
 
 
+@atomic_build
 def build_roster_detail(connection: duckdb.DuckDBPyConnection) -> int:
     """Create ``gold.team_roster_detail``, record it and run its quality gates."""
     has_upcoming = table_exists(connection, "silver", "upcoming_games")
@@ -283,11 +357,7 @@ def build_roster_detail(connection: duckdb.DuckDBPyConnection) -> int:
         ),
         builder=BUILDER_COMMAND,
     )
-    connection.register("_roster_detail", frame)
-    try:
-        rows = materialize_table(connection, build, "SELECT * FROM _roster_detail")
-    finally:
-        connection.unregister("_roster_detail")
+    rows = materialize_frame(connection, build, frame)
     enforce_quality_rules(connection, TABLE, quality_rules(frame, len(team_games)))
     return rows
 

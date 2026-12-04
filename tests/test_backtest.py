@@ -109,7 +109,7 @@ class TestBrierVersusMarket(unittest.TestCase):
 class TestComparisonCandidate(unittest.TestCase):
     def test_the_lineup_comparison_is_a_registered_candidate_that_adds_lineup14(self) -> None:
         compared = win_model.candidate(backtest.LINEUP_COMPARISON)
-        adopted = win_model.candidate(win_model.ADOPTED_MODEL)
+        adopted = win_model.candidate(win_model.FAMILY_BASELINE)
         self.assertEqual(compared.feature_set, f"{adopted.feature_set}+lineup14")
         self.assertNotEqual(backtest.LINEUP_COMPARISON, win_model.ADOPTED_MODEL)
         everything = win_model.candidate(backtest.ALL_COLUMNS_COMPARISON)

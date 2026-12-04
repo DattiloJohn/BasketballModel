@@ -32,11 +32,12 @@ from __future__ import annotations
 import argparse
 import math
 import sys
-from typing import Any, Final
+from typing import Any, Final, NamedTuple
 
 import duckdb
 import numpy as np
 import pandas as pd
+from numpy.typing import NDArray
 
 from src.core.arenas import TEAM_GROUPS
 from src.core.config import get_logger
@@ -47,8 +48,9 @@ from src.warehouse.warehouse import connect, load_game_spine
 from src.warehouse.warehouse_meta import (
     QualityRule,
     TableBuild,
+    atomic_build,
     enforce_quality_rules,
-    materialize_table,
+    materialize_frame,
 )
 
 logger = get_logger(__name__)
@@ -105,20 +107,74 @@ def _meetings(spine: pd.DataFrame) -> pd.DataFrame:
     return played
 
 
+class PairMeetings(NamedTuple):
+    """Two teams' played meetings in spine order, as arrays."""
+
+    dates: NDArray[np.datetime64]
+    seasons: NDArray[np.int64]
+    home_team_ids: NDArray[np.int64]
+    home_margins: NDArray[np.float64]
+    """Home score minus away score."""
+    playoffs: NDArray[np.bool_]
+
+
+NO_MEETINGS: Final[PairMeetings] = PairMeetings(
+    np.array([], dtype="datetime64[ns]"),
+    np.array([], dtype=np.int64),
+    np.array([], dtype=np.int64),
+    np.array([], dtype=np.float64),
+    np.array([], dtype=np.bool_),
+)
+
+
+def _pair_arrays(meetings: pd.DataFrame) -> PairMeetings:
+    """One pair's rows of :func:`_meetings` as arrays."""
+    if "season_type" in meetings:
+        playoffs = (meetings["season_type"] == "Playoffs").to_numpy(dtype=np.bool_)
+    else:
+        playoffs = np.zeros(len(meetings), dtype=np.bool_)
+    return PairMeetings(
+        pd.to_datetime(meetings["game_date"]).to_numpy(dtype="datetime64[ns]"),
+        meetings["season"].to_numpy(dtype=np.int64),
+        meetings["home_team_id"].to_numpy(dtype=np.int64),
+        (meetings["home_score"].astype(float) - meetings["away_score"].astype(float)).to_numpy(),
+        playoffs,
+    )
+
+
+def meetings_by_pair(meetings: pd.DataFrame) -> dict[frozenset[int], PairMeetings]:
+    """Every pair's meetings, grouped once (each game then reads only its own pair's)."""
+    return {
+        pair: _pair_arrays(group)  # type: ignore[misc]  # the group key is the pair
+        for pair, group in meetings.groupby("pair", sort=False)
+    }
+
+
+def _of_pair(meetings: pd.DataFrame, home: int, away: int) -> PairMeetings:
+    return _pair_arrays(meetings[meetings["pair"] == frozenset((home, away))])
+
+
+def _before(game: dict[str, Any], pair: PairMeetings) -> NDArray[np.bool_]:
+    day = pd.Timestamp(game["game_date"]).to_datetime64()
+    earlier: NDArray[np.bool_] = pair.dates < day
+    return earlier
+
+
 def head_to_head(game: dict[str, Any], meetings: pd.DataFrame) -> dict[str, float]:
     """Head-to-head columns for one game from earlier meetings of the two teams."""
     home, away = int(game["home_team_id"]), int(game["away_team_id"])
-    season = int(game["season"])
-    earlier = meetings[
-        (meetings["pair"] == frozenset((home, away))) & (meetings["game_date"] < game["game_date"])
-    ]
-    margin = (
-        np.where(earlier["home_team_id"] == home, 1, -1)
-        * (earlier["home_score"].astype(float) - earlier["away_score"].astype(float)).to_numpy()
-    )
-    this_season = margin[(earlier["season"] == season).to_numpy()]
-    last_season = margin[(earlier["season"] == season - 1).to_numpy()]
-    recent = margin[(earlier["season"] >= season - 1).to_numpy()]
+    return pair_head_to_head(game, _of_pair(meetings, home, away))
+
+
+def pair_head_to_head(game: dict[str, Any], pair: PairMeetings) -> dict[str, float]:
+    """:func:`head_to_head` from the two teams' meetings."""
+    home, season = int(game["home_team_id"]), int(game["season"])
+    earlier = _before(game, pair)
+    seasons = pair.seasons[earlier]
+    margin = np.where(pair.home_team_ids[earlier] == home, 1, -1) * pair.home_margins[earlier]
+    this_season = margin[seasons == season]
+    last_season = margin[seasons == season - 1]
+    recent = margin[seasons >= season - 1]
     return {
         "h2h_margin_season": float(this_season.sum() / (len(this_season) + H2H_SHRINK_GAMES)),
         "h2h_margin_prior": float(last_season.sum() / (len(last_season) + H2H_SHRINK_GAMES)),
@@ -129,24 +185,25 @@ def head_to_head(game: dict[str, Any], meetings: pd.DataFrame) -> dict[str, floa
 
 def series_state(game: dict[str, Any], meetings: pd.DataFrame) -> dict[str, float]:
     """Playoff series columns (0 outside the playoffs)."""
+    home, away = int(game["home_team_id"]), int(game["away_team_id"])
+    if game["season_type"] != "Playoffs":
+        return pair_series_state(game, NO_MEETINGS)
+    return pair_series_state(game, _of_pair(meetings, home, away))
+
+
+def pair_series_state(game: dict[str, Any], pair: PairMeetings) -> dict[str, float]:
+    """:func:`series_state` from the two teams' meetings."""
     if game["season_type"] != "Playoffs":
         return {"series_game": 0.0, "series_lead": 0.0, "elimination_game": 0.0}
-    home, away = int(game["home_team_id"]), int(game["away_team_id"])
-    earlier = meetings[
-        (meetings["pair"] == frozenset((home, away)))
-        & (meetings["season"] == game["season"])
-        & (meetings["season_type"] == "Playoffs")
-        & (meetings["game_date"] < game["game_date"])
-    ]
-    home_wins = int(
-        ((earlier["home_team_id"] == home) & (earlier["home_score"] > earlier["away_score"])).sum()
-        + (
-            (earlier["away_team_id"] == home) & (earlier["away_score"] > earlier["home_score"])
-        ).sum()
-    )
-    away_wins = len(earlier) - home_wins
+    home = int(game["home_team_id"])
+    earlier = _before(game, pair) & pair.playoffs & (pair.seasons == int(game["season"]))
+    hosted = pair.home_team_ids[earlier] == home
+    margins = pair.home_margins[earlier]
+    home_wins = int((hosted & (margins > 0)).sum() + (~hosted & (margins < 0)).sum())
+    games = int(earlier.sum())
+    away_wins = games - home_wins
     return {
-        "series_game": float(len(earlier) + 1),
+        "series_game": float(games + 1),
         "series_lead": float(home_wins - away_wins),
         "elimination_game": float(max(home_wins, away_wins) == WINS_TO_ADVANCE - 1),
     }
@@ -225,9 +282,12 @@ def game_context_frame(
     games = spine.merge(home, on=["game_id", "home_team_id"], how="left").merge(
         away, on=["game_id", "away_team_id"], how="left"
     )
-    meetings = _meetings(spine)
+    by_pair = meetings_by_pair(_meetings(spine))
     rows: list[dict[str, Any]] = []
     for game in records(games):
+        pair = by_pair.get(
+            frozenset((int(game["home_team_id"]), int(game["away_team_id"]))), NO_MEETINGS
+        )
         home_group, away_group = (
             TEAM_GROUPS[int(game["home_team_id"])],
             TEAM_GROUPS[int(game["away_team_id"])],
@@ -244,8 +304,8 @@ def game_context_frame(
                 "division_game": float(home_group.division == away_group.division),
                 "conference_game": float(home_group.conference == away_group.conference),
                 "both_b2b": float(game["h_back_to_back"] == 1 and game["a_back_to_back"] == 1),
-                **head_to_head(game, meetings),
-                **series_state(game, meetings),
+                **pair_head_to_head(game, pair),
+                **pair_series_state(game, pair),
                 **style_matchups(game),
             }
         )
@@ -256,6 +316,7 @@ def game_context_frame(
     return frame[["game_id", *COLUMNS]]
 
 
+@atomic_build
 def build_game_context(connection: duckdb.DuckDBPyConnection) -> int:
     """Create ``gold.game_context``, record it and run its quality gates."""
     spine = load_game_spine(connection)
@@ -277,11 +338,7 @@ def build_game_context(connection: duckdb.DuckDBPyConnection) -> int:
         ),
         builder=BUILDER_COMMAND,
     )
-    connection.register("_game_context", frame)
-    try:
-        rows = materialize_table(connection, build, "SELECT * FROM _game_context")
-    finally:
-        connection.unregister("_game_context")
+    rows = materialize_frame(connection, build, frame)
     enforce_quality_rules(connection, TABLE, quality_rules(frame, len(spine)))
     return rows
 
