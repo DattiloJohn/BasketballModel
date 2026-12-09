@@ -589,6 +589,7 @@ def build_player_extra(connection: duckdb.DuckDBPyConnection) -> int:
             "bronze.nba_player_advanced",
             "bronze.nba_player_bio",
             "silver.team_game",
+            *((KALMAN_TABLE,) if table_exists(connection, *KALMAN_TABLE.split(".")) else ()),
         ),
         builder=BUILDER_COMMAND,
     )

@@ -2,24 +2,24 @@
 
 Each row is a hypothesis to register and test under the project's rules, not a promised gain. **Updated** says at a glance where each idea stands; **Effect** (2012-2018 / 2019-2025, negative = better) and **Status** give the result and the section of M with the details.
 
-**Progress (2026-12-04): 177 of 200 ideas updated.** The functions built for the report were checked against the raw data on 2026-12-03 (`validation of the 200-ideas build 2026-12-03.md`, with a module-by-module coverage table): nine fixes; the injury parser is verified on all 15,036 reports (pdfplumber against PDFKit, row for row, 12-03). On 12-04 the play-by-play of every season and the injury archive with its quarter-hour reports were loaded and tied out (README §2); the season dashboards were pulled and checked (12-04).
+**Progress (2026-12-04): 177 of 200 ideas updated (ideas 3, 34, 35, 46, 50, 60, 75 and 93 scored 12-04).** The functions built for the report were checked against the raw data on 2026-12-03 (`validation of the 200-ideas build 2026-12-03.md`, with a module-by-module coverage table): nine fixes; the injury parser is verified on all 15,036 reports (pdfplumber against PDFKit, row for row, 12-03). On 12-04 the play-by-play of every season and the injury archive with its quarter-hour reports were loaded and tied out (README §2); the season dashboards were pulled and checked (12-04).
 
 | Updated | Ideas | Count |
 |---|---|---|
 | **Adopted** 11-17 / 11-24 | 123, 124, 132, 153, 154 (points and PRA), 171 (points); 121, 129, 128, 47 (the minutes batch: points, rebounds, PRA); 161 (zero-inflation: points, rebounds, 11-24) | 11 |
 | **Adoptable**, your call | 86 (moneyline margin model), 173 (rebounds bagging) | 2 |
-| Tested, no | 90, 91, 100, 106, 118, 162; 125, 133, 141, 148 (the context batch); 165 | 11 |
-| **Scored**, meets the family rule; not better than the adopted model (12-04) | 26, 29 (stint RAPM), 45 (its RAPM part), 80 (blended with Elo) | 4 |
-| Diagnostic done | 109, 113, 114, 184, 187, 188, 189, 196, 199 | 9 |
+| Tested, no | 90, 91, 100, 106, 118, 162; 125, 133, 141, 148 (the context batch); 165; 27, 61, 63, 65, 69 (the stint batch, 12-04); 34, 35 (the availability batch, 12-04); 75, 93 (the structure batch, 12-04); 138, 139 (the tracking batch, 12-07) and 5, their data | 23 |
+| **Scored**, meets the family rule; not better than the adopted model (12-04) | 26, 29 (stint RAPM), 45 (its RAPM part), 80 (blended with Elo), 28 (box-prior RAPM) | 5 |
+| Diagnostic done | 109, 113, 114, 184, 187, 188, 189, 196, 199; 3, 46, 60 (the injury-report rescoring, 12-04); 50 (the ladder, backtest version, 12-04) | 13 |
 | Already in | 76, 107, 134, 137, 159, 169 | 6 |
 | Deferred | 167, 168 | 2 |
-| Built as a function, not scored (12-02) | 16, 20, 21, 27, 28, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 46, 48, 49, 50, 52, 53, 54, 55, 56, 57, 58, 59, 60, 61, 62, 63, 64, 65, 66, 67, 68, 69, 70, 71, 72, 73, 74, 75, 77, 78, 79, 81, 82, 83, 84, 85, 87, 88, 89, 92, 93, 94, 95, 96, 97, 98, 99, 101, 102, 103, 104, 110, 112, 115, 116, 117, 119, 120, 122, 126, 127, 130, 131, 136, 140, 142, 144, 146, 147, 149, 150, 151, 152, 155, 156, 157, 158, 160, 163, 164, 166, 170, 172, 174, 175, 180, 186, 191, 195, 197, 200 | 111 |
-| Data pull running (12-04) | 5, 7, 8 (tracking, hustle, matchups: about 42,000 requests, paused for the game-day window) | 3 |
-| Loaded, not scored (12-04) | 1, 2, 3, 4, 6, 51 | 6 |
+| Built as a function, not scored (12-02) | 16, 20, 21, 30, 31, 32, 33, 36, 37, 38, 39, 40, 41, 42, 43, 44, 48, 49, 52, 53, 54, 55, 56, 57, 58, 59, 62, 64, 66, 67, 68, 70, 71, 72, 73, 74, 77, 78, 79, 81, 82, 83, 84, 85, 87, 88, 89, 92, 94, 95, 96, 97, 98, 99, 101, 102, 103, 104, 110, 112, 115, 116, 117, 119, 120, 122, 126, 127, 130, 131, 136, 140, 142, 144, 146, 147, 149, 150, 151, 152, 155, 156, 157, 158, 160, 163, 164, 166, 170, 172, 174, 175, 180, 186, 191, 195, 197, 200 | 98 |
+| Pulled, not loaded (12-05) | 7, 8 (of tracking, hustle, matchups: 29,881 requests saved in the last run, 0 failed; 17,123, 13,177 and 11,868 files on disk; 28 matchups, 1 tracking and 1 hustle file are empty or partial and are not refetched) | 2 |
+| Loaded, not scored (12-04) | 1, 2, 4, 6, 51 | 5 |
 | Data pulled, not scored (12-03 / 12-04) | 9, 11, 12, 13, 14, 22, 23, 24, 25 | 9 |
 | Superseded (12-04) | 10 (by the stints of idea 1) | 1 |
 | Source found, not built (12-03) | 18, 19 | 2 |
-| — (not started) | the other 23 | 23 |
+| — (not started) | the other 21 | 21 |
 
 ## Context
 
@@ -58,12 +58,12 @@ season), **ext** (outside source), **$** (Odds API credits). Priority **A/B/C**.
 |---|---|---|---|---|---|---|---|
 | 1 | Loaded, not scored (12-04) | Play-by-play for every season → `silver.stints` (ten players on court, possessions, points per stint). The base for 26-29, 39-41, 61, 65, 136, 156 | X | heavy | A |  | `nba.fetch_game_detail` (play-by-play, rotations), `nba.load_game_detail` → `bronze.nba_pbp`, `bronze.nba_rotation`, `silver.stints`; a 105-game sample reconciles exactly (scores, margins, five a side, minutes within 0.05); validated 12-03 on a sample; pulled and loaded 12-04 for every season 2010-11 to 2026-27 (20,551 games, 10.1 million plays, 627,309 stints), after a fix (points from each play, not the running score the feed garbles from 2016-17); tied to the box scores on every game: final score 100% to 2023-24 and 99.4-99.7% after, player box counts 99.993%, plus-minus 99.37% (README §2, `stints.py`) |
 | 2 | Loaded, not scored (12-04) | Historical starters (`START_POSITION` from per-game box scores) | X | heavy | A |  | Starters from the rotation (in at tip-off): `features.stints.starters`; five per team-game on the sample; the rotations of every season loaded 12-04 (`bronze.nba_rotation`, 1.31 million stints) |
-| 3 | Loaded, not scored (12-04) | NBA official injury report archive (hourly PDFs, 2021-22 on): designations as of each hour, so past seasons can be backtested time-safely | X | ext | A |  | `src.nba.fetch_injury_reports` (hourly PDFs 10 AM-9 PM ET, 2020-21 on; started 12-02), `injury_report_parse` (checked on reports from six seasons), `load_injury_reports` → `bronze.nba_injury_reports`; the load waits on `pdfplumber` being installed; archive pulled 12-03 (15,036 reports, 2020-21 to 2026-12-02); parser validated on all of it as PDFKit text (Out → appeared 0.09%, players matched 97.6% on box scores, 99.3% with the team rosters `load_team_rosters` adds); parsed with pdfplumber and checked against PDFKit on every report (12-03); loaded 12-04 with the quarter-hour reports: 24,235 reports, 2,014,938 rows, 99.26% of listings matched (99.0% worst season); every header time falls in its file's slot (hourly files 2020-21 to 2024-25 are stamped :30) |
+| 3 | Diagnostic done (12-04) | NBA official injury report archive (hourly PDFs, 2021-22 on): designations as of each hour, so past seasons can be backtested time-safely | X | ext | A |  | `src.nba.fetch_injury_reports` (hourly PDFs 10 AM-9 PM ET, 2020-21 on; started 12-02), `injury_report_parse` (checked on reports from six seasons), `load_injury_reports` → `bronze.nba_injury_reports`; the load waits on `pdfplumber` being installed; archive pulled 12-03 (15,036 reports, 2020-21 to 2026-12-02); parser validated on all of it as PDFKit text (Out → appeared 0.09%, players matched 97.6% on box scores, 99.3% with the team rosters `load_team_rosters` adds); parsed with pdfplumber and checked against PDFKit on every report (12-03); loaded 12-04 with the quarter-hour reports: 24,235 reports, 2,014,938 rows, 99.26% of listings matched (99.0% worst season); every header time falls in its file's slot (hourly files 2020-21 to 2024-25 are stamped :30); used for the rescoring of ideas 46 and 60 (§M14) |
 | 4 | Loaded, not scored (12-04) | Referee crews per game (box-score summary) and the 9 am ET daily assignment for upcoming games | X | heavy | A |  | Officials from `BoxScoreSummaryV3` → `bronze.nba_officials` (loaded 12-04: 62,882 rows, 20,816 game summaries; three 2025-26 summaries empty at the source); the 9 am daily assignment (an outside page) is not built |
-| 5 | Data pull running (12-04) | Player tracking box scores (2013-14 on): potential assists, rebound chances, touches, passes, drives, distance | P | heavy | A |  | `fetch_game_detail --endpoints tracking` (2013-14 on), a second pass after the first |
+| 5 | Loaded (12-07), no gain through 138, 139 | Player tracking box scores (2013-14 on): potential assists, rebound chances, touches, passes, drives, distance | P | heavy | A |  | `load_tracking` → `bronze.nba_player_tracking`, 363,957 player-games (§M19). The box score has **no potential assists, drives or contested rebounds** |
 | 6 | Loaded, not scored (12-04) | Shot-chart detail (every shot's location, all seasons) | X | pull (per team-season) | A |  | Shot locations come with the play-by-play (x, y, distance): no separate shot-chart pull; loaded with it 12-04 (`bronze.nba_pbp`) |
-| 7 | Data pull running (12-04) | Hustle box scores (2016 on): deflections, contested shots, box-outs, screen assists | X | heavy | B |  | `fetch_game_detail --endpoints hustle` (2016-17 on), a second pass |
-| 8 | Data pull running (12-04) | Matchup box scores (2017 on): who guarded whom, possessions, points allowed | P | heavy | B |  | `fetch_game_detail --endpoints matchups` (2017-18 on; about 214 KB a game), a second pass |
+| 7 | Pulled, not loaded (12-05) | Hustle box scores (2016 on): deflections, contested shots, box-outs, screen assists | X | heavy | B |  | `fetch_game_detail --endpoints hustle` (2016-17 on), a second pass |
+| 8 | Pulled, not loaded (12-05) | Matchup box scores (2017 on): who guarded whom, possessions, points allowed | P | heavy | B |  | `fetch_game_detail --endpoints matchups` (2017-18 on; about 214 KB a game), a second pass |
 | 9 | Data pulled, not scored (12-04) | Rim-protection dashboard (`leaguedashptdefend`): FG% allowed at the rim per defender | X | pull | B |  | `fetch_season_detail` (`rim_defense`), queued after the per-game pull |
 | 10 | Superseded by idea 1 (12-04) | Five-man and two-man lineup dashboards by season (a cheap stand-in for stints) | W | pull | B |  | `fetch_season_detail` (`lineups5`, `lineups2`); season totals, so the stints (idea 1) replace them for anything within a season. Pulled 12-04: the API stops at 2,000 lineups a season (33-70% of a team's minutes), so the dashboards are partial; `silver.stints` holds every lineup game by game |
 | 11 | Data pulled, not scored (12-03) | Transactions log (trades, signings, waivers, 10-days, two-ways, G-League assignments) | X | ext | B |  | `src.bbref.fetch_bbref` (season transactions pages), `parse_bbref.transactions`; started 12-02; trades now read clause by clause (98.9% next play for the receiving team; was 33%); page names repaired (charset) |
@@ -87,15 +87,15 @@ season), **ext** (outside source), **$** (Odds API credits). Priority **A/B/C**.
 | # | Updated | Idea | Model | Cost | Pri | Effect | Status |
 |---|---|---|---|---|---|---|---|
 | 26 | **Scored**, meets the family rule (12-04) | RAPM (ridge adjusted plus-minus) from stints, refit as of each date with a prior-season prior | W | 1 | A | −0.00198 / −0.00129 (7/7, 7/7) | `gold.team_rapm`, family `rapm` on `availability C=0.1` (§M12); a three-season window and ridge toward 0 stand in for the prior-season prior. Added to the adopted model: −0.00086 / −0.00036 (6/7, 4/7), not confirmed |
-| 27 | Built, not scored | Luck-adjusted RAPM (opponent 3P% and both teams' FT% set to expected) | W | 1 | B |  | Function `stint_ratings.luck_adjusted_points` with `rapm(points="lucky_pts")`; needs the game-detail pull loaded (`silver.stints`); not scored |
-| 28 | Built, not scored | Box-prior RAPM: ridge toward a box-score composite, the EPM/RPM recipe | W | 1 | A |  | Function `stint_ratings.rapm` with `prior=box_prior(...)`; needs the game-detail pull loaded (`silver.stints`); not scored |
+| 27 | Tested, no (12-04) | Luck-adjusted RAPM (opponent 3P% and both teams' FT% set to expected) | W | 1 | B | −0.00185 / −0.00135 (6/7, 7/7) | `gold.team_rapm_variants`, family `rapm_luck` (§M13, rebuilt to the idea's spec in §M17): meets the rule against the family baseline but adds nothing to plain RAPM (+0.00013 / −0.00006); on the adopted model −0.00071 (6/7) / −0.00036 (4/7), not adopted (§M18) |
+| 28 | **Scored**, meets the family rule (12-04) | Box-prior RAPM: ridge toward a box-score composite, the EPM/RPM recipe | W | 1 | A | −0.00214 / −0.00125 (7/7, 7/7) | `gold.team_rapm_variants`, family `rapm_box` (§M13, rebuilt in §M17): against plain RAPM −0.00015 (6/7) / +0.00004 (4/7), not confirmed; on the adopted model −0.00099 (7/7) / −0.00042 (3/7), not adopted (§M18) |
 | 29 | **Scored**, meets the family rule (12-04) | Offensive and defensive RAPM entered separately in available/missing strength | W | 1 | B | −0.00203 / −0.00124 (7/7, 7/7) | Family `rapm_split` (§M12); no better than the totals (−0.00005 / +0.00005) |
 | 30 | Built, not scored | Our own BPM: regress RAPM on box rates (solves the unpublished BPM 2.0 baseline) | X | 1 | B |  | Function `stint_ratings.fit_box_prior` / `box_prior`; needs the game-detail pull loaded (`silver.stints`); not scored |
 | 31 | Built, not scored | DARKO-style ratings: per-stat exponential decay + Kalman per player, updated daily | X | have | A |  | Function `research.ratings.kalman_rates`; not scored |
 | 32 | Built, not scored | Aging curve applied to each player's cross-season prior | X | have | B |  | Function `research.ratings.aging_curve`; not scored |
 | 33 | Built, not scored | Count players out since opening night: carry last season's rotation into the pool when the injury report lists them (README §9.1) | W | have | A |  | Function `research.availability.carried_absences`; not scored |
-| 34 | Built, not scored | Replacement-aware missing strength: the absent player's rating minus that of whoever takes his minutes | W | have | A |  | Function `research.availability.replacement_aware_missing`; not scored |
-| 35 | Built, not scored | Minutes-redistribution model: predict each available player's minutes tonight, then team rating = Σ rating × minutes | X | have | A |  | Function `research.availability.redistribute_minutes`; not scored |
+| 34 | Tested, no (12-04) | Replacement-aware missing strength: the absent player's rating minus that of whoever takes his minutes | W | have | A | −0.00001 / −0.00020 (vs `availability C=0.1`); +0.00000 / −0.00004 (vs the same C) (§M17: bench appearance removed) | `gold.team_availability_variants`, family `replacement_missing` (§M15); correlation 0.94 with `missing_strength_diff` |
+| 35 | Tested, no (12-04) | Minutes-redistribution model: predict each available player's minutes tonight, then team rating = Σ rating × minutes | X | have | A | +0.00006 / −0.00026 (vs `availability C=0.1`); +0.00007 / −0.00011 (6/7, vs the same C) (§M17: bench appearance removed) | `gold.team_availability_variants`, family `projected_minutes` (§M15, §M17): the 2019-2025 gain halved once the bench's appearance was removed, no longer significant; correlation 0.98 with `available_strength_diff` |
 | 36 | Built, not scored | Missing strength by position bucket (guards, wings, bigs) | W | have | B |  | Function `research.availability.missing_by_bucket`; not scored |
 | 37 | Built, not scored | Lineup-fit flags for the projected top five: shooters on the floor, a rim protector, a primary ball-handler | W | have | B |  | Function `research.availability.lineup_fit`; not scored |
 | 38 | Built, not scored | Star nonlinearity: Σ rating^p with p tuned on 2011-2018 | W | have | B |  | Function `research.ratings.star_power_strength`; not scored |
@@ -111,11 +111,11 @@ season), **ext** (outside source), **$** (Odds API credits). Priority **A/B/C**.
 
 | # | Updated | Idea | Model | Cost | Pri | Effect | Status |
 |---|---|---|---|---|---|---|---|
-| 46 | Built, not scored | Calibrated P(plays) by designation (Probable/Questionable/Doubtful/GTD) → expected availability instead of in/out | X | 3 | A |  | `injury_features.latest_before`, `designation_rates` |
+| 46 | Diagnostic done (12-04) | Calibrated P(plays) by designation (Probable/Questionable/Doubtful/GTD) → expected availability instead of in/out | X | 3 | A | 2021-2025, vs the live rule: −0.00042 (availability), −0.00027 (+RAPM); intervals cross 0 | `injury_features.latest_before`, `designation_rates` (§M14): Out 0.005%, Doubtful 1.6%, Questionable 59%, Probable 96%, not listed 94% appeared; not clearly better than the in/out rule (3/5 seasons) |
 | 47 | **Adopted** 11-17 | Minutes limits after an absence: expected-minutes haircut for the first games back, learned by absence length | X | have | A | with 128 | Tested with 128 (§M9): adopted with it (2026-11-17) |
 | 48 | Built, not scored | Performance after return by injury type (text classes: ankle, knee, hamstring, illness) | X | 3 | C |  | `injury_features.injury_class`, `absence_spells`, `return_effects` |
 | 49 | Built, not scored | Rest predictor: P(star sits a back-to-back) from age, minutes load, record and TV, for predictions made before the report | X | have | B |  | Function `research.availability.fit_rest_model`; not scored |
-| 50 | Built, not scored | Prediction ladder at 24 h, 6 h, 1 h and 30 min before tip: Brier by lead time on 2026-27 | X | have | A |  | Function `research.protocol.brier_by_lead`; not scored |
+| 50 | Diagnostic done (12-04), backtest version | Prediction ladder at 24 h, 6 h, 1 h and 30 min before tip: Brier by lead time on 2026-27 | X | have | A | adopted model, 2021-2025: 24 h +0.0040, 6 h +0.0022, 3 h +0.0015, 1 h +0.0008, 30 min +0.0003; no report +0.0060 | `injury_rescoring --ladder` (§M14), with the NBA report on 2021-2025, the live rule on every input that reads who plays. The 2026-27 version (`research.protocol.brier_by_lead`, the logged ESPN-based predictions) is not scored yet |
 | 51 | Built, loaded, not scored (12-04) | Late-scratch news feed (stamped) between the report and tip-off | X | ext | B |  | `fetch_injury_reports` now saves every quarter-hour report (10 AM-11:45 PM) on days in the new name form; backfilled 12-04 (9,277 PDFs, 0 failed; 8,843 off-the-hour reports, 22 Dec 2025 to 2 Dec 2026), parsed with 0 failures, each header equal to its file's quarter-hour (one 5 minutes late), and loaded into `bronze.nba_injury_reports`. Daily fetching of these for upcoming games is not scheduled (launchd change, your call). The official injury report every 15 minutes, until 11:45 PM ET, since 22 December 2025 (`Injury-Report_<date>_07_15PM.pdf`); before that hourly, 10 AM-9 PM, which is what the archive holds. It reuses the verified parser; a backfill is about 11,000 PDFs (game days, 10 AM-11:45 PM). Gives designations 15 minutes before every tip, and so time-safe tests of ideas 50 and 60 at short lead times. ESPN's news feed was checked and rejected: general stories, not injury updates. |
 | 52 | Built, not scored | Team games-missed-to-date this season (disruption) | W | have | C |  | Function `research.availability.games_missed_to_date`; not scored |
 | 53 | Built, not scored | Games the current top five have played together; days since the star returned | W | have | B |  | Function `research.availability.top_five_continuity`; not scored |
@@ -125,27 +125,27 @@ season), **ext** (outside source), **$** (Odds API credits). Priority **A/B/C**.
 | 57 | Built, not scored | Share of projected minutes going to two-way and 10-day players | W | 11 | C |  | `bbref_features.contract_types`, `short_contract_share` |
 | 58 | Built, not scored | Shutdown detection: veterans' minutes trend on eliminated teams | X | have | B |  | Function `research.availability.shutdown_signal`; not scored |
 | 59 | Built, not scored | Seed-locked rest: a team's seed cannot change in its last games → P(rest) | W | have | B |  | Function `research.availability.seed_locked`; not scored |
-| 60 | Built, not scored | Measure how much "who appeared" flatters the backtest: rescore 2021-2025 with the archived report as of 1 h before tip | X | 3 | A |  | `injury_features.expected_availability`, `flattery`; the rescoring runs once the archive is loaded |
+| 60 | Diagnostic done (12-04) | Measure how much "who appeared" flatters the backtest: rescore 2021-2025 with the archived report as of 1 h before tip | X | 3 | A | 2021-2025, live rule: +0.00084 (adopted model, all 39 inputs; +0.00003 to +0.00162, 4/5), +0.00068 (availability), +0.00050 (+RAPM; both intervals cross 0) | `analysis.injury_rescoring` (§M14): the adopted model's backtest is flattered by about 0.0008, a sixth of the gap to the close |
 
 ## D. Moneyline features (61-85)
 
 | # | Updated | Idea | Cost | Pri | Effect | Status |
 |---|---|---|---|---|---|---|
-| 61 | Built, not scored | Garbage-time-filtered net rating | 1 | A |  | Function `stint_ratings.garbage_time` / `filtered_net_rating`; needs the game-detail pull loaded (`silver.stints`); not scored |
+| 61 | Tested, no (12-04) | Garbage-time-filtered net rating | 1 | A | +0.00000 / −0.00001 (vs `availability C=0.01`) | `gold.team_pbp_strength`, family `garbage_net` (§M13); correlation 0.99 with `net_rating_shrunk` |
 | 62 | Built, not scored | Luck-adjusted net rating (opponent 3P%, FT% at expected values) | have | B |  | Function `research.team_ratings.luck_adjusted_points`; not scored |
-| 63 | Built, not scored | Expected eFG% from shot locations, offence and defence | 6 | A |  | Function `game_detail_features.zone_profile` / `league_zone_values` / `expected_efg`; needs the game-detail pull loaded (`bronze.nba_pbp`); not scored |
+| 63 | Tested, no (12-04) | Expected eFG% from shot locations, offence and defence | 6 | A | −0.00021 / +0.00005 (vs `availability C=0.01`; no zone for a shot without a location, §M17) | `gold.team_pbp_strength`, family `xefg` (§M13) |
 | 64 | Built, not scored | Shot-zone frequencies taken and allowed (rim, short mid, long mid, corner three, above the break) | 6 | B |  | Function `game_detail_features.shot_zone` / `zone_profile`; needs the game-detail pull loaded (`bronze.nba_pbp`); not scored |
-| 65 | Built, not scored | Lineup-adjusted team rating: net rating recomputed from stints that used only tonight's available players | 1 | A |  | Function `stint_ratings.available_lineup_rating`; needs the game-detail pull loaded (`silver.stints`); not scored |
+| 65 | Tested, no (12-04) | Lineup-adjusted team rating: net rating recomputed from stints that used only tonight's available players | 1 | A | −0.00051 / +0.00011 (6/7, 2/7; vs `availability C=0.01`) | `gold.team_pbp_strength`, family `lineup_avail` (§M13): helps on 2012-2018 only |
 | 66 | Built, not scored | Win-probability-based strength: mean in-game win probability rather than final margin (discounts coasting) | 1 | B |  | Function `stint_ratings.win_probability` / `mean_win_probability`; needs the game-detail pull loaded (`silver.stints`); not scored; margin SD now 17, fitted to in-game results (13 was overconfident) |
 | 67 | Built, not scored | First-half vs second-half net rating (line scores) | pull | C |  | Function `game_detail_features.half_margins` (`bronze.nba_period_scores`); not scored |
 | 68 | Built, not scored | Starters-on vs bench-on net rating from stints | 1 | B |  | Function `stint_ratings.unit_net_ratings`; needs the game-detail pull loaded (`silver.stints`); not scored |
-| 69 | Built, not scored | Referee crew: home-win rate above expectation, fouls per game, pace; × team free-throw dependence | 4 | A |  | Function `game_detail_features.official_tendencies` / `crew_features`; needs the game-detail pull loaded (`bronze.nba_game_summary`, `bronze.nba_officials`); not scored |
+| 69 | Tested, no (12-04) | Referee crew: home-win rate above expectation, fouls per game, pace; × team free-throw dependence | 4 | A | +0.00007 / −0.00017 (vs `availability C=0.01`) | `gold.game_officials`, family `officials` (§M13); backtest only (no live crews) |
 | 70 | Built, not scored | Arena-specific home advantage over time, with attendance share | 20 | C |  | Function `game_detail_features.arena_home_edge`; needs the game-detail pull loaded (`bronze.nba_game_summary`, `bronze.nba_officials`); not scored |
 | 71 | Built, not scored | Coach: tenure, wins above Elo expectation, new-coach and interim flags | 13 | B |  | Function `season_detail_features.coach_tenure` / `coach_edge`; needs the season-dashboard pull (`fetch_season_detail`); not scored |
 | 72 | Built, not scored | Coach-specific back-to-back and rest results | 13 | C |  | Function `season_detail_features.coach_edge` on back-to-backs; needs the season-dashboard pull (`fetch_season_detail`); not scored |
 | 73 | Built, not scored | One pre-registered "schedule spot" index (rest difference × travel × road), not ten columns | have | B |  | Function `research.team_ratings.schedule_spot_index`; not scored |
 | 74 | Built, not scored | One circadian index (direction × tip hour) replacing the travel family that hurt | have | C |  | Function `research.team_ratings.circadian_index`; not scored |
-| 75 | Built, not scored | One PLS/PCA component per family, fitted inside each training fold, in place of 135 raw columns | have | A |  | Function `research.team_ratings.FamilyComponents`; not scored |
+| 75 | Tested, no (12-04) | One PLS/PCA component per family, fitted inside each training fold, in place of 135 raw columns | have | A | −0.00250 / +0.00002 (vs the adopted model) | `analysis.structure_batch` (§M16): PCA (no PLS), C=0.01; helps on 2012-2018 only |
 | 76 | Already in | Elo with a margin-of-victory multiplier and autocorrelation correction, if not already in | have | A | already in | Already in: Elo uses 538's margin multiplier with the autocorrelation term |
 | 77 | Built, not scored | Elo season carry-over adjusted for roster change (minutes-weighted rating in and out) | have | A |  | Function `research.team_ratings.elo_variant (roster_weight)`; not scored |
 | 78 | Built, not scored | Offensive and defensive Elo (points-based) | have | B |  | Function `research.team_ratings.offense_defense_ratings`; not scored |
@@ -168,7 +168,7 @@ season), **ext** (outside source), **$** (Odds API credits). Priority **A/B/C**.
 | 90 | Tested, no | Time-decayed sample weights, half-life tuned on 2011-2018 (the era effect) | A | +0.00012 / +0.00026 | Tested 2026-11-16, not adopted (§M6) |
 | 91 | Tested, no | Rolling training window (last N seasons) vs expanding | A | +0.00019 / +0.00166 | Tested 2026-11-16, not adopted (§M6) |
 | 92 | Built, not scored | Dynamic logistic regression: coefficients drift as a random walk | B |  | Function `research.model_structure.DynamicLogistic`; not scored |
-| 93 | Built, not scored | Elastic net with C and L1 ratio chosen by an inner walk-forward in each fold | A |  | Function `research.model_structure.inner_walk_forward_elastic_net`; not scored |
+| 93 | Tested, no (12-04) | Elastic net with C and L1 ratio chosen by an inner walk-forward in each fold | A | −0.00181 / −0.00042 (adopted model's inputs); +0.00014 / −0.00004 (family baseline's) | `analysis.structure_batch` (§M16): confirmation interval crosses 0 |
 | 94 | Built, not scored | Group lasso by family with nested selection: register the procedure, not the columns | B |  | Function `research.model_structure.GroupLassoLogistic`; not scored |
 | 95 | Built, not scored | Shallow monotone GBM boosted from the Elo logit (`init_score`) | B |  | Function `research.model_structure.EloBoostedGBM`; not scored |
 | 96 | Built, not scored | GAM: splines on rest days, Elo difference and missing strength | B |  | Function `research.model_structure.spline_logistic_builder`; not scored |
@@ -228,8 +228,8 @@ season), **ext** (outside source), **$** (Odds API credits). Priority **A/B/C**.
 |---|---|---|---|---|---|---|
 | 136 | Built, not scored | With/without-teammate rates from stints (usage, rebounds, assists per possession with the star off) | 1 | A |  | Function `stint_ratings.player_events` / `with_without`; needs the game-detail pull loaded (`silver.stints`); not scored |
 | 137 | Already in | Vacated production tonight: absent teammates' FGA, assists, rebounds per game | have | A | already in | Already in: `vacated_pts`, `vacated_reb`, `vacated_ast` (teammates_out group) |
-| 138 | — | Potential assists × available teammates' shooting | 5 | A |  | Not tested |
-| 139 | — | Rebound chances and contested share; expected misses in the game | 5 | A |  | Not tested |
+| 138 | Tested, no (12-07) | Potential assists × available teammates' shooting | 5 | A | assists CRPS −0.00021 / −0.00043 (5/7, 7/7) | Passing numbers stand in for potential assists (group `trk_playmaking`, §M19): confirmed on 2019-2025, not on 2012-2018 |
+| 139 | Tested, no (12-07) | Rebound chances and contested share; expected misses in the game | 5 | A | rebounds CRPS +0.00014 / −0.00050 (4/7, 7/7) | Rebound chances, conversion and expected game rebounds; no contested share in the data (§M19): fails on 2012-2018 |
 | 140 | Built, not scored | Opponent's shot profile → long rebounds for guards | 6 | C |  | Function `game_detail_features.long_miss_rate`; needs the game-detail pull loaded (`bronze.nba_pbp`); not scored |
 | 141 | Tested, no | Rebounding competition: available teammates' rebound rates | have | B | rebounds +0.0001 alone (2012-18) | Tested (§M10, group `competition`, for points, rebounds and assists): not adopted |
 | 142 | Built, not scored | His shot zones × the opponent's FG% allowed by zone | 6 | B |  | Function `game_detail_features.zone_matchup`; needs the game-detail pull loaded (`bronze.nba_pbp`); not scored |
@@ -791,9 +791,355 @@ the real pre-tip report (idea 60); live ratings stop at the last `load_game_deta
 `all columns+rapm` was adopted with the confirmation seasons in view (the owner's decision of
 11-04); the RAPM code is not committed, so git cannot show the constants were fixed first.
 
+### M13. The stint and play-by-play batch (ideas 27, 28, 61, 63, 65, 69; 2026-12-04)
+
+Three tables (README §2), six variant families and 18 candidates (`win_model.STINT_BATCH_FAMILIES`,
+each family added to `availability` at C 0.01, 0.1 and 1), all registered before any was scored:
+
+* `gold.team_rapm_variants`: **box-prior RAPM** (28; the ridge shrinks each player toward a
+  regression of RAPM on per-36 box rates, fitted at each season's start on the 3 years before
+  it) and **luck-adjusted RAPM** (27; threes and free throws at the window's league rates).
+* `gold.team_pbp_strength`: **garbage-time-filtered net rating** (61; `team_form`'s shrunk season
+  and last-10 net rating without decided-game stints), **expected eFG%** taken and allowed (63;
+  the season's shot zones at league zone values) and **lineups tonight** (65; the last 365 days'
+  net rating in lineups without tonight's missing rotation players, and its gap to the overall).
+* `gold.game_officials`: the **referee crew's** earlier home edge above Elo, fouls and pace (69).
+  Backtest only: upcoming games have no crew until the 9 am assignment is fetched (not built).
+
+Scored on a copy of the warehouse taken at 14:00 (games through 2026-12-02; the live warehouse is
+closed during the game-day window). Each family's best was C=0.01, so it is also compared with
+the same C (`availability C=0.01`), and the RAPM variants with plain RAPM:
+
+| Family | vs `availability C=0.1` (2012-2018 / 2019-2025) | vs the same C, or plain RAPM | Rule |
+|---|---|---|---|
+| `rapm_box` (28) | **−0.00214 (7/7) / −0.00125 (7/7)** | vs `availability+rapm`: −0.00015 (6/7, −0.0003 to −0.0000) / +0.00004 (4/7, interval crosses 0) | met vs the baseline; not better than RAPM on 2019-2025 |
+| `rapm_luck` (27) | −0.00185 (6/7) / −0.00135 (7/7) | vs `availability+rapm`: +0.00013 (3/7) / −0.00006 (2/7) | no better than RAPM |
+| `garbage_net` (61) | −0.00001 (4/7) / −0.00017 (6/7) | +0.00000 / −0.00001 | no |
+| `xefg` (63) | −0.00022 (4/7) / −0.00011 (5/7) | −0.00021 (5/7) / +0.00005 (2/7) | no |
+| `lineup_avail` (65) | −0.00052 (6/7) / −0.00004 (3/7) | −0.00051 (6/7) / +0.00011 (2/7) | no (2012-2018 only) |
+| `officials` (69) | +0.00005 (2/7) / −0.00032 (7/7) | +0.00007 / −0.00017 (6/7, interval crosses 0) | no |
+
+**Reading.** Nothing here adds to stint RAPM. The box prior moves RAPM a little in the right
+direction on 2012-2018 (correlation 0.97 between `rapm_box_available_diff` and
+`rapm_available_diff`) but is not confirmed; luck adjustment, rebuilt to the idea's specification
+(§M17), no longer hurts but adds nothing (correlation 0.95). Removing garbage time changes the net rating almost nowhere (correlation 0.99). Shot
+quality and the referee crew carry nothing the baseline lacks; the crews' 2019-2025 gain was the
+smaller penalty (C=0.01) alone. Lineups without tonight's missing players help on 2012-2018 only,
+the reverse of the usual era pattern, and are not confirmed. The confirmation-period gains of
+`garbage_net` and `officials` against `availability C=0.1` come from C=0.01, not from the
+columns.
+
+**Leakage check.** `python -m src.analysis.truncation_check --tables gold.team_rapm_variants
+gold.team_pbp_strength gold.game_officials` passed on the slim copy (2026-12-04). It covers all
+eight cutoffs, 2012-02-01 to 2026-02-10. Every row through each cutoff matches the full build
+(0 differing cells), with the next game day's totals too.
+
+### M14. The injury-report rescoring and the prediction ladder (ideas 3, 46, 50, 60; 2026-12-04)
+
+Every backtest reads who appeared in each game, a fact known only at tip-off; live, the injury
+report stands in for it. `src.analysis.injury_rescoring` keeps each season's fit as it was (on
+the earlier seasons' appeared-based rows) and predicts each season of 2021-2025 again, with the
+availability inputs rebuilt from the official report as it stood an hour before tip-off. Both
+variants were registered before scoring:
+
+* **binary**: Out and Doubtful are missing, everyone else is available. This is the live rule.
+* **expected** (idea 46): each rotation player counts at P(plays) for his designation, fitted on
+  the report seasons before the test season.
+
+Swapped inputs: available and missing strength, missing minutes, and the RAPM sums. They were
+recomputed with p = appeared first, and they reproduce platinum's inputs to 6e-14 (the identity
+gate). Scored games: those where both teams had submitted a report by the cut (96-98% a season).
+Data: the slim copy, games through 2026-12-02.
+
+**Designations an hour before tip** (rotation player-games, 2021-2025):
+
+| Designation | Player-games | Appeared |
+|---|---|---|
+| Out | 18,407 | 0.005% |
+| Doubtful | 549 | 1.6% |
+| Questionable | 4,611 | 59.1% |
+| Not listed | 102,443 | 94.2% |
+| Probable | 1,717 | 95.8% |
+| Available | 4,649 | 95.8% |
+
+The report's best guess misses 5.2-7.6% of rotation player-games a season, mostly unlisted
+players who do not play (below).
+
+**Brier change from who appeared** (covered games, 2021-2025; positive = the backtest
+flattered; 95% intervals resample calendar days; "worse" counts seasons):
+
+| Model | Who appeared | Binary − appeared (live rule) | Expected − appeared (46) | Expected − binary |
+|---|---|---|---|---|
+| `availability C=0.1` | 0.21040 | +0.00068 (−0.00018 to +0.00149; worse 3/5) | +0.00026 (−0.00053 to +0.00098; 3/5) | −0.00042 (−0.00095 to +0.00011; better 3/5) |
+| `availability+rapm C=0.01` | 0.20885 | +0.00050 (−0.00034 to +0.00133; 3/5) | +0.00023 (−0.00056 to +0.00097; 4/5) | −0.00027 (−0.00079 to +0.00026; 3/5) |
+| `all columns C=0.01`, 3 inputs swapped | 0.20820 | +0.00004 (−0.00026 to +0.00035; 3/5) | −0.00009 (−0.00037 to +0.00017; 2/5) | −0.00014 (−0.00033 to +0.00006; 3/5) |
+| **`all columns C=0.01`, all 39** (adopted) | 0.20820 | **+0.00084 (+0.00003 to +0.00162; 4/5)** | not built | |
+
+The last row also rebuilds the adopted model's 20 roster-detail and 16 lineup inputs from the
+report, by their own builders. Each test game reads who plays as an upcoming game reads the live
+report. A second identity gate first checks that the rebuild from who appeared matches platinum
+exactly. By season: +0.00173, +0.00014, +0.00126, +0.00146, −0.00041.
+
+By season, binary, availability: +0.00121, −0.00054, +0.00108, +0.00167, −0.00004. In 2025,
+expected is worse than binary (+0.00088 against −0.00004).
+
+**Unlisted players who did not appear** (5,990 rotation player-games): where they played next.
+
+| Next appearance | Share |
+|---|---|
+| Same team | 71% |
+| Another team | 17% |
+| None since | 12% |
+
+The other-team share is roster moves the rotation pool still counts (traded, waived, or signed
+elsewhere). The same-team share fits coach's decisions and late scratches, but that was not
+checked further.
+
+**Reading.**
+
+* **For the two availability models, the flattery cannot be told from 0.** Under the live rule
+  they lose +0.0005 to +0.0007, and every interval crosses 0. The report an hour before tip
+  carries nearly all of who appears, and Out is all but certain.
+* **The adopted model is flattered more: +0.00084**, worse in 4 of 5 seasons, and the interval
+  just excludes 0. That is about a sixth of the 0.005 gap to the close. Its roster and lineup
+  inputs (star missing, starters' strength, the lineup's last-14 efficiency) lean on who
+  appeared more than the three availability sums do. The live edge over the simpler models also
+  shrinks:
+  * over `availability+rapm`, from −0.00065 to −0.00031;
+  * over `availability C=0.1`, from −0.00220 to −0.00204.
+* **Live, the adopted model is expected to score about 0.0008 worse than its backtest** on 2021-2025
+  at an hour before tip. Earlier predictions, with less of the report known, would be worse
+  still (idea 50, not scored).
+* **Expected availability (46) is not clearly better than the in/out rule.** −0.00042, interval
+  −0.00095 to +0.00011, better in 3 of 5 seasons and worse in 2025.
+* **Not tested here.** The close comparison on 2023-2025: the slim copy has no odds.
+
+**The prediction ladder** (idea 50, a backtest version on 2021-2025;
+`injury_rescoring --ladder`, rungs registered before scoring). The live rule applies to every
+input that reads who plays, from the report as it stood at each lead before tip-off. There is one
+fit per season, and the games are those covered at the 1 h cut (6,392), paired with who appeared.
+The **no-report** floor counts every rotation player as available. The 1 h rung reproduces the
+rescoring above to 1e-16.
+
+| Lead before tip | Teams reported (both) | Listings | `all columns C=0.01` (adopted) | `availability+rapm C=0.01` | `availability C=0.1` |
+|---|---|---|---|---|---|
+| No report (floor) | — | 0 | +0.00602 (+0.0039 to +0.0081; 5/5 worse) | +0.00689 | +0.00606 |
+| 24 h | 59-63% | 54,651 | **+0.00402** (+0.0023 to +0.0057; 5/5) | +0.00430 | +0.00400 |
+| 6 h | 79-87% | 70,372 | **+0.00220** (+0.0009 to +0.0035; 5/5) | +0.00218 | +0.00217 |
+| 3 h | 96-98% | 77,371 | **+0.00154** (+0.0005 to +0.0026; 5/5) | +0.00130 | +0.00143 |
+| 1 h | 96-98% | 78,598 | **+0.00084** (+0.0000 to +0.0016; 4/5) | +0.00050 | +0.00068 |
+| 30 min | 96-98% | 79,214 | +0.00031 (−0.0002 to +0.0007; 3/5) | +0.00021 | +0.00015 |
+
+**Reading.**
+
+* **The report is worth about 0.006 Brier, more than the whole gap to the close.** Without it
+  the models lose 0.006-0.007. Thirty minutes before tip it carries nearly all of who appears.
+* **Timing matters about as much as the model.** The adopted model a day ahead loses 0.0040;
+  3 hours ahead it loses 0.0015. The edge of the adopted model over `availability C=0.1` in the
+  backtest is 0.0022, about the cost of predicting 6 hours rather than 30 minutes out.
+* **What this means for the bets.** The comparison with the close (0.2045 vs 0.1993, README §7)
+  uses who appeared; a bet placed hours before tip carries this extra loss. The closing line
+  already knows the late news.
+* **This is the NBA report only.** ESPN, which live use reads, lists long-term absences days
+  ahead, so the 24 h and 6 h rungs overstate the live loss somewhat. The 2026-27 logged
+  predictions (the original idea 50) will measure it with ESPN once the season has enough games.
+
+### M15. The availability batch (ideas 34, 35; 2026-12-04)
+
+`gold.team_availability_variants` rates who takes a missing player's minutes. It reads the whole
+player pool, with no 15-minute floor (`rotation_ctes(min_minutes=0)`). Two families, each added to
+`availability` at C 0.01, 0.1 and 1, were registered before scoring:
+
+* `replacement_missing` (34): Σ over missing rotation players of expected minutes / 48 ×
+  (his rating − the minutes-weighted rating of the available bench).
+* `projected_minutes` (35): the available players' expected minutes scaled up to 240 (none above
+  42), × (rating − replacement).
+
+Also registered: a family meeting the rule would count only after a rescoring with the report's
+live rule (§M14), because both read who appeared. Neither met it. Data: the slim copy, games
+through 2026-12-02.
+
+| Family | vs `availability C=0.1` (2012-2018 / 2019-2025) | vs `availability C=0.01` | Rule |
+|---|---|---|---|
+| `replacement_missing` (34) | −0.00001 (3/7) / −0.00020 (6/7) | +0.00000 (3/7) / −0.00004 (5/7) | no |
+| `projected_minutes` (35) | +0.00006 (4/7) / −0.00026 (6/7) | +0.00007 (4/7) / −0.00011 (6/7, −0.0003 to +0.0000) | no |
+
+**Reading.**
+
+* **Both are close to what the model already has.** Net missing strength correlates 0.94 with
+  `missing_strength_diff`. Projected strength correlates 0.98 with `available_strength_diff` and
+  0.92 with `starters_strength_diff`.
+* **Who takes the minutes adds nothing.** The bench behind a missing player is near replacement
+  level, so netting it out changes little.
+* **Projected minutes' 2019-2025 gain was partly the bench's appearance.** As first scored (every
+  pool player's appearance read) it was −0.00027 against the same C; with the bench counted as
+  available, as live does (§M17), it is −0.00011 and its interval reaches 0. The selection seasons
+  never showed a gain.
+* **Leakage check.** `truncation_check --tables gold.team_availability_variants` on the slim copy: PASS at 8 cutoffs (2012-02-01 to 2026-02-10), 0 differing cells.
+
+### M16. The structure batch (ideas 75, 93; 2026-12-04)
+
+The adopted model's inputs, fitted two other ways (`src.analysis.structure_batch`). Registered
+2026-12-04 in the module's docstring before either was scored. Both were refit here, and nothing
+was saved to the warehouse. Data: the slim copy, games through 2026-12-02.
+
+* **75, one component per family.** The availability inputs enter raw. Each of the 13 families
+  of the all-columns model enters as its first principal component (PCA only; PLS, also named
+  in the idea, is not tried), fitted on each fold's training rows. Then comes a standardised L2
+  logistic with C from (0.01, 0.1, 1) chosen on 2012-2018: C=0.01 (selection Brier 0.20520,
+  0.20584, 0.20610). It is judged against the adopted model only, because the family baseline
+  has no families.
+* **93, an elastic net chosen inside each fold.** For each test season, (C, L1 ratio) is chosen
+  from C ∈ {0.003, 0.01, 0.03, 0.1} × L1 ∈ {0, 0.5, 1}. The choice predicts each of the last
+  two training seasons from the seasons before it, by log loss, then refits on every training
+  row. The 2012-13 fold trains on 2011-12 alone, so it has nothing to choose on and uses its
+  base's C with no L1. That rule was set after the first run stopped on this fold, before any
+  idea-93 result (idea 75's had printed). There is no fit/calibration split. It was tried on the adopted model's inputs and on
+  the family baseline's, each judged against its base.
+
+| Candidate | Against | 2012-2018 | 2019-2025 | Rule |
+|---|---|---|---|---|
+| `all columns family-pc C=0.01` (75) | the adopted model | **−0.00250 (5/7, −0.0038 to −0.0012)** | +0.00002 (3/7, −0.0009 to +0.0010) | no |
+| `all columns C=0.01 inner elastic net` (93) | the adopted model | **−0.00181 (5/7, −0.0027 to −0.0009)** | −0.00042 (5/7, −0.0010 to +0.0002) | no |
+| `availability C=0.1 inner elastic net` (93) | `availability C=0.1` | +0.00014 (3/7) | −0.00004 (4/7) | no |
+
+Pairs chosen per fold on the adopted model's inputs (C/L1 ratio):
+- 2012-2018: 0.01/0, 0.03/0.5, 0.03/1, 0.01/0.5, 0.03/1, 0.03/1, 0.01/1.
+- 2019-2025: 0.03/1, 0.003/0, 0.01/0.5, 0.01/0.5, 0.01/0.5, 0.01/0.5, 0.03/1.
+
+On the family baseline's inputs the choice wanders the whole grid (C 0.003-0.1, L1 0-1).
+
+**Reading.**
+
+* **Both fix the adopted model where it is weak and nowhere else.** The adopted model misses the
+  adoption rule on 2012-2018 because 135 columns overfit the small early training sets. Fewer
+  effective inputs, whether 13 components or an L1 penalty, recover 0.0018-0.0025 there. The
+  gain sits in the earliest folds:
+  - 75 by season: 2012-2015 −0.0044, −0.0065, −0.0062, −0.0023; 2016-2018 +0.0013, −0.0007,
+    +0.0012.
+  - 93 by season: 2013-2015 −0.0028, −0.0061, −0.0026.
+  On 2019-2025, with more training seasons, 75 helps only in 2019-2020 (−0.0025, −0.0023) and
+  costs +0.0010 to +0.0021 in 2023-2025. 93 stays within ±0.0011 in every season.
+* **The inner walk-forward prefers some L1 on 135 columns** (L1 ratio 0.5-1 in 12 of the 13 folds that chose; the 2012-13 fold took the fallback),
+  so a sparser adopted model is plausible. Its confirmation, −0.00042 in 5 of 7 seasons, is not
+  significant. A fixed elastic net registered from these choices would be a new candidate and
+  would need its own confirmation, which this split cannot give (2019-2025 has now been seen).
+* **On the 15 availability inputs nothing changes:** the L2 fit is already right.
+
+### M17. Fixes after the code and data audits (2026-12-06)
+
+Two read-only audits of everything above (code line by line; data re-derived from the raw files)
+found no data defect and no failed leak check, and these defects, fixed here:
+
+1. **Bench appearance leaked the result into `availability_variants`** (measured: the share of
+   the bench that appeared correlated 0.43 with |margin|; training saw it, live cannot).
+   `rotation_ctes(bench_appearance=False)` now counts every player under 15 expected minutes as
+   available in a played game, as in an upcoming one; only a rotation player's appearance is read.
+   Rebuilt and rescored (§M15): `projected_minutes`' 2019-2025 gain against the same C fell from
+   −0.00027 to −0.00011 (its interval now reaches 0), `replacement_missing` is unchanged within
+   0.00003. Neither meets the rule, as before.
+2. **Luck-adjusted RAPM (27) now follows the idea**: free throws at the league rate on both
+   sides, the opponent's threes at the league rate for the defence only (two fits per date,
+   offence from the first, defence from the second). It had neutralised every side's own threes
+   too. Rescored: −0.00185 / −0.00135 against `availability C=0.1` (6/7, 7/7), +0.00013 /
+   −0.00006 against plain RAPM: it no longer hurts, and adds nothing.
+3. **Box-prior RAPM**: a player first seen after the season starts now gets the league-average
+   prior, not 0 (`rapm(default_prior=)`). Rescored: −0.00214 / −0.00125 (7/7, 7/7), against
+   plain RAPM −0.00015 (6/7) / +0.00004 (4/7). Still not confirmed beyond RAPM.
+4. `gold.team_availability_variants` has an optional contract (it is built on the research copy
+   only), so `warehouse --validate` no longer reports it missing on the live warehouse.
+5. The three stint-batch builders are **not** in the daily update (they were added there on
+   2026-12-06 and removed the same day): nothing consumes them live, `team_rapm_variants` takes
+   about 25 minutes, the update stops at its first failure, and their inputs (`silver.stints`,
+   `bronze.nba_pbp`) are loaded by hand, so new games would get empty values. Rebuild them after a
+   `load_game_detail`.
+6. Smaller: a shot with x, y and distance all 0 (no recorded location: 38,988 twos from 2020 on,
+   241 before, no threes; a corner three with distance 0 keeps its x of about ±229) has no zone,
+   instead of a rim shot (`xefg` −0.00021 / +0.00005 against C=0.01); a partly known game counts
+   for no official; `structure_batch` logs instead of printing; `SOURCES` lists name the modules
+   they import (`team_rapm`, `warehouse`); `team_games_sql` is one shared function; tests for the
+   inner walk-forward's first-season rule, in-season stints and the box prior, the bench rule,
+   the next-day parts of every table and a builder for every feature table. Corrected in the
+   docs: the stints cover 20,732 games (not 20,551); all but one reconcile to the final score;
+   offensive rebounds match the box score in 96-99% (not 99.5-100%); idea 34's effect (it read
+   +0.00000 / −0.00016); each effect column says its baseline.
+
+7. **Found by the validation audit and fixed:** `gold.team_rapm_variants`, `team_pbp_strength` and
+   `team_availability_variants` are inner-joined into `platinum.game_features` but not rebuilt
+   daily, so a game scheduled after their last build (a play-in, playoff or Cup game) would have
+   dropped out of platinum and failed the `every_played_game` gate, stopping the daily update.
+   `warehouse.NOT_IN_DAILY_UPDATE` tables are now LEFT JOINed (empty values for such a game). My
+   first unlocated-shot rule (distance 0 and y 0) also dropped 6,006 real corner threes and about
+   9,300 real pre-2020 rim shots (and 2,200 real twos from 2020 on); the rule above replaced it. New tests: the luck variant's offence
+   and defence fits, the box variant's default prior, the LEFT JOIN, the contracts and the
+   daily-update steps.
+
+Not changed: the candidates for ideas 75 and 93 stay out of `win_model.CANDIDATES` (the inner
+elastic net is not a fixed estimator; both were registered in `structure_batch`'s docstring, and
+the fallback rule for 93 was set after a first run, as §M16 says). The live warehouse's `gold.team_rapm_variants`, `gold.team_pbp_strength`
+and `gold.game_officials` were rebuilt with these fixes on the night of 2026-12-06 (43,454,
+43,454 and 21,727 rows; platinum 21,727 games; `warehouse --validate` passed); the adopted model
+reads none of them. Left for a deliberate pull (network): 28 matchups, 1 tracking and 1 hustle file are empty
+or partial, and three 2026 games have tracking, hustle and matchups but no first-pass files.
+
+**Leakage check.** `truncation_check` on the rebuilt research copy: PASS on the rebuilt research copy (2026-12-06), 0 differing cells: `gold.team_availability_variants`, `gold.team_pbp_strength` and `gold.game_officials` at all eight default cutoffs (2012-02-01 to 2026-02-10), `gold.team_rapm_variants` at 2016-12-20 and 2024-05-01 (each build takes about 25 minutes, so the other six were not rerun). It ran before the final edits to the unlocated-shot rule (per shot, no time dependence), the LEFT JOIN and the docstrings; the rebuilt `team_pbp_strength` was rescored afterwards but its truncation check was not rerun.
+
+### M18. The RAPM variants on the adopted model (ideas 27, 28; 2026-12-07)
+
+`all columns+rapm_box C=0.01` and `all columns+rapm_luck C=0.01`, registered in
+`win_model.CANDIDATES` before scoring: each variant's two columns added to the adopted model's
+135 inputs at its C. Scored on a copy of the live warehouse taken 2026-12-07 11:04 (with the §M17
+rebuilds). `win_model --compare NAME --against NAME`.
+
+| Candidate | Against | 2012-2018 | 2019-2025 | Rule |
+|---|---|---|---|---|
+| `all columns+rapm_box` | `all columns C=0.01` (adopted) | **−0.00099 (−0.0014 to −0.0006), 7/7** | −0.00042 (−0.0009 to +0.0001), 3/7 | no |
+| `all columns+rapm_luck` | adopted | −0.00071 (−0.0011 to −0.0003), 6/7 | −0.00036 (−0.0008 to +0.0002), 4/7 | no |
+| `all columns+rapm` (§M12, rerun) | adopted | −0.00086 (−0.0013 to −0.0005), 6/7 | −0.00036 (−0.0008 to +0.0001), 4/7 | no |
+| `all columns+rapm_box` | `all columns+rapm` | −0.00013 (−0.0002 to −0.0000), 6/7 | −0.00006 (−0.0002 to +0.0001), 5/7 | no |
+| `all columns+rapm_luck` | `all columns+rapm` | +0.00015 (2/7) | −0.00000 (5/7) | no |
+
+**Reading.** Neither variant is adoptable. Each repeats plain RAPM's pattern on the adopted
+model: better on 2012-2018, not confirmed on 2019-2025. The box prior is the best of the three
+on 2012-2018, by 0.00013 over plain RAPM, which 2019-2025 does not confirm. These backtests also
+read who appeared (§M14), and the variants' tables are not in the daily update, so adopting one
+would have needed both an injury-report rescoring and a daily build.
+
 ## Rules every test keeps
 
 Candidates registered before scoring (`win_model.CANDIDATES`, `prop_model.*_CANDIDATES`); chosen
 on 2012-2018, confirmed on 2019-2025; new gold tables get a `TableBuild`, a contract and a
 `truncation_check` builder; game-day fetches are stamped and registered in
 `as_of.GAME_DAY_SOURCES`; prices stay benchmarks (15 and 190 need your decision).
+
+### M19. The tracking batch (ideas 5, 138, 139; 2026-12-07)
+
+**Data.** `src.nba.load_tracking` rebuilds `bronze.nba_player_tracking` from the saved tracking box
+scores: 363,957 player-games, 2013-14 on, no duplicates, every played box-score line to 2025-26
+covered with the same assists (98.5% of 2026-27). The box score has no potential assists, drives or
+contested rebounds, so idea 138 is tested with passing numbers and 139 without the contested share.
+Two source problems: about 60 games (2013-14 to 2023-24) are recorded as all zeros, and rebound
+chances per 36 move from 13.6 (2013-14) to 9.8 (2025-26), where 755 games from mid-November to late
+March sit far below the rest. `gold.player_tracking_features` therefore measures each player against
+that game's own total. That removes the level change but not all of the fault: in the affected months
+bigs' rebound-chance index averaged 1.56 against 1.63 in 2024-25 and 2026-27, and guards' 0.70 against
+0.65. 2025-26 is a confirmation season and carries that distortion. It passes `truncation_check` at the eight default cutoffs, and every column
+that does not use who appeared is also unchanged on the first game day after each.
+
+**Candidates** (`prop_model --tracking-batch`, `TRACKING_BATCH_CANDIDATES`, 6, registered before
+scoring): the group on each market's adopted model, dispersion unchanged. CRPS difference of the best
+challenger against the adopted model (negative is better; 95% interval; seasons improved):
+
+| Market | Best challenger | 2012-2018 | 2019-2025 | Rule |
+|---|---|---|---|---|
+| Points | `tracking` | +0.00000 (−0.00090 to +0.00084; 3/7) | −0.00051 (−0.00114 to +0.00008; 4/7) | no |
+| Rebounds | `tracking` | +0.00014 (−0.00023 to +0.00051; 4/7) | −0.00050 (−0.00079 to −0.00021; 7/7) | no |
+| Assists | `trk_playmaking` | −0.00021 (−0.00052 to +0.00013; 5/7) | −0.00043 (−0.00070 to −0.00017; 7/7) | no |
+| PRA | `tracking` | +0.00075 (−0.00035 to +0.00192; 2/7) | +0.00166 (+0.00072 to +0.00258; 1/7) | no, worse |
+
+Rebounds' own group (`trk_rebounding`) was also no better than the adopted model on 2012-2018.
+**Nothing meets the rule; nothing adopted.** Rebounds and assists improve in every season of
+2019-2025, but by 0.03-0.05% of CRPS. The choice seasons have little to work with: tracking starts in
+2013-14, so 2012 and 2013 train on no tracking values (their differences come from the two columns
+that need none, `trk_mates_efg` and `trk_exp_game_reb`), and 2014 trains on one tracked season. The
+protocol was fixed before scoring and is not changed after it.

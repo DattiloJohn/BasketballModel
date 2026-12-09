@@ -36,6 +36,8 @@ from src.features.player_availability import ROTATION_MINUTES
 from src.features.player_bayes import TABLE_COLUMNS as BAYES_TABLE_COLUMNS
 from src.features.player_extra import EXTRA_COLUMNS as EXTRA_TABLE_COLUMNS
 from src.features.player_sources import played_minutes_sql
+from src.features.player_tracking import TABLE as TRACKING_TABLE
+from src.features.player_tracking import TRACKING_COLUMNS
 from src.features.position_allowed import bucket_sql
 from src.warehouse.warehouse import (
     NUMERIC_TYPES,
@@ -162,6 +164,11 @@ OPTIONAL_JOINS: Final[tuple[OptionalJoin, ...]] = (
         EXTRA_TABLE,
         ("game_id", "player_id"),
         tuple(f"{{a}}.{column}" for column in EXTRA_TABLE_COLUMNS),
+    ),
+    OptionalJoin(
+        TRACKING_TABLE,
+        ("game_id", "player_id"),
+        tuple(f"{{a}}.{column}" for column in TRACKING_COLUMNS),
     ),
 )
 """Tables built after the first prop models (the Bayesian rates and the Kalman margin): joined only

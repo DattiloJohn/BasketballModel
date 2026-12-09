@@ -12,7 +12,8 @@ per-game views (:func:`filtered_net_rating`, :func:`mean_win_probability`,
 events it is given, so pass earlier games only.
 
 * **26** :func:`rapm`: offensive and defensive ridge-adjusted plus-minus, per 100 possessions.
-* **27** :func:`luck_adjusted_points`: stint points with threes and free throws at expected rates.
+* **27** :func:`luck_adjusted_points`: stint points with free throws (offence) and threes too
+  (defence) at expected rates.
 * **28, 30** :func:`fit_box_prior` and :func:`box_prior`: RAPM regressed on box-score rates, the
   prior :func:`rapm` shrinks toward.
 * **29** :func:`split_strength`: available and missing strength in offensive and defensive parts.
@@ -49,6 +50,8 @@ FloatArray = NDArray[np.float64]
 SLOTS: Final[tuple[int, ...]] = (1, 2, 3, 4, 5)
 SIDES: Final[tuple[str, str]] = ("home", "away")
 RAPM_L2: Final[float] = 3000.0
+MAX_DENSE_SPAN: Final[int] = 1 << 24
+"""Widest player-id range :func:`_positions` maps with a lookup table (134 MB); the real one is 1.6M."""
 """Ridge penalty in possession-weighted points per 100 (the usual range is 1,000-5,000)."""
 
 
@@ -83,13 +86,37 @@ def _observations(stints: pd.DataFrame, points: str = "pts") -> pd.DataFrame:
     return frame[frame["poss"] > 0].reset_index(drop=True)
 
 
-def _design(obs: pd.DataFrame, ids: NDArray[np.int64]) -> sparse.csr_matrix:
-    n, p = len(obs), len(ids)
+def _positions(ids: NDArray[np.int64], *values: NDArray[np.int64]) -> list[NDArray[np.intp]]:
+    """Each array's index in the sorted, unique ``ids``: ``np.searchsorted`` for ids that are in it.
+
+    Every value must be in ``ids``. Signed-integer ids in a range under :data:`MAX_DENSE_SPAN` use
+    a lookup table (a third of a fit's time was ``searchsorted`` over a million ids); anything
+    else, and an empty ``ids``, falls back to ``np.searchsorted``.
+    """
+    dense = (
+        ids.size > 0
+        and ids.dtype.kind == "i"
+        and all(array.dtype.kind == "i" for array in values)
+        and int(ids[-1]) - int(ids[0]) < MAX_DENSE_SPAN
+    )
+    if not dense:
+        return [np.searchsorted(ids, array) for array in values]
+    lookup = np.full(int(ids[-1]) - int(ids[0]) + 1, -1, dtype=np.intp)
+    lookup[ids - ids[0]] = np.arange(ids.size)
+    return [lookup[array - ids[0]] for array in values]
+
+
+def _design(
+    obs: pd.DataFrame, offence: NDArray[np.intp], defence: NDArray[np.intp], players: int
+) -> sparse.csr_matrix:
+    """The sparse design: each stint's offensive and defensive players and the home flag.
+
+    ``offence`` and ``defence`` are the players' positions, five per observation in row order.
+    """
+    n, p = len(obs), players
     rows = np.repeat(np.arange(n), 5)
-    offence = np.searchsorted(ids, obs[[f"o{s}" for s in SLOTS]].to_numpy().ravel())
-    defence = np.searchsorted(ids, obs[[f"d{s}" for s in SLOTS]].to_numpy().ravel()) + p
     data = np.ones(10 * n)
-    columns = np.concatenate([offence, defence, np.full(n, 2 * p)])
+    columns = np.concatenate([offence, defence + p, np.full(n, 2 * p)])
     all_rows = np.concatenate([rows, rows, np.arange(n)])
     values = np.concatenate([data, obs["home"].to_numpy(dtype=float)])
     return sparse.csr_matrix((values, (all_rows, columns)), shape=(n, 2 * p + 1))
@@ -101,30 +128,37 @@ def rapm(
     l2: float = RAPM_L2,
     prior: pd.DataFrame | None = None,
     points: str = "pts",
+    default_prior: tuple[float, float] = (0.0, 0.0),
 ) -> pd.DataFrame:
     """Idea 26: ridge-adjusted plus-minus from stints before ``before``, per 100 possessions.
 
     Each stint is two observations (each side on offence), weighted by possessions; the inputs
     are the five offensive and five defensive players and a home flag. ``prior`` (``player_id``,
     ``o_prior``, ``d_prior``; ideas 28 and 30, or last season's RAPM) is what the ridge shrinks
-    toward instead of 0. ``points`` names the stint points column (``pts``, or ``lucky_pts``
-    from :func:`luck_adjusted_points` for idea 27). Returns ``player_id``, ``o_rapm`` (points
-    added on offence), ``d_rapm`` (points saved on defence), ``rapm`` and ``possessions``.
+    toward instead of 0; a player missing from it (new since the prior was fitted) gets
+    ``default_prior`` (offence, defence). ``points`` names the stint points column (``pts``,
+    ``ftlucky_pts`` or ``lucky_pts`` from :func:`luck_adjusted_points` for idea 27). Returns
+    ``player_id``, ``o_rapm`` (points added on offence), ``d_rapm`` (points saved on defence),
+    ``rapm``
+    and ``possessions``.
     """
     obs = _observations(earlier(stints, before), points)
-    ids = np.unique(obs[[f"o{s}" for s in SLOTS] + [f"d{s}" for s in SLOTS]].to_numpy())
-    x = _design(obs, ids)
+    offence_slots = obs[[f"o{s}" for s in SLOTS]].to_numpy().ravel()
+    defence_slots = obs[[f"d{s}" for s in SLOTS]].to_numpy().ravel()
+    ids = np.unique(np.concatenate([offence_slots, defence_slots]))
+    offence, defence = _positions(ids, offence_slots, defence_slots)
+    x = _design(obs, offence, defence, len(ids))
     y = 100.0 * obs["points"].to_numpy() / obs["poss"].to_numpy()
     shift = np.zeros(2 * len(ids) + 1)
     if prior is not None:
-        indexed = prior.set_index("player_id").reindex(ids).fillna(0.0)
+        indexed = prior.set_index("player_id").reindex(ids)
+        indexed = indexed.fillna({"o_prior": default_prior[0], "d_prior": default_prior[1]})
         shift[: len(ids)] = indexed["o_prior"].to_numpy()
         shift[len(ids) : 2 * len(ids)] = -indexed["d_prior"].to_numpy()
     model = Ridge(alpha=l2).fit(x, y - x @ shift, sample_weight=obs["poss"].to_numpy())
     coef = model.coef_ + shift
     weights = obs["poss"].to_numpy()
-    on = np.bincount(np.searchsorted(ids, obs[[f"o{s}" for s in SLOTS]].to_numpy()).ravel(),
-                     weights=np.repeat(weights, 5), minlength=len(ids))  # fmt: skip
+    on = np.bincount(offence, weights=np.repeat(weights, 5), minlength=len(ids))
     o, d = coef[: len(ids)], -coef[len(ids) : 2 * len(ids)]
     return pd.DataFrame(
         {"player_id": ids, "o_rapm": o, "d_rapm": d, "rapm": o + d, "possessions": on}
@@ -134,17 +168,20 @@ def rapm(
 def luck_adjusted_points(
     stints: pd.DataFrame, three_pct: float, free_throw_pct: float
 ) -> pd.DataFrame:
-    """Idea 27: ``<side>_lucky_pts``, each side's threes and free throws at expected rates.
+    """Idea 27: each side's points with free throws (and threes) at the league's rates.
 
-    The defence has little control over an opponent's three-point and free-throw percentage, so
-    made threes and free throws are replaced by attempts × the league rates (from earlier
-    seasons).
+    The defence has little control over the opponent's three-point percentage, and neither side
+    controls much of its free-throw percentage. Two columns per side: ``<side>_ftlucky_pts``
+    (made free throws replaced by attempts × ``free_throw_pct``; fits the offence, whose own
+    three-point shooting is skill) and ``<side>_lucky_pts`` (made threes replaced by attempts ×
+    ``three_pct`` as well; fits the defence). The rates are the league's, from earlier seasons.
     """
     out = stints.copy()
     for side in SIDES:
-        actual = 3 * out[f"{side}_fg3m"] + out[f"{side}_ftm"]
-        expected = 3 * three_pct * out[f"{side}_fg3a"] + free_throw_pct * out[f"{side}_fta"]
-        out[f"{side}_lucky_pts"] = out[f"{side}_pts"] - actual + expected
+        free = free_throw_pct * out[f"{side}_fta"] - out[f"{side}_ftm"]
+        three = 3 * (three_pct * out[f"{side}_fg3a"] - out[f"{side}_fg3m"])
+        out[f"{side}_ftlucky_pts"] = out[f"{side}_pts"] + free
+        out[f"{side}_lucky_pts"] = out[f"{side}_pts"] + free + three
     return out
 
 

@@ -89,6 +89,39 @@ class TestRapm(unittest.TestCase):
         self.assertAlmostEqual(row["away_lucky_pts"], row["away_pts"] - 4 + 4.5 + 1.5)
 
 
+class TestPositions(unittest.TestCase):
+    """The lookup gives what ``np.searchsorted`` gives, and falls back when it cannot."""
+
+    def check(self, ids: np.ndarray[Any, Any], values: np.ndarray[Any, Any]) -> None:
+        (found,) = sr._positions(ids, values)
+        np.testing.assert_array_equal(found, np.searchsorted(ids, values))
+
+    def test_random_ids_match_searchsorted(self) -> None:
+        rng = np.random.default_rng(1)
+        ids = np.unique(rng.integers(255, 1_650_000, 900))
+        self.check(ids, rng.choice(ids, 50_000))
+
+    def test_negative_zero_and_offset_ids(self) -> None:
+        self.check(np.array([-7, 0, 3, 90]), np.array([90, -7, 0, 0, 3]))
+        self.check(np.array([2_000_000, 2_000_004]), np.array([2_000_004, 2_000_000]))
+
+    def test_a_single_id_and_int32_ids(self) -> None:
+        self.check(np.array([42]), np.array([42, 42]))
+        self.check(np.array([5, 9, 11], dtype=np.int32), np.array([11, 5], dtype=np.int32))
+
+    def test_a_wide_range_float_ids_or_no_ids_fall_back(self) -> None:
+        wide = np.array([1, 10**12])
+        self.check(wide, np.array([10**12, 1]))
+        self.check(np.array([1.0, 2.0]), np.array([2.0, 1.0]))
+        (empty,) = sr._positions(np.array([], dtype=np.int64), np.array([], dtype=np.int64))
+        self.assertEqual(len(empty), 0)
+
+    def test_two_arrays_share_one_lookup(self) -> None:
+        ids = np.array([3, 5, 8])
+        first, second = sr._positions(ids, np.array([8, 3]), np.array([5]))
+        self.assertEqual((first.tolist(), second.tolist()), ([2, 0], [1]))
+
+
 class TestSplitStrength(unittest.TestCase):
     def test_offence_and_defence_are_split_by_availability(self) -> None:
         rows = pd.DataFrame({"game_id": "g", "team_id": 1, "player_id": [1, 2],

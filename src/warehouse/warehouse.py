@@ -557,14 +557,25 @@ TEAM_FEATURE_TABLES: Final[tuple[str, ...]] = (
     "gold.team_lineup_metrics",
     "gold.team_lineup10_metrics",
     "gold.team_rapm",
+    "gold.team_rapm_variants",
+    "gold.team_pbp_strength",
+    "gold.team_availability_variants",
 )
 """Team-grain gold tables (one row per team per game) whose numeric columns enter
 ``platinum.game_features`` as ``home_*``, ``away_*`` and ``*_diff``. ``gold.team_form`` is
 required; a later table is joined when it has been built."""
+NOT_IN_DAILY_UPDATE: Final[frozenset[str]] = frozenset(
+    {"gold.team_rapm_variants", "gold.team_pbp_strength", "gold.team_availability_variants"}
+)
+"""Team tables that ``daily_update`` does not rebuild (their inputs are loaded by hand, or they
+live on the research copy). They are LEFT JOINed into ``platinum.game_features``: a game
+scheduled after their last build (a play-in, playoff or Cup game) gets empty values instead of
+dropping out and failing the ``every_played_game`` gate."""
 GAME_FEATURE_TABLES: Final[tuple[str, ...]] = (
     "gold.game_context",
     "gold.game_kalman",
     "gold.league_trends",
+    "gold.game_officials",
 )
 """Game-grain gold tables (one row per game) whose numeric columns enter as they are."""
 SAFE_ID_COLUMNS: Final[tuple[str, ...]] = (
@@ -617,10 +628,11 @@ def game_features_select(
     joins: list[str] = []
     for position, (table, columns) in enumerate(table_columns.items()):
         home, away = f"h{position}", f"a{position}"
+        kind = "LEFT JOIN" if table in NOT_IN_DAILY_UPDATE else "JOIN"
         joins.append(
-            f"JOIN {table} AS {home} ON {home}.game_id = s.game_id "
+            f"{kind} {table} AS {home} ON {home}.game_id = s.game_id "
             f"AND {home}.team_id = s.home_team_id\n"
-            f"        JOIN {table} AS {away} ON {away}.game_id = s.game_id "
+            f"        {kind} {table} AS {away} ON {away}.game_id = s.game_id "
             f"AND {away}.team_id = s.away_team_id"
         )
         sides.extend(
@@ -813,6 +825,10 @@ WAREHOUSE_CONTRACTS: Final[tuple[TableContract, ...]] = (
     _contract("gold.team_lineup_metrics", "game_id, team_id"),
     _contract("gold.team_lineup10_metrics", "game_id, team_id"),
     _contract("gold.team_rapm", "game_id, team_id"),
+    _contract("gold.team_rapm_variants", "game_id, team_id"),
+    _contract("gold.team_pbp_strength", "game_id, team_id"),
+    _contract("gold.team_availability_variants", "game_id, team_id", optional=True),
+    _contract("gold.game_officials", "game_id"),
     _contract("bronze.nba_team_advanced", "game_id, team_id"),
     _contract("bronze.nba_team_misc", "game_id, team_id"),
     _contract("bronze.nba_team_scoring", "game_id, team_id"),
@@ -836,6 +852,8 @@ WAREHOUSE_CONTRACTS: Final[tuple[TableContract, ...]] = (
     _contract("gold.league_trends", "game_id"),
     _contract("gold.player_bayes_rates", "game_id, player_id"),
     _contract("gold.player_extra_features", "game_id, player_id"),
+    _contract("bronze.nba_player_tracking", "game_id, player_id", optional=True),
+    _contract("gold.player_tracking_features", "game_id, player_id", optional=True),
     _contract("platinum.game_features", "game_id"),
     _contract("platinum.player_game_features", "game_id, player_id"),
     _contract("bronze.odds_api_snapshots", "requested_ts"),

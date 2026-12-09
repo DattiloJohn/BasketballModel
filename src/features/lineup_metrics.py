@@ -64,7 +64,7 @@ import duckdb
 
 from src.core.config import get_logger
 from src.core.sql_helpers import SqlText, count_rows, fetch_count, table_exists
-from src.features.player_availability import rotation_ctes
+from src.features.player_availability import ABSENCES, rotation_ctes
 from src.warehouse.warehouse import connect, game_spine_sql
 from src.warehouse.warehouse_meta import (
     QualityRule,
@@ -258,7 +258,10 @@ def named_for_window(sql: SqlText, window: int) -> SqlText:
 
 
 def lineup_metrics_sql(
-    spine: SqlText, with_injuries: bool = False, window: int = WINDOW_GAMES
+    spine: SqlText,
+    with_injuries: bool = False,
+    window: int = WINDOW_GAMES,
+    absences: str = ABSENCES,
 ) -> SqlText:
     """A lineup-metrics table for every team-game of ``spine`` (played and upcoming).
 
@@ -267,11 +270,15 @@ def lineup_metrics_sql(
         with_injuries: Whether the injury report stands in for who appears in upcoming games.
         window: Games in each player's and team's rolling window; the columns are named for it
             (``lineup{window}_*``, ``team{window}_*``).
+        absences: Where ruled-out players are read
+            (:func:`~src.features.player_availability.rotation_ctes`).
     """
-    return named_for_window(_lineup_metrics_sql(spine, with_injuries, window), window)
+    return named_for_window(_lineup_metrics_sql(spine, with_injuries, window, absences), window)
 
 
-def _lineup_metrics_sql(spine: SqlText, with_injuries: bool, window: int) -> SqlText:
+def _lineup_metrics_sql(
+    spine: SqlText, with_injuries: bool, window: int, absences: str = ABSENCES
+) -> SqlText:
     counts = ", ".join(f"t.{c} AS t_{c}, t.opp_{c} AS o_{c}" for c in COUNTS)
     player_counts = ", ".join(f"p.{c}" for c in COUNTS)
     order = f"ORDER BY game_date, game_id ROWS BETWEEN {window - 1} PRECEDING AND CURRENT ROW"
@@ -297,7 +304,7 @@ def _lineup_metrics_sql(spine: SqlText, with_injuries: bool, window: int) -> Sql
     )
     team_window = f"(PARTITION BY team_id {order})"
     return f"""
-        WITH {rotation_ctes(spine, with_injuries)},
+        WITH {rotation_ctes(spine, with_injuries, absences)},
         team_box AS (
             SELECT t.game_id, t.team_id, t.game_date, t.season,
                    240.0 + 25.0 * t.overtimes AS team_min,

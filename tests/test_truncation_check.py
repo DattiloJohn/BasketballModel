@@ -54,10 +54,54 @@ class TestNextDayTotals(unittest.TestCase):
         self.assertEqual(tc.differing_cells(live, leaked, tc.next_game_day(CUTOFF)), 1)
 
     def test_every_next_day_part_is_a_column_of_its_table(self) -> None:
-        from src.features import team_rapm
+        from src.features import pbp_strength, team_rapm, team_rapm_variants
 
-        for parts in tc.NEXT_DAY_TOTALS["gold.team_rapm"].values():
-            self.assertTrue(set(parts) <= set(team_rapm.COLUMNS))
+        columns = {
+            "gold.team_rapm": team_rapm.COLUMNS,
+            "gold.team_rapm_variants": team_rapm_variants.COLUMNS,
+            "gold.team_pbp_strength": pbp_strength.COLUMNS,
+        }
+        self.assertEqual(set(tc.NEXT_DAY_TOTALS), set(columns))
+        for table, totals in tc.NEXT_DAY_TOTALS.items():
+            for parts in totals.values():
+                self.assertTrue(set(parts) <= set(columns[table]), table)
+
+    def test_every_feature_table_has_a_truncation_builder(self) -> None:
+        from src.warehouse import warehouse
+
+        feature_tables = {*warehouse.TEAM_FEATURE_TABLES, *warehouse.GAME_FEATURE_TABLES}
+        self.assertEqual(feature_tables - set(tc.BUILDERS), set())
+
+
+class TestVerdict(unittest.TestCase):
+    CLEAN = (tc.TruncationResult(CUTOFF, "gold.team_form", 1, 0),)
+    TABLES = ("gold.team_form", "gold.team_availability_variants")
+
+    def test_a_skipped_table_fails_only_when_it_was_named(self) -> None:
+        self.assertEqual(tc.verdict(self.CLEAN, self.TABLES, named=True)[1], 1)
+        line, code = tc.verdict(self.CLEAN, self.TABLES, named=False)
+        self.assertEqual(code, 0)
+        self.assertIn("gold.team_availability_variants", line)
+
+
+class TestBuildPlan(unittest.TestCase):
+    def test_upstream_tables_are_built_but_not_compared(self) -> None:
+        depends_on = {
+            "gold.league_trends": ("gold.game_context", "silver.games"),
+            "gold.game_context": ("gold.team_form",),
+        }
+        compare, build = tc.build_plan(["gold.league_trends"], {"gold.league_trends"}, depends_on)
+        self.assertEqual(compare, ["gold.league_trends"])
+        self.assertEqual(build, ["gold.team_form", "gold.game_context", "gold.league_trends"])
+
+    def test_a_table_the_warehouse_lacks_is_skipped(self) -> None:
+        tables = ["gold.team_form", "gold.team_availability_variants"]
+        compare, build = tc.build_plan(tables, {"gold.team_form"}, {})
+        self.assertEqual((compare, build), (["gold.team_form"], ["gold.team_form"]))
+
+    def test_nothing_to_compare_is_an_error_not_a_pass(self) -> None:
+        with self.assertRaises(ValueError):
+            tc.build_plan(["gold.team_form"], set(), {})
 
 
 if __name__ == "__main__":

@@ -219,7 +219,7 @@ def _elastic(c: float, ratio: float) -> Pipeline:
     return make_pipeline(
         StandardScaler(),
         LogisticRegression(C=c, l1_ratio=ratio, penalty="elasticnet", solver="saga",
-                           max_iter=3000),
+                           max_iter=3000, random_state=0),
     )  # fmt: skip
 
 
@@ -233,12 +233,18 @@ def inner_walk_forward_elastic_net(
     """Idea 93: choose (C, L1 ratio) on the last ``inner_seasons`` of the training seasons.
 
     Each of those seasons is predicted from the seasons before it; the pair with the lowest mean
-    log loss is refit on every training row. The test season never enters.
+    log loss is refit on every training row. The test season never enters. Only seasons with an
+    earlier training season can be predicted, so the first training season is never one of them.
+
+    Raises:
+        ValueError: With a single training season (nothing to choose on).
     """
     filled = x.fillna(x.median())
     labels = np.asarray(y, dtype=float)
     order = sorted(seasons.unique())
-    inner = order[-inner_seasons:]
+    inner = order[1:][-inner_seasons:]
+    if not inner:
+        raise ValueError("an inner walk-forward needs at least two training seasons")
     losses = []
     for c, ratio in grid:
         loss = 0.0

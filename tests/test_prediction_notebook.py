@@ -6,7 +6,10 @@ Any-candidate fits, input contributions, the leakage checks and the daily update
 from __future__ import annotations
 
 import unittest
+from datetime import UTC, date, datetime
+from unittest import mock
 
+import duckdb
 import numpy as np
 import pandas as pd
 from scipy.special import expit
@@ -15,6 +18,7 @@ from src.analysis import leakage_report
 from src.features.feature_sets import build_feature_set
 from src.modeling import predict, win_model
 from src.warehouse import daily_update
+from src.warehouse.warehouse_meta import ensure_meta_tables
 
 
 def synthetic_frame(rows: int = 600, seed: int = 0) -> tuple[pd.DataFrame, list[str]]:
@@ -77,6 +81,30 @@ class FitCandidateTest(unittest.TestCase):
             predict.fit_candidate(frame, [], "elo")
 
 
+class ModelTablesTest(unittest.TestCase):
+    def setUp(self) -> None:
+        self.connection = duckdb.connect()
+        self.connection.execute("CREATE SCHEMA gold")
+        for table, column in (("team_form", "efg"), ("team_rapm", "rapm_available")):
+            self.connection.execute(
+                f"CREATE TABLE gold.{table} (game_id VARCHAR, team_id INTEGER, {column} DOUBLE)"
+            )
+
+    def tearDown(self) -> None:
+        self.connection.close()
+
+    def test_every_kind_of_input_is_traced_in_build_order(self) -> None:
+        columns = ["rapm_available_diff", "home_efg", "elo_logit", "neutral_site"]
+        self.assertEqual(
+            leakage_report.model_tables(self.connection, columns),
+            ["gold.team_strength", "gold.team_form", "gold.team_rapm"],
+        )
+
+    def test_an_untraced_input_is_an_error_not_skipped(self) -> None:
+        with self.assertRaises(ValueError):
+            leakage_report.model_tables(self.connection, ["made_up_diff"])
+
+
 class LeakageReportTest(unittest.TestCase):
     def test_walk_forward_folds_pass_and_fail(self) -> None:
         frame, _ = synthetic_frame()
@@ -122,6 +150,103 @@ class LeakageReportTest(unittest.TestCase):
         }
         verdicts = leakage_report.summary(checks).set_index("check")["verdict"]
         self.assertEqual(verdicts.to_dict(), {"a": "PASS", "b": "FAIL"})
+
+
+class RefreshTest(unittest.TestCase):
+    def refreshed(self, mode: daily_update.RefreshMode, ran_today: bool) -> list[str] | None:
+        """The step names of the plan ``refresh`` ran (``None``: the whole update)."""
+        with (
+            mock.patch("src.warehouse.warehouse.connect"),
+            mock.patch.object(daily_update, "full_update_ran_on", return_value=ran_today),
+            mock.patch.object(daily_update, "run_daily_update", return_value=[]) as run,
+        ):
+            daily_update.refresh(mode)
+        plan = run.call_args.kwargs.get("plan")
+        return None if plan is None else [step.name for step in plan]
+
+    def test_injuries_runs_only_the_injury_steps_after_todays_update(self) -> None:
+        names = self.refreshed("injuries", ran_today=True)
+        self.assertEqual(names, list(daily_update.INJURY_REFRESH_STEPS))
+
+    def test_injuries_without_todays_update_and_full_run_everything(self) -> None:
+        self.assertIsNone(self.refreshed("injuries", ran_today=False))
+        self.assertIsNone(self.refreshed("full", ran_today=True))
+
+    def test_none_runs_nothing_and_an_old_boolean_setting_is_refused(self) -> None:
+        self.assertEqual(daily_update.refresh("none"), [])
+        with self.assertRaises(ValueError):
+            daily_update.refresh(True)  # type: ignore[arg-type]
+
+
+class FullUpdateStampTest(unittest.TestCase):
+    TODAY = date(2026, 12, 8)
+    AFTERNOON = datetime(2026, 12, 8, 19, 30, tzinfo=UTC)  # 2:30 pm Eastern
+
+    def setUp(self) -> None:
+        self.connection = duckdb.connect()
+        ensure_meta_tables(self.connection)
+        self.connection.execute("CREATE SCHEMA bronze")
+        self.connection.execute("CREATE SCHEMA silver")
+        self.connection.execute(
+            "CREATE TABLE bronze.nba_schedule (game_id VARCHAR, game_date_est DATE, "
+            "home_team_id INTEGER, away_team_id INTEGER, game_status_text VARCHAR)"
+        )
+        self.connection.execute("CREATE TABLE silver.games (game_id VARCHAR)")
+
+    def tearDown(self) -> None:
+        self.connection.close()
+
+    def stamp(self, detail: str, at: datetime) -> None:
+        self.connection.execute(
+            "INSERT INTO meta.ingest_log VALUES (?, ?, 0, ?)",
+            [daily_update.FULL_UPDATE_SOURCE, detail, at],
+        )
+
+    def ready(self) -> bool:
+        return daily_update.full_update_ran_on(self.connection, self.TODAY)
+
+    def test_only_a_finish_today_counts(self) -> None:
+        self.assertFalse(self.ready())
+        self.stamp("finished", datetime(2026, 12, 7, 20, tzinfo=UTC))
+        self.assertFalse(self.ready())
+        self.stamp("finished", self.AFTERNOON)
+        self.assertTrue(self.ready())
+
+    def test_a_later_run_that_did_not_finish_cancels_an_earlier_finish(self) -> None:
+        self.stamp("finished", self.AFTERNOON)
+        self.stamp("started", datetime(2026, 12, 8, 22, tzinfo=UTC))
+        self.assertFalse(self.ready())
+
+    def test_a_missing_result_from_last_night_needs_a_full_update(self) -> None:
+        self.stamp("finished", self.AFTERNOON)
+        self.connection.execute(
+            "INSERT INTO bronze.nba_schedule VALUES "
+            "('0022600001', DATE '2026-12-07', 1, 2, '10:00 pm ET'), "
+            "('0022600002', DATE '2026-12-07', 3, 4, 'PPD')"
+        )
+        self.assertFalse(self.ready())
+        self.connection.execute("INSERT INTO silver.games VALUES ('0022600001')")
+        self.assertTrue(self.ready())  # the postponed game is not waited for
+
+    def recorded(self, codes: list[int], skip_fetch: bool = False) -> list[str]:
+        """The stamps a whole update writes when its steps exit with ``codes``."""
+        exit_codes = iter(codes)
+
+        def step(_: list[str] | None) -> int:
+            return next(exit_codes)
+
+        plan = tuple(daily_update.Step(str(number), step) for number in range(len(codes)))
+        with (
+            mock.patch.object(daily_update, "steps", return_value=plan),
+            mock.patch.object(daily_update, "_record_full_update") as record,
+        ):
+            daily_update.run_daily_update(skip_fetch=skip_fetch)
+        return [call.args[0] for call in record.call_args_list]
+
+    def test_finished_is_recorded_only_when_every_step_succeeds_after_fetching(self) -> None:
+        self.assertEqual(self.recorded([0, 0]), ["started", "finished"])
+        self.assertEqual(self.recorded([0, 1]), ["started"])
+        self.assertEqual(self.recorded([0, 0], skip_fetch=True), ["started"])
 
 
 class DailyUpdateTest(unittest.TestCase):

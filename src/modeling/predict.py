@@ -71,20 +71,6 @@ TIMING_COLUMNS: Final[dict[str, str]] = {
     "inputs_as_of": "TIMESTAMPTZ",
 }
 """The prediction-time columns, added to older prediction tables in place."""
-INJURY_REFRESH_STEPS: Final[tuple[str, ...]] = (
-    "fetch injuries",
-    "injury report",
-    "team_availability",
-    "team_roster_detail",
-    "team_lineup_metrics",
-    "player_game_features",
-    "position_allowed",
-    "player_bayes",
-    "player_extra",
-    "platinum",
-    "player platinum",
-)
-"""Daily-update steps that bring in a new injury report and rebuild what reads it."""
 DISPLAY_COLUMNS: Final[tuple[str, ...]] = (
     "game_date",
     "away_team",
@@ -334,13 +320,10 @@ def save_predictions(
 
 
 def refresh_injuries() -> int:
-    """Run the :data:`INJURY_REFRESH_STEPS` of the daily update; 1 if one failed."""
+    """Run the daily update's injury steps (``daily_update.INJURY_REFRESH_STEPS``); 1 on failure."""
     from src.warehouse import daily_update  # imported here: the update imports the model stack
 
-    plan = [
-        step for step in daily_update.steps(CURRENT_SEASON) if step.name in INJURY_REFRESH_STEPS
-    ]
-    results = daily_update.run_daily_update(plan=plan)
+    results = daily_update.run_daily_update(plan=daily_update.injury_refresh_plan(CURRENT_SEASON))
     return int(any(result.status == "failed" for result in results))
 
 

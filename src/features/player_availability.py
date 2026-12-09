@@ -117,24 +117,42 @@ def player_state_sql() -> SqlText:
     """
 
 
-def _upcoming_available_sql(with_injuries: bool) -> SqlText:
+ABSENCES: Final[str] = "silver.injury_absences"
+"""Where an upcoming game's ruled-out players are read (``game_id``, ``team_id``, ``player_id``)."""
+
+
+def _upcoming_available_sql(with_injuries: bool, absences: str = ABSENCES) -> SqlText:
     if not with_injuries:
         return "TRUE"
-    return """NOT EXISTS (
-                       SELECT 1 FROM silver.injury_absences AS i
+    return f"""NOT EXISTS (
+                       SELECT 1 FROM {absences} AS i
                        WHERE i.game_id = lt.game_id AND i.team_id = lt.team_id
                          AND i.player_id = lt.player_id
                    )"""
 
 
-def rotation_ctes(spine: SqlText, with_injuries: bool = False) -> SqlText:
+def rotation_ctes(
+    spine: SqlText,
+    with_injuries: bool = False,
+    absences: str = ABSENCES,
+    min_minutes: float = ROTATION_MINUTES,
+    bench_appearance: bool = True,
+) -> SqlText:
     """The CTEs up to ``rotation`` (shared by the availability and roster-detail tables).
 
     ``rotation`` has one row per (team-game, rotation player) with his expected minutes, rating,
     ``value`` and whether he is ``available``. A played game's availability is who appeared; an
     upcoming game's is everyone but the players ``silver.injury_absences`` rules out
-    (``with_injuries``), or everyone.
+    (``with_injuries``), or everyone. ``absences`` names the relation of ruled-out players
+    (another one only for research: the archived report's, in
+    :mod:`src.analysis.injury_rescoring`). ``min_minutes`` is the expected minutes that make a
+    pool player part of ``rotation`` (0: the whole pool, for
+    :mod:`src.features.availability_variants`). Whether a player *below* the rotation line
+    appeared depends on garbage time, so on the result: with ``bench_appearance`` False a played
+    game counts every such player as available (as an upcoming game does, minus the report's
+    ruled-out players), and only a rotation player's appearance is read.
     """
+    appeared = "EXISTS" if bench_appearance else f"lt.exp_min < {ROTATION_MINUTES} OR EXISTS"
     return f"""
         spine AS ({spine}),
         team_games AS (
@@ -159,22 +177,28 @@ def rotation_ctes(spine: SqlText, with_injuries: bool = False) -> SqlText:
         ),
         rotation AS (
             SELECT lt.*,
-                   CASE WHEN lt.played THEN EXISTS (
+                   CASE WHEN lt.played THEN {appeared} (
                        SELECT 1 FROM bronze.nba_player_game_log AS p
                        WHERE p.game_id = lt.game_id AND p.team_id = lt.team_id
                          AND p.player_id = lt.player_id
-                   ) ELSE {_upcoming_available_sql(with_injuries)} END AS available,
+                   ) ELSE {_upcoming_available_sql(with_injuries, absences)} END AS available,
                    lt.exp_min / 48.0 * (lt.rating - {REPLACEMENT_GAME_SCORE}) AS value
             FROM latest AS lt
-            WHERE lt.last_team_id = lt.team_id AND lt.exp_min >= {ROTATION_MINUTES}
+            WHERE lt.last_team_id = lt.team_id AND lt.exp_min >= {min_minutes}
         )
     """
 
 
-def rotation_rows_sql(spine: SqlText, with_injuries: bool = False) -> SqlText:
-    """One row per (team-game, rotation player) (see :func:`rotation_ctes`)."""
+def rotation_rows_sql(
+    spine: SqlText,
+    with_injuries: bool = False,
+    absences: str = ABSENCES,
+    min_minutes: float = ROTATION_MINUTES,
+    bench_appearance: bool = True,
+) -> SqlText:
+    """One row per (team-game, rotation player) (see :func:`rotation_ctes` for the options)."""
     return f"""
-        WITH {rotation_ctes(spine, with_injuries)}
+        WITH {rotation_ctes(spine, with_injuries, absences, min_minutes, bench_appearance)}
         SELECT game_id, team_id, game_date, played, player_id, exp_min, rating, value, available
         FROM rotation
     """

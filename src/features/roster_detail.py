@@ -50,7 +50,7 @@ from numpy.typing import NDArray
 
 from src.core.config import get_logger
 from src.core.sql_helpers import SqlText, table_exists
-from src.features.player_availability import rotation_ctes
+from src.features.player_availability import ABSENCES, rotation_ctes
 from src.features.player_sources import player_bio_sql
 from src.warehouse.warehouse import connect, game_spine_sql
 from src.warehouse.warehouse_meta import (
@@ -88,11 +88,14 @@ COLUMNS: Final[tuple[str, ...]] = (
 )  # fmt: skip
 
 
-def player_rows_sql(spine: SqlText, with_injuries: bool) -> SqlText:
-    """One row per (team-game, rotation player) with every as-of fact the columns need."""
+def player_rows_sql(spine: SqlText, with_injuries: bool, absences: str = ABSENCES) -> SqlText:
+    """One row per (team-game, rotation player) with every as-of fact the columns need.
+
+    ``absences``: see :func:`~src.features.player_availability.rotation_ctes`.
+    """
     window = f"ROWS BETWEEN {ADVANCED_GAMES - 1} PRECEDING AND CURRENT ROW"
     return f"""
-        WITH {rotation_ctes(spine, with_injuries)},
+        WITH {rotation_ctes(spine, with_injuries, absences)},
         appearances AS (
             SELECT p.player_id, p.team_id, p.game_id, g.game_date, g.season, p.min
             FROM bronze.nba_player_game_log AS p JOIN silver.games AS g USING (game_id)

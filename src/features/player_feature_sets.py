@@ -44,6 +44,11 @@ from src.features.feature_sets import (
     require_pre_game_features,
 )
 from src.features.player_bayes import BAYES_COLUMNS, EWM_COLUMNS, H2H_COLUMNS
+from src.features.player_tracking import (
+    PLAYMAKING_COLUMNS,
+    REBOUNDING_COLUMNS,
+    TRACKING_COLUMNS,
+)
 
 PLAYER_IDENTIFIER_COLUMNS: Final[frozenset[str]] = frozenset(
     {
@@ -435,6 +440,10 @@ EXTRA_GROUPS: Final[dict[str, tuple[str, ...]]] = {
     "shooting": (
         "fg2_pct_stab", "fg3_pct_stab", "ft_pct_stab", "pts_comp_per36", "pts_comp_proj",
     ),
+    # gold.player_tracking_features (ideas 139, 138; 2026-12-07), registered before scored
+    "trk_rebounding": REBOUNDING_COLUMNS,
+    "trk_playmaking": PLAYMAKING_COLUMNS,
+    "tracking": TRACKING_COLUMNS,
 }  # fmt: skip
 """Input groups added after ``prop_all`` was scored (2026-11-02): a set name followed by
 ``+group`` adds a group, e.g. ``prop_all+bayes+kalman``. They are not part of ``prop_all``."""

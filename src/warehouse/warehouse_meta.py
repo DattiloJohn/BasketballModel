@@ -23,7 +23,7 @@ from __future__ import annotations
 import functools
 import hashlib
 import time
-from collections.abc import Callable, Iterable, Mapping, Sequence
+from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from datetime import UTC, datetime
 from typing import Concatenate, Final, Literal, TypeAlias
 
@@ -417,8 +417,13 @@ def list_warehouse_tables(connection: duckdb.DuckDBPyConnection) -> list[Qualifi
 class _FreshnessEvaluator:
     """Resolves per-table freshness, following declared upstream dependencies."""
 
-    def __init__(self, state: Mapping[QualifiedTableName, BuildStateRow]) -> None:
+    def __init__(
+        self,
+        state: Mapping[QualifiedTableName, BuildStateRow],
+        assume_fresh: Collection[QualifiedTableName] = (),
+    ) -> None:
         self._state = state
+        self._assume_fresh = frozenset(assume_fresh)
         self._verdicts: dict[QualifiedTableName, TableFreshness] = {}
 
     def verdict(self, table: QualifiedTableName) -> TableFreshness:
@@ -427,9 +432,12 @@ class _FreshnessEvaluator:
         return self._verdicts[table]
 
     def _evaluate(self, row: BuildStateRow) -> TableFreshness:
-        status, reason = self._own_status(row)
-        if status == "ok":
-            status, reason = self._upstream_status(row)
+        status: FreshnessStatus = "ok"
+        reason = ""
+        if row.table not in self._assume_fresh:
+            status, reason = self._own_status(row)
+            if status == "ok":
+                status, reason = self._upstream_status(row)
         return TableFreshness(
             table=row.table,
             layer=row.layer,
@@ -465,14 +473,17 @@ class _FreshnessEvaluator:
         return "ok", ""
 
 
-def freshness_report(connection: duckdb.DuckDBPyConnection) -> list[TableFreshness]:
+def freshness_report(
+    connection: duckdb.DuckDBPyConnection, assume_fresh: Collection[QualifiedTableName] = ()
+) -> list[TableFreshness]:
     """Freshness of every recorded or present table, in layer order.
 
     Tables present in the warehouse but absent from ``meta.build_state`` are reported
-    as ``untracked``.
+    as ``untracked``. A table in ``assume_fresh`` is taken as ``ok``, so it passes no
+    staleness on; a dependent built before it is still stale.
     """
     state = read_build_state(connection)
-    evaluator = _FreshnessEvaluator(state)
+    evaluator = _FreshnessEvaluator(state, assume_fresh)
     verdicts = [evaluator.verdict(table) for table in state]
     for table in list_warehouse_tables(connection):
         if table not in state:
@@ -487,6 +498,22 @@ def freshness_report(connection: duckdb.DuckDBPyConnection) -> list[TableFreshne
                 )
             )
     return sorted(verdicts, key=_layer_sort_key)
+
+
+def stale_among_builders(
+    connection: duckdb.DuckDBPyConnection, modules: Collection[str]
+) -> list[TableFreshness]:
+    """Stale tables built by ``modules``, ignoring staleness that other builders' tables cause."""
+    others = {
+        table
+        for table, row in read_build_state(connection).items()
+        if row.builder and set(modules).isdisjoint(row.builder.split())
+    }
+    return [
+        verdict
+        for verdict in freshness_report(connection, assume_fresh=others)
+        if verdict.status == "stale"
+    ]
 
 
 def _layer_sort_key(verdict: TableFreshness) -> tuple[int, str]:

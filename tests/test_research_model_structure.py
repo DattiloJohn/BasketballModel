@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import unittest
 from collections.abc import Callable
+from unittest import mock
 
 import numpy as np
 import pandas as pd
@@ -88,6 +89,19 @@ class TestPenalised(unittest.TestCase):
         )
         self.assertIn(chosen, ((0.01, 0.0), (0.1, 1.0)))
         _valid(self, model.predict_proba(x))
+
+    def test_the_inner_walk_forward_never_scores_the_first_training_season(self) -> None:
+        x, y, _ = _data(n=1500)
+        seasons = pd.Series(np.repeat([2015, 2016, 2017], 500))
+        grid = ((0.01, 0.0), (0.1, 1.0))
+        with mock.patch.object(ms, "_log_loss", wraps=ms._log_loss) as scored:
+            ms.inner_walk_forward_elastic_net(x, y, seasons, grid=grid, inner_seasons=3)
+        self.assertEqual(scored.call_count, 2 * len(grid))  # 2016 and 2017 only, never 2015
+
+    def test_the_inner_walk_forward_needs_two_training_seasons(self) -> None:
+        x, y, _ = _data(n=500)
+        with self.assertRaises(ValueError):
+            ms.inner_walk_forward_elastic_net(x, y, pd.Series(np.repeat([2015], 500)))
 
     def test_group_lasso_drops_a_noise_family(self) -> None:
         x, y, _ = _data()

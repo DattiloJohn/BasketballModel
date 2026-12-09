@@ -4,7 +4,7 @@
 2. :func:`walk_forward_folds` — every test season was predicted from earlier seasons only.
 3. :func:`final_fit_check` — the model predicting today was fit on games before today.
 4. :func:`single_input_auc` — no single input predicts the result implausibly well.
-5. :func:`truncation` — gold tables rebuilt with later results hidden do not move
+5. :func:`truncation` — the model's gold tables rebuilt with later results hidden do not move
    (:mod:`src.analysis.truncation_check`).
 """
 
@@ -14,6 +14,7 @@ from collections.abc import Sequence
 from datetime import date
 from typing import Final
 
+import duckdb
 import pandas as pd
 from sklearn.metrics import roc_auc_score
 
@@ -25,7 +26,16 @@ from src.features.feature_sets import (
     FeatureSet,
     require_pre_game_features,
 )
+from src.warehouse.warehouse import (
+    GAME_FEATURE_TABLES,
+    SAFE_ID_COLUMNS,
+    connect,
+    team_feature_columns,
+)
 
+ELO_COLUMNS: Final[tuple[str, ...]] = (
+    "home_elo_pre", "away_elo_pre", "elo_diff", "elo_prob_home", "elo_logit",
+)  # fmt: skip
 SUSPICIOUS_AUC: Final[float] = 0.75
 """A single input this good at calling the winner would be a post-game fact (Elo reaches ~0.69)."""
 LABEL: Final[str] = "home_win"
@@ -127,10 +137,44 @@ def single_input_auc(frame: pd.DataFrame, columns: Sequence[str]) -> pd.DataFram
     return table
 
 
-def truncation(cutoffs: Sequence[date]) -> pd.DataFrame:
-    """Rebuild every gold table with later results hidden (minutes per cutoff); count the cells moved."""
-    results = truncation_check.check(cutoffs, list(truncation_check.BUILDERS))
-    table = pd.DataFrame(results)
+def column_tables(connection: duckdb.DuckDBPyConnection) -> dict[str, str]:
+    """Each ``platinum.game_features`` input's source table, as ``game_features_select`` joins it."""
+    sources = dict.fromkeys(("neutral_site", "is_playoffs", *SAFE_ID_COLUMNS), "silver.games")
+    sources |= dict.fromkeys(ELO_COLUMNS, "gold.team_strength")
+    for table, names in team_feature_columns(connection).items():
+        for name in names:
+            sources |= dict.fromkeys((f"home_{name}", f"away_{name}", f"{name}_diff"), table)
+    for table, names in team_feature_columns(connection, GAME_FEATURE_TABLES).items():
+        sources |= dict.fromkeys(names, table)
+    return sources
+
+
+def model_tables(connection: duckdb.DuckDBPyConnection, columns: Sequence[str]) -> list[str]:
+    """The gold tables ``columns`` are read from, in build order.
+
+    Raises:
+        ValueError: If a column's source is unknown, or the truncation check cannot rebuild it.
+    """
+    sources = column_tables(connection)
+    if untraced := sorted(set(columns) - set(sources)):
+        raise ValueError(f"no source table known for {', '.join(untraced)}")
+    gold = {sources[column] for column in columns if sources[column].startswith("gold.")}
+    if unknown := sorted(gold - set(truncation_check.BUILDERS)):
+        raise ValueError(f"no truncation builder for {', '.join(unknown)}")
+    return [table for table in truncation_check.BUILDERS if table in gold]
+
+
+def truncation(cutoffs: Sequence[date], columns: Sequence[str]) -> pd.DataFrame:
+    """Rebuild the tables behind ``columns`` with later results hidden; count the cells moved.
+
+    Raises:
+        ValueError: If one of those tables is not in the warehouse.
+    """
+    with connect(read_only=True) as connection:
+        tables = model_tables(connection, columns)
+    table = pd.DataFrame(truncation_check.check(cutoffs, tables))
+    if missing := sorted(set(tables) - set(table["table"])):
+        raise ValueError(f"the model reads tables that were not checked: {', '.join(missing)}")
     table["passed"] = table["differing_cells"] == 0
     return table
 

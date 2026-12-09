@@ -1,10 +1,14 @@
 """The README §1 daily update as one call: top up the data, then rebuild every table downstream.
 
 Each step is an existing module's ``main(argv)``, run in the README's order; the first step that
-exits non-zero stops the update. Library code logs; the CLI prints the step table.
+exits non-zero stops the update. The last step prints ``warehouse --check`` and fails only for a
+stale table the update builds. Library code logs; the CLI prints the step table.
 
     python -m src.warehouse.daily_update
     python -m src.warehouse.daily_update --season 2026 --skip-fetch
+
+:func:`refresh` is the notebook's choice: the whole update, or only the injury report and what it
+feeds once an update has finished today.
 """
 
 from __future__ import annotations
@@ -13,8 +17,11 @@ import argparse
 import sys
 import time
 from collections.abc import Callable, Sequence
-from typing import NamedTuple
+from datetime import date, datetime, timedelta
+from typing import Final, Literal, NamedTuple, get_args
+from zoneinfo import ZoneInfo
 
+import duckdb
 import pandas as pd
 
 from src.core.config import get_logger
@@ -43,10 +50,30 @@ from src.modeling.win_model import CURRENT_SEASON
 from src.nba import fetch_advanced_logs, fetch_game_logs, fetch_schedule
 from src.odds import odds_api_close, odds_api_match, odds_api_props_close, odds_api_props_players
 from src.warehouse import player_platinum, warehouse
+from src.warehouse.warehouse_meta import record_ingest, stale_among_builders
 
 logger = get_logger(__name__)
 
 Main = Callable[[list[str] | None], int]
+RefreshMode = Literal["injuries", "full", "none"]
+INJURY_REFRESH_STEPS: Final[tuple[str, ...]] = (
+    "fetch injuries",
+    "injury report",
+    "team_availability",
+    "team_roster_detail",
+    "team_lineup_metrics",
+    "player_game_features",
+    "position_allowed",
+    "player_bayes",
+    "player_extra",
+    "platinum",
+    "player platinum",
+)
+"""The steps a new injury report changes: what the half-hourly predictions rebuild."""
+FULL_UPDATE_SOURCE: Final[str] = "daily_update"
+"""``meta.ingest_log`` source of the whole update's records: ``started``, then ``finished`` only
+if it fetched and every step succeeded."""
+EASTERN: Final[ZoneInfo] = ZoneInfo("America/New_York")
 
 
 class Step(NamedTuple):
@@ -125,8 +152,28 @@ def steps(season: int) -> tuple[Step, ...]:
         Step("odds close", odds_api_close.main),
         Step("prop players", odds_api_props_players.main),
         Step("prop close", odds_api_props_close.main),
-        Step("check", warehouse.main, ("--check",)),
+        Step("check", check_update_tables),
     )
+
+
+def check_update_tables(argv: list[str] | None = None) -> int:
+    """``warehouse --check``, failing only for a stale table that the update builds.
+
+    Tables built by hand (game detail, injury-report archive, research features) go stale
+    whenever the update rebuilds their inputs; they are reported but do not fail it.
+
+    Returns:
+        1 if a table the update builds is stale for a reason of its own, else 0.
+    """
+    warehouse.main(["--check"])  # the full report, hand-built tables included
+    modules = {step.main.__module__ for step in steps(CURRENT_SEASON)}
+    with warehouse.connect(read_only=True) as connection:
+        stale = stale_among_builders(connection, modules)
+    for verdict in stale:
+        logger.error("%s is stale after the update: %s", verdict.table, verdict.reason)
+    if not stale:
+        logger.info("every table the update builds is current; any stale one above is hand-built")
+    return int(bool(stale))
 
 
 def fetched_tables(season: int = CURRENT_SEASON) -> list[str]:
@@ -139,9 +186,13 @@ def run_daily_update(
 ) -> list[StepResult]:
     """Run the steps in order, stopping at the first failure.
 
+    Without a ``plan`` this is the whole update, recorded as :data:`FULL_UPDATE_SOURCE`.
+
     Returns:
         One result per step; steps after a failure are ``skipped``.
     """
+    if plan is None:
+        _record_full_update("started")
     results: list[StepResult] = []
     failed = False
     for step in plan if plan is not None else steps(season):
@@ -161,7 +212,72 @@ def run_daily_update(
         results.append(
             StepResult(step.name, "failed" if failed else "ok", time.perf_counter() - started)
         )
+    if plan is None and not skip_fetch and not failed:
+        _record_full_update("finished")
     return results
+
+
+def _record_full_update(detail: str) -> None:
+    with warehouse.connect() as connection:
+        record_ingest(connection, FULL_UPDATE_SOURCE, detail, 0)
+
+
+def injury_refresh_plan(season: int = CURRENT_SEASON) -> list[Step]:
+    """The :data:`INJURY_REFRESH_STEPS` of the update, in its order."""
+    return [step for step in steps(season) if step.name in INJURY_REFRESH_STEPS]
+
+
+def full_update_ran_on(connection: duckdb.DuckDBPyConnection, day: date) -> bool:
+    """Whether the warehouse is ready for ``day``'s predictions without a full update.
+
+    The latest whole update must have finished on ``day`` (US Eastern) or later, and every game
+    scheduled the day before must have its result (an update run just after midnight can precede
+    the last games), unless it was postponed or cancelled.
+    """
+    latest = connection.execute(
+        "SELECT detail, loaded_at FROM meta.ingest_log WHERE source = ? "
+        "ORDER BY loaded_at DESC LIMIT 1",
+        [FULL_UPDATE_SOURCE],
+    ).fetchone()
+    if not latest or latest[0] != "finished" or latest[1].astimezone(EASTERN).date() < day:
+        return False
+    counted = ", ".join(f"'{digit}'" for digit in warehouse.SEASON_TYPE_BY_GAME_ID_DIGIT)
+    unplayed = connection.execute(
+        f"""
+        SELECT count(*) FROM bronze.nba_schedule
+        WHERE game_date_est = ? AND substr(game_id, 3, 1) IN ({counted})
+          AND home_team_id <> 0 AND away_team_id <> 0
+          AND trim(coalesce(game_status_text, '')) NOT IN ('PPD', 'CNCL')
+          AND game_id NOT IN (SELECT game_id FROM silver.games)
+        """,
+        [day - timedelta(days=1)],
+    ).fetchone()
+    return unplayed == (0,)
+
+
+def refresh(mode: RefreshMode, season: int = CURRENT_SEASON) -> list[StepResult]:
+    """Refresh the warehouse before predicting.
+
+    ``"injuries"`` runs :func:`injury_refresh_plan` if an update has finished today, and the
+    whole update otherwise, so last night's results are never missing.
+
+    Returns:
+        The step results; empty for ``"none"``.
+
+    Raises:
+        ValueError: If ``mode`` is not a :data:`RefreshMode`.
+    """
+    if mode not in get_args(RefreshMode):
+        raise ValueError(f"refresh mode must be one of {get_args(RefreshMode)}, not {mode!r}")
+    if mode == "none":
+        return []
+    if mode == "injuries":
+        with warehouse.connect(read_only=True) as connection:
+            current = full_update_ran_on(connection, datetime.now(EASTERN).date())
+        if current:
+            return run_daily_update(season, plan=injury_refresh_plan(season))
+        logger.warning("no full update has finished today: running it instead")
+    return run_daily_update(season)
 
 
 def result_table(results: Sequence[StepResult]) -> pd.DataFrame:

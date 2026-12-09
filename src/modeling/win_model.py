@@ -75,6 +75,14 @@ FAMILY_BASELINE: Final[str] = "availability C=0.1"
 """The model the feature-family experiments build on and are compared with: the model adopted
 2026-10-26, before the all-columns model was adopted (README §7). Not ``ADOPTED_MODEL``."""
 FAMILY_INVERSE_REGULARIZATION: Final[tuple[float, ...]] = (0.01, 0.1, 1.0)
+STINT_BATCH_FAMILIES: Final[tuple[str, ...]] = (
+    "rapm_box", "rapm_luck", "garbage_net", "xefg", "lineup_avail", "officials",
+)  # fmt: skip
+"""The stint and play-by-play batch's families (200-ideas 28, 27, 61, 63, 65, 69)."""
+AVAILABILITY_BATCH_FAMILIES: Final[tuple[str, ...]] = ("replacement_missing", "projected_minutes")
+"""The availability batch's families (200-ideas 34, 35). Registered 2026-12-04 with a rule: a family
+that meets the adoption rule counts only after it is also rescored on 2021-2025 with the injury
+report's live rule (:mod:`src.analysis.injury_rescoring`)."""
 EXTRA_INVERSE_REGULARIZATION: Final[tuple[float, ...]] = (0.0001, 0.0003, 0.001, 0.003, 0.03, 0.3)
 """A finer ``C`` grid around the three tracked models, registered 2026-11-04 before it was scored."""
 FIRST_TRAINING_SEASON: Final[int] = 2011
@@ -372,12 +380,50 @@ CANDIDATES: Final[tuple[Candidate, ...]] = (
         feature_set=f"{ALL_COLUMNS_SET}+rapm",
         inverse_regularization=0.01,
     ),
+    # the stint and play-by-play batch (200-ideas 27, 28, 61, 63, 65, 69), registered
+    # 2026-12-04 before any was scored, each family added to the family baseline
+    *(
+        Candidate(
+            name=f"availability+{family} C={c}",
+            kind="logistic",
+            feature_set=f"availability+{family}",
+            inverse_regularization=c,
+        )
+        for family in STINT_BATCH_FAMILIES
+        for c in FAMILY_INVERSE_REGULARIZATION
+    ),
+    # 2026-12-04 before either was scored (the availability batch, ideas 34 and 35)
+    *(
+        Candidate(
+            name=f"availability+{family} C={c}",
+            kind="logistic",
+            feature_set=f"availability+{family}",
+            inverse_regularization=c,
+        )
+        for family in AVAILABILITY_BATCH_FAMILIES
+        for c in FAMILY_INVERSE_REGULARIZATION
+    ),
+    # 2026-12-07 before either was scored: the two RAPM variants that met the rule against the
+    # family baseline, added to the adopted model's inputs at its C
+    *(
+        Candidate(
+            name=f"all columns+{family} C=0.01",
+            kind="logistic",
+            feature_set=f"{ALL_COLUMNS_SET}+{family}",
+            inverse_regularization=0.01,
+        )
+        for family in ("rapm_box", "rapm_luck")
+    ),
 )
 """The first nine were registered 2026-10-26 before any was scored; the four availability
 candidates later that day, before they were scored; then the 36 research-family candidates and
 the LightGBM on their columns, before any of them was scored; then, each before it was scored,
-the lineup14 candidates, the compact+lineup14 candidates and the all-columns candidates. Every
-candidate is registered before it is scored."""
+the lineup14 candidates, the compact+lineup14 candidates and the all-columns candidates, then the
+six stint-batch family candidates and the two availability-batch families (2026-12-04), and the
+adopted inputs plus box-prior and luck-adjusted RAPM (2026-12-07). The
+structure batch's ideas 75 and 93 are not here: the inner elastic net is not a fixed estimator, and
+both were registered in :mod:`src.analysis.structure_batch`'s docstring before they were scored.
+Every candidate is registered before it is scored."""
 
 ADOPTED_MODEL: Final[str] = "all columns C=0.01"
 """The adopted model (README §7). ``--confirm``, the backtest and the predictions use it.

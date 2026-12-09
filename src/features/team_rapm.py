@@ -40,7 +40,7 @@ import pandas as pd
 from joblib import Parallel, delayed
 
 from src.core.config import get_logger, get_settings
-from src.core.sql_helpers import table_exists
+from src.core.sql_helpers import SqlText, table_exists
 from src.features.player_availability import rotation_rows_sql
 from src.research.stint_ratings import rapm, split_strength
 from src.warehouse.warehouse import connect, game_spine_sql
@@ -79,8 +79,15 @@ MAX_ABS_STRENGTH: Final[float] = 40.0
 """Plausible bound on a team's summed rating (points per 100 possessions): a gate on units."""
 
 
-def _fit_on(stints: pd.DataFrame, date: pd.Timestamp) -> pd.DataFrame:
-    return rapm(stints, date).assign(game_date=date)
+def _fit_on(
+    stints: pd.DataFrame,
+    date: pd.Timestamp,
+    points: str,
+    prior: pd.DataFrame | None,
+    default_prior: tuple[float, float],
+) -> pd.DataFrame:
+    fit = rapm(stints, date, prior=prior, points=points, default_prior=default_prior)
+    return fit.assign(game_date=date)
 
 
 def ratings_by_date(
@@ -88,11 +95,15 @@ def ratings_by_date(
     dates: Sequence[pd.Timestamp],
     window_days: int = WINDOW_DAYS,
     n_jobs: int | None = None,
+    points: str = "pts",
+    prior: pd.DataFrame | None = None,
+    default_prior: tuple[float, float] = (0.0, 0.0),
 ) -> pd.DataFrame:
     """One RAPM fit per date on the stints of the ``window_days`` days before it.
 
-    ``stints`` must be sorted by ``game_date``. Returns :func:`rapm`'s columns plus
-    ``game_date``; a date with no earlier stint in the window gets no rows.
+    ``stints`` must be sorted by ``game_date``. ``points``, ``prior`` and ``default_prior`` go to
+    :func:`rapm` (ideas 27 and 28). Returns :func:`rapm`'s columns plus ``game_date``; a date
+    with no earlier stint in the window gets no rows.
     """
     stint_dates = pd.to_datetime(stints["game_date"]).to_numpy()
     jobs = []
@@ -106,7 +117,7 @@ def ratings_by_date(
     workers = n_jobs if n_jobs is not None else get_settings().runtime.n_jobs
     # threads: the fits share the stints without copying them (results identical to one worker)
     fits = Parallel(n_jobs=workers, prefer="threads")(
-        delayed(_fit_on)(window, date) for window, date in jobs
+        delayed(_fit_on)(window, date, points, prior, default_prior) for window, date in jobs
     )
     return pd.concat(fits, ignore_index=True) if fits else pd.DataFrame()
 
@@ -138,7 +149,8 @@ def team_rapm_frame(
     )
 
 
-def _team_games_sql(spine: str) -> str:
+def team_games_sql(spine: SqlText) -> SqlText:
+    """One row per team-game of ``spine`` (``game_id``, ``team_id``, date, season, ``played``)."""
     return f"""
         WITH spine AS ({spine})
         SELECT game_id, home_team_id AS team_id, game_date, season, played FROM spine
@@ -155,7 +167,7 @@ def build_team_rapm(connection: duckdb.DuckDBPyConnection) -> int:
     if not has_upcoming:
         spine = spine.split("UNION ALL")[0]
     with_injuries = has_upcoming and table_exists(connection, "silver", "injury_absences")
-    team_games = connection.execute(_team_games_sql(spine)).df()
+    team_games = connection.execute(team_games_sql(spine)).df()
     rotation = connection.execute(rotation_rows_sql(spine, with_injuries)).df()
     stints = connection.execute(STINTS_SQL).df()
     dates = sorted(pd.to_datetime(team_games["game_date"]).unique())
@@ -188,15 +200,18 @@ Upcoming games are left out: only the next weeks have a rotation (as in the avai
 """
 
 
-def quality_rules(frame: pd.DataFrame, team_games: pd.DataFrame) -> list[QualityRule]:
+def quality_rules(
+    frame: pd.DataFrame, team_games: pd.DataFrame, columns: Sequence[str] = COLUMNS
+) -> list[QualityRule]:
     """One row per team-game, most later played games rated, values in a plausible range.
 
-    ``team_games``: every team-game of the spine with its ``played`` flag.
+    ``team_games``: every team-game of the spine with its ``played`` flag; ``columns``: the
+    rating columns, the first of which must be filled for a rated team-game.
     """
     played = team_games.loc[team_games["played"] & (team_games["season"] >= 2011)]
     later = frame.merge(played[["game_id", "team_id"]], on=["game_id", "team_id"])
-    rated = float(later["rapm_available"].notna().mean()) if len(later) else 0.0
-    largest = float(frame[list(COLUMNS)].abs().max().max())
+    rated = float(later[columns[0]].notna().mean()) if len(later) else 0.0
+    largest = float(frame[list(columns)].abs().max().max())
     return [
         QualityRule(
             check_name="one_row_per_team_game",

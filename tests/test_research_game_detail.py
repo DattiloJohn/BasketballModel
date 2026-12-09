@@ -19,7 +19,8 @@ def _shots() -> pd.DataFrame:
     """Team 1 shoots at the rim (made) and a corner three (missed); team 2 a long two (made)."""
     return pd.DataFrame(
         {"game_id": "g", "team_id": [1, 1, 2, 0], "is_field_goal": [1, 1, 1, 0],
-         "shot_value": [2, 3, 2, 0], "shot_distance": [1, 23, 18, 0], "y": [5, 10, 150, 0],
+         "shot_value": [2, 3, 2, 0], "shot_distance": [1, 23, 18, 0], "x": [3, 230, 40, 0],
+         "y": [5, 10, 150, 0],
          "shot_made": [1, 0, 1, 0]}
     )  # fmt: skip
 
@@ -28,6 +29,20 @@ class TestShots(unittest.TestCase):
     def test_zones(self) -> None:
         zones = gf.shot_zone(_shots().head(3)).tolist()
         self.assertEqual(zones, ["rim", "corner_three", "long_mid"])
+
+    def test_a_shot_without_a_location_has_no_zone(self) -> None:
+        shots = _shots().head(4)
+        shots["shot_value"] = [2, 3, 2, 3]
+        shots["shot_distance"] = [1, 0, 18, 0]
+        shots["x"] = [3, 0, 40, 229]
+        shots["y"] = [5, 0, 150, 0]
+        zones = gf.shot_zone(shots)
+        self.assertEqual(zones.tolist()[0::2], ["rim", "long_mid"])
+        self.assertTrue(pd.isna(zones.iloc[1]))  # x, y and distance all 0
+        self.assertEqual(zones.iloc[3], "corner_three")  # distance 0 but a real corner x
+        counts = gf.zone_profile(shots.assign(is_field_goal=1)).set_index("team_id")
+        self.assertEqual(int(_at(counts, 1, "rim_fga")), 1)
+        self.assertEqual(int(_at(counts, 1, "corner_three_fga")), 0)  # the unlocated three is out
 
     def test_profiles_for_offence_and_defence(self) -> None:
         offence = gf.zone_profile(_shots()).set_index("team_id")

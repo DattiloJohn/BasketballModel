@@ -627,6 +627,21 @@ VARIANT_FAMILIES: Final[dict[str, tuple[str, ...]]] = {
         "rapm_available_o_diff", "rapm_available_d_diff", "rapm_missing_o_diff",
         "rapm_missing_d_diff",
     ),
+    # the stint and play-by-play batch (the 200-ideas report, ideas 27, 28, 61, 63, 65, 69),
+    # registered 2026-12-04 before any was scored: RAPM toward a box-score prior and with threes
+    # and free throws at league rates, garbage-time-filtered net rating, expected eFG% from shot
+    # zones, net rating of lineups without tonight's missing players, and the referee crew
+    "rapm_box": ("rapm_box_available_diff", "rapm_box_missing_diff"),
+    "rapm_luck": ("rapm_luck_available_diff", "rapm_luck_missing_diff"),
+    "garbage_net": ("garbage_net_shrunk_diff", "garbage_net_r10_diff"),
+    "xefg": ("xefg_off_diff", "xefg_def_diff"),
+    "lineup_avail": ("lineup_avail_net_diff", "lineup_avail_gap_diff"),
+    "officials": ("crew_home_edge", "crew_fouls_above", "crew_pace_above"),
+    # the availability batch (the 200-ideas report, ideas 34, 35), registered 2026-12-04 before
+    # either was scored: missing strength net of the players who take the minutes, and the
+    # available players' strength with their minutes scaled up to 240
+    "replacement_missing": ("net_missing_strength_diff",),
+    "projected_minutes": ("projected_strength_diff",),
 }  # fmt: skip
 """Families that are alternatives to a family above, not part of the research plan: usable in a
 set name (``availability+lineup10``) but not in :data:`ALL_COLUMNS_SET` or :data:`INPUT_GROUPS`."""
@@ -655,6 +670,42 @@ for _column, _meaning in (
     COLUMN_DESCRIPTIONS[f"{_column}_diff"] = ColumnDescription(
         f"Home − away Σ expected minutes / 48 × {_meaning} (stints of the 3 years before today)",
         "gold.team_rapm",
+    )
+for _column, _meaning, _table in (
+    ("rapm_box_available", "available rotation players' box-prior RAPM", "gold.team_rapm_variants"),
+    ("rapm_box_missing", "missing rotation players' box-prior RAPM", "gold.team_rapm_variants"),
+    ("rapm_luck_available", "available rotation players' luck-adjusted RAPM",
+     "gold.team_rapm_variants"),
+    ("rapm_luck_missing", "missing rotation players' luck-adjusted RAPM", "gold.team_rapm_variants"),
+    ("garbage_net_shrunk", "season net rating without garbage time, shrunk",
+     "gold.team_pbp_strength"),
+    ("garbage_net_r10", "last 10 games' net rating without garbage time", "gold.team_pbp_strength"),
+    ("xefg_off", "season expected eFG% of the shots taken (league zone values)",
+     "gold.team_pbp_strength"),
+    ("xefg_def", "season expected eFG% of the shots allowed (league zone values)",
+     "gold.team_pbp_strength"),
+    ("lineup_avail_net", "last year's net rating in lineups without tonight's missing players",
+     "gold.team_pbp_strength"),
+    ("lineup_avail_gap", "that net rating minus the team's over all its lineups",
+     "gold.team_pbp_strength"),
+):  # fmt: skip
+    COLUMN_DESCRIPTIONS[f"{_column}_diff"] = ColumnDescription(f"Home − away {_meaning}", _table)
+for _column, _meaning in (
+    ("net_missing_strength", "missing rotation players' strength above the bench that takes "
+     "their minutes"),
+    ("projected_strength", "available players' strength with their minutes scaled up to 240"),
+):  # fmt: skip
+    COLUMN_DESCRIPTIONS[f"{_column}_diff"] = ColumnDescription(
+        f"Home − away {_meaning}", "gold.team_availability_variants"
+    )
+for _column, _meaning in (
+    ("crew_home_edge", "home wins above Elo"),
+    ("crew_fouls_above", "fouls per game above the league's last year"),
+    ("crew_pace_above", "possessions per game above the league's last year"),
+):
+    COLUMN_DESCRIPTIONS[_column] = ColumnDescription(
+        f"The referee crew's earlier games: {_meaning}, shrunk (not known live)",
+        "gold.game_officials",
     )
 for _column in FAMILY_COLUMNS["lineup14"]:
     _described = COLUMN_DESCRIPTIONS[_column]

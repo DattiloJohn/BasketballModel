@@ -14,7 +14,9 @@ builders and compared with the live warehouse tables, cell by cell:
   on the first game day after the cutoff. A comparison through the cutoff cannot see an input
   read from the game's own date (those games stay played in the copy); this one can.
 
-Read-only for the warehouse (the rebuilds happen in memory). Any difference is a leak.
+Only the tables asked for and those they are built from are rebuilt; a table the warehouse does
+not hold is skipped with a warning. Read-only for the warehouse (the rebuilds happen in memory).
+Any difference is a leak.
 
     python -m src.analysis.truncation_check
     python -m src.analysis.truncation_check --cutoffs 2015-01-10 2024-03-01 --tables gold.team_schedule
@@ -24,7 +26,7 @@ from __future__ import annotations
 
 import argparse
 import sys
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Collection, Mapping, Sequence
 from datetime import date, timedelta
 from typing import Final, NamedTuple
 
@@ -32,15 +34,19 @@ import duckdb
 import numpy as np
 import pandas as pd
 
-from src.core.config import get_settings
+from src.core.config import get_logger, get_settings
 from src.features import (
+    availability_variants,
     game_context,
     league_trends,
     lineup_metrics,
+    officials,
+    pbp_strength,
     player_availability,
     player_bayes,
     player_extra,
     player_game_features,
+    player_tracking,
     position_allowed,
     roster_detail,
     schedule_context,
@@ -50,9 +56,13 @@ from src.features import (
     team_bayes,
     team_form,
     team_rapm,
+    team_rapm_variants,
     team_strength,
     team_style,
 )
+from src.warehouse.warehouse_meta import list_warehouse_tables, read_build_state
+
+logger = get_logger(__name__)
 
 Builder = Callable[[duckdb.DuckDBPyConnection], int]
 
@@ -68,6 +78,10 @@ BUILDERS: Final[dict[str, tuple[Builder, int]]] = {
     "gold.team_lineup_metrics": (lineup_metrics.build_lineup_metrics, 0),
     "gold.team_lineup10_metrics": (lineup_metrics.build_lineup10_metrics, 0),
     "gold.team_rapm": (team_rapm.build_team_rapm, 0),
+    "gold.team_rapm_variants": (team_rapm_variants.build_team_rapm_variants, 0),
+    "gold.team_pbp_strength": (pbp_strength.build_pbp_strength, 0),
+    "gold.team_availability_variants": (availability_variants.build_availability_variants, 0),
+    "gold.game_officials": (officials.build_game_officials, 1),
     "gold.game_context": (game_context.build_game_context, 1),
     "gold.league_trends": (league_trends.build_league_trends, 1),
     "gold.team_allowed": (team_allowed.build_team_allowed, 1),
@@ -76,6 +90,7 @@ BUILDERS: Final[dict[str, tuple[Builder, int]]] = {
     "gold.game_kalman": (team_bayes.build_game_kalman, 1),
     "gold.player_bayes_rates": (player_bayes.build_player_bayes, 0),
     "gold.player_extra_features": (player_extra.build_player_extra, 0),
+    "gold.player_tracking_features": (player_tracking.build_player_tracking, 0),
 }
 """Table -> (builder, days after the cutoff that must still match), in build order."""
 
@@ -84,6 +99,14 @@ NEXT_DAY_TOTALS: Final[dict[str, dict[str, tuple[str, ...]]]] = {
         "rapm_total": ("rapm_available", "rapm_missing"),
         "rapm_total_o": ("rapm_available_o", "rapm_missing_o"),
         "rapm_total_d": ("rapm_available_d", "rapm_missing_d"),
+    },
+    "gold.team_rapm_variants": {
+        "rapm_box_total": ("rapm_box_available", "rapm_box_missing"),
+        "rapm_luck_total": ("rapm_luck_available", "rapm_luck_missing"),
+    },
+    "gold.team_pbp_strength": {  # the columns that do not use who appeared, each alone
+        column: (column,)
+        for column in ("garbage_net_shrunk", "garbage_net_r10", "xefg_off", "xefg_def")
     },
 }
 """Table -> {total: its parts}: whole-rotation sums that do not use who appeared, so a game on the
@@ -97,8 +120,11 @@ COPIED: Final[tuple[str, ...]] = (
     "silver.games", "silver.team_game", "silver.upcoming_games", "bronze.nba_player_game_log",
     "bronze.nba_team_game_log", "bronze.nba_schedule", "bronze.nba_team_advanced",
     "bronze.nba_team_misc", "bronze.nba_team_scoring", "bronze.nba_player_advanced",
-    "bronze.nba_player_bio", "silver.stints",
+    "bronze.nba_player_bio", "silver.stints", "bronze.nba_officials", "bronze.nba_pbp",
+    "bronze.nba_player_tracking",
 )  # fmt: skip
+COPIED_ROWS: Final[dict[str, str]] = {"bronze.nba_pbp": "is_field_goal = 1"}
+"""Tables copied in part: only the rows a builder reads (the shots of the play-by-play)."""
 
 
 def truncated_copy(cutoff: date) -> duckdb.DuckDBPyConnection:
@@ -109,7 +135,8 @@ def truncated_copy(cutoff: date) -> duckdb.DuckDBPyConnection:
     for schema in ("bronze", "silver", "gold", "platinum", "meta"):
         connection.execute(f"CREATE SCHEMA {schema}")
     for table in COPIED:
-        connection.execute(f"CREATE TABLE {table} AS SELECT * FROM wh.{table}")
+        where = f" WHERE {COPIED_ROWS[table]}" if table in COPIED_ROWS else ""
+        connection.execute(f"CREATE TABLE {table} AS SELECT * FROM wh.{table}{where}")
     after = f"(SELECT game_id FROM silver.games WHERE game_date > DATE '{cutoff}')"
     connection.execute(f"""
         INSERT INTO silver.upcoming_games
@@ -120,7 +147,7 @@ def truncated_copy(cutoff: date) -> duckdb.DuckDBPyConnection:
     for table in (
         "silver.team_game", "bronze.nba_player_game_log", "bronze.nba_team_advanced",
         "bronze.nba_team_misc", "bronze.nba_team_scoring", "bronze.nba_player_advanced",
-        "silver.stints",
+        "silver.stints", "bronze.nba_pbp", "bronze.nba_player_tracking",
     ):  # fmt: skip
         connection.execute(f"DELETE FROM {table} WHERE game_id IN {after}")
     connection.execute(f"DELETE FROM silver.games WHERE game_date > DATE '{cutoff}'")
@@ -178,10 +205,47 @@ class TruncationResult(NamedTuple):
     differing_cells: int
 
 
-def run(cutoffs: Sequence[date], tables: Sequence[str]) -> int:
-    """Check every table at every cutoff; print one line each and return the number of leaks."""
-    results = check(cutoffs, tables, echo=True)
-    return sum(result.differing_cells > 0 for result in results)
+def verdict(
+    results: Sequence[TruncationResult], requested: Sequence[str], named: bool
+) -> tuple[str, int]:
+    """The summary line and exit code: leaks fail, and so does skipping a table named by hand."""
+    leaks = sum(result.differing_cells > 0 for result in results)
+    skipped = sorted(set(requested) - {result.table for result in results})
+    note = f" (not in the warehouse, not checked: {', '.join(skipped)})" if skipped else ""
+    if leaks:
+        return f"FAIL: {leaks} table-cutoffs differ{note}", 1
+    if skipped and named:
+        return f"FAIL: requested tables were skipped{note}", 1
+    return f"PASS: no leaks{note}", 0
+
+
+def build_plan(
+    tables: Sequence[str],
+    present: Collection[str],
+    depends_on: Mapping[str, Sequence[str]],
+) -> tuple[list[str], list[str]]:
+    """The ``tables`` the warehouse holds, and what must be built to compare them.
+
+    Returns:
+        ``(compare, build)``: ``build`` adds every builder table that ``compare`` is built from
+        (``depends_on``), in :data:`BUILDERS` order.
+
+    Raises:
+        ValueError: If the warehouse holds none of ``tables``.
+    """
+    compare = [table for table in tables if table in present]
+    if skipped := sorted(set(tables) - set(compare)):
+        logger.warning("not in the warehouse, not checked: %s", ", ".join(skipped))
+    if not compare:
+        raise ValueError("none of the requested tables is in the warehouse")
+    needed: set[str] = set()
+    pending = list(compare)
+    while pending:
+        table = pending.pop()
+        if table in BUILDERS and table not in needed:
+            needed.add(table)
+            pending.extend(depends_on.get(table, ()))
+    return compare, [table for table in BUILDERS if table in needed]
 
 
 def check(
@@ -203,12 +267,19 @@ def check(
             ).fetchall()
         }
     )
+    state = read_build_state(live)
+    compare, build = build_plan(
+        tables,
+        list_warehouse_tables(live),
+        {table: row.depends_on or () for table, row in state.items()},
+    )
     results: list[TruncationResult] = []
     for cutoff in cutoffs:
         copy = truncated_copy(cutoff)
-        for table, (builder, horizon) in BUILDERS.items():
-            builder(copy)  # every table is rebuilt in order: later ones read earlier ones
-            if table not in tables:
+        for table in build:  # in order: later tables read earlier ones
+            builder, horizon = BUILDERS[table]
+            builder(copy)
+            if table not in compare:
                 continue
             bad = differing_cells(
                 live.execute(f"SELECT * FROM {table}").df(),
@@ -252,11 +323,14 @@ def main(argv: list[str] | None = None) -> int:
     """Run the check; exit 1 on any leak."""
     parser = argparse.ArgumentParser(description="Truncation leakage check for the gold tables")
     parser.add_argument("--cutoffs", nargs="+", default=list(DEFAULT_CUTOFFS))
-    parser.add_argument("--tables", nargs="+", default=list(BUILDERS), choices=list(BUILDERS))
+    parser.add_argument("--tables", nargs="+", choices=list(BUILDERS), help="default: all")
     arguments = parser.parse_args(argv)
-    leaks = run([date.fromisoformat(day) for day in arguments.cutoffs], arguments.tables)
-    print("PASS: no leaks" if leaks == 0 else f"FAIL: {leaks} table-cutoffs differ")
-    return 1 if leaks else 0
+    tables = arguments.tables or list(BUILDERS)
+    cutoffs = [date.fromisoformat(day) for day in arguments.cutoffs]
+    results = check(cutoffs, tables, echo=True)
+    line, code = verdict(results, tables, named=arguments.tables is not None)
+    print(line)
+    return code
 
 
 if __name__ == "__main__":

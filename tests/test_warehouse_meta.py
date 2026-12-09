@@ -22,6 +22,7 @@ from src.warehouse.warehouse_meta import (
     materialize_table,
     range_rule,
     record_build,
+    stale_among_builders,
 )
 
 
@@ -60,6 +61,9 @@ class _FreshnessTestCase(unittest.TestCase):
 
     def statuses(self) -> dict[str, str]:
         return {verdict.table: verdict.status for verdict in freshness_report(self.connection)}
+
+    def update_stale(self, *modules: str) -> list[str]:
+        return [verdict.table for verdict in stale_among_builders(self.connection, modules)]
 
 
 class TestFreshness(_FreshnessTestCase):
@@ -110,6 +114,28 @@ class TestFreshness(_FreshnessTestCase):
         time.sleep(0.01)
         self.record("gold.downstream", "gold", "downstream.py", ("silver.upstream",))
         self.assertEqual(set(self.statuses().values()) - {"untracked"}, {"ok"})
+
+    def test_a_stale_hand_built_upstream_does_not_count_against_the_update(self) -> None:
+        self.record("silver.upstream", "silver", "upstream.py", ("bronze.raw",))
+        self.record("gold.downstream", "gold", "downstream.py", ("silver.upstream",))
+        time.sleep(0.01)
+        self.record("bronze.raw", "bronze", "loader.py")
+        self.assertEqual(self.statuses()["gold.downstream"], "stale")
+        self.assertEqual(self.update_stale("src.loader", "src.downstream"), [])
+
+    def test_changed_code_counts_even_behind_a_stale_hand_built_upstream(self) -> None:
+        self.record("silver.upstream", "silver", "upstream.py")
+        self.record("gold.downstream", "gold", "downstream.py", ("silver.upstream",))
+        for name in ("upstream.py", "downstream.py"):
+            (self.project_root / "src" / name).write_text("# changed\n")
+        self.assertEqual(self.update_stale("src.downstream"), ["gold.downstream"])
+
+    def test_an_update_upstream_rebuilt_after_its_dependent_counts(self) -> None:
+        self.record("silver.upstream", "silver", "upstream.py")
+        self.record("gold.downstream", "gold", "downstream.py", ("silver.upstream",))
+        time.sleep(0.01)
+        self.record("silver.upstream", "silver", "upstream.py")
+        self.assertEqual(self.update_stale("src.upstream", "src.downstream"), ["gold.downstream"])
 
     def test_rows_without_provenance_are_legacy(self) -> None:
         warehouse_meta.ensure_meta_tables(self.connection)

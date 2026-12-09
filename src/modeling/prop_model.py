@@ -617,10 +617,45 @@ market's adopted model with zero-inflation (161), and for PRA the joint dispersi
 without it. Judged by :func:`distribution_batch_candidates` against
 :data:`ADOPTED_BEFORE_ZERO_INFLATION`."""
 
+ADOPTED_BEFORE_TRACKING: Final[dict[str, str]] = dict(ADOPTED_PROP_MODELS)
+"""The models the tracking batch is built on and judged against."""
+TRACKING_GROUPS: Final[dict[str, tuple[str, ...]]] = {
+    "points": ("tracking",),
+    "rebounds": ("trk_rebounding", "tracking"),
+    "assists": ("trk_playmaking", "tracking"),
+    "pra": ("tracking",),
+}
+"""Each market's tracking inputs: rebounding (idea 139), playmaking (138) or all of
+``gold.player_tracking_features``."""
+
+
+def _tracking_batch() -> tuple[PropCandidate, ...]:
+    earlier = {
+        registered.name: registered
+        for registered in (*_EARLIER_CANDIDATES, *DISTRIBUTION_BATCH_CANDIDATES)
+    }
+    batch: list[PropCandidate] = []
+    for market, groups in TRACKING_GROUPS.items():
+        adopted = earlier[ADOPTED_BEFORE_TRACKING[market]]
+        shown = adopted.feature_set.replace("all_pos", "all+pos")
+        for group in groups:
+            fields = adopted.model_dump()
+            fields["name"] = adopted.name.replace(shown, f"{shown}+{group}", 1)
+            fields["feature_set"] = f"{adopted.feature_set}+{group}"
+            batch.append(PropCandidate(**fields))
+    return tuple(batch)
+
+
+TRACKING_BATCH_CANDIDATES: Final[tuple[PropCandidate, ...]] = _tracking_batch()
+"""The tracking batch, registered 2026-12-07 before any was scored: :data:`TRACKING_GROUPS` on
+each market's adopted model (dispersion unchanged). Tracking starts in 2013-14, so the 2012 and
+2013 selection seasons train on no tracking values."""
+
 ALL_CANDIDATES: Final[tuple[PropCandidate, ...]] = (
     *_EARLIER_CANDIDATES,
     *CONTEXT_BATCH_CANDIDATES,
     *DISTRIBUTION_BATCH_CANDIDATES,
+    *TRACKING_BATCH_CANDIDATES,
 )
 
 FIRST_ADOPTED: Final[str] = "lightgbm poisson all binned"
@@ -739,6 +774,19 @@ def distribution_batch_candidates(market: PropMarket) -> tuple[PropCandidate, ..
     adopted = ADOPTED_BEFORE_ZERO_INFLATION[market.name]
     wanted = {adopted + label for _, label in DISTRIBUTION_LAYERS[market.name]}
     return tuple(c for c in DISTRIBUTION_BATCH_CANDIDATES if c.name in wanted)
+
+
+def tracking_batch_candidates(market: PropMarket) -> tuple[PropCandidate, ...]:
+    """The tracking batch's candidates built on ``market``'s adopted model."""
+    wanted = TRACKING_GROUPS[market.name]
+    return tuple(
+        c
+        for c in TRACKING_BATCH_CANDIDATES
+        if c.feature_set.split("+")[-1] in wanted
+        and candidate(ADOPTED_BEFORE_TRACKING[market.name]).feature_set
+        == c.feature_set.rsplit("+", 1)[0]
+        and candidate(ADOPTED_BEFORE_TRACKING[market.name]).dispersion == c.dispersion
+    )
 
 
 def baseline_name(name: str) -> str:
@@ -1907,21 +1955,21 @@ def _run_challengers(
         _best_against_adopted(frame, market, allowed, PYMC_CANDIDATES)
     if arguments.fe:
         _best_against_adopted(frame, market, allowed, fe_candidates(market))
-    if arguments.first_batch:
-        batch = first_batch_candidates(market)
-        _best_against_adopted(frame, market, allowed, batch, ADOPTED_BEFORE_FIRST_BATCH)
-    if arguments.new_features:
-        batch = feature_batch_candidates(market)
-        _best_against_adopted(frame, market, allowed, batch, ADOPTED_BEFORE_FIRST_BATCH)
-    if arguments.minutes_batch:
-        batch = minutes_batch_candidates(market)
-        _best_against_adopted(frame, market, allowed, batch, ADOPTED_BEFORE_MINUTES_BATCH)
-    if arguments.context_batch:
-        batch = context_batch_candidates(market)
-        _best_against_adopted(frame, market, allowed, batch, ADOPTED_BEFORE_ZERO_INFLATION)
-    if arguments.distribution_batch:
-        batch = distribution_batch_candidates(market)
-        _best_against_adopted(frame, market, allowed, batch, ADOPTED_BEFORE_ZERO_INFLATION)
+    batches = (
+        (arguments.first_batch, first_batch_candidates, ADOPTED_BEFORE_FIRST_BATCH),
+        (arguments.new_features, feature_batch_candidates, ADOPTED_BEFORE_FIRST_BATCH),
+        (arguments.minutes_batch, minutes_batch_candidates, ADOPTED_BEFORE_MINUTES_BATCH),
+        (arguments.context_batch, context_batch_candidates, ADOPTED_BEFORE_ZERO_INFLATION),
+        (
+            arguments.distribution_batch,
+            distribution_batch_candidates,
+            ADOPTED_BEFORE_ZERO_INFLATION,
+        ),
+        (arguments.tracking_batch, tracking_batch_candidates, ADOPTED_BEFORE_TRACKING),
+    )
+    for wanted, batch, reference in batches:
+        if wanted:
+            _best_against_adopted(frame, market, allowed, batch(market), reference)
     if arguments.pra_combination:
         _best_against_adopted(
             frame,
@@ -1985,6 +2033,11 @@ def main(argv: list[str] | None = None) -> int:
         "--distribution-batch",
         action="store_true",
         help="the 200-ideas distribution batch (161 zero-inflation, 165 joint PRA): best vs adopted",
+    )
+    parser.add_argument(
+        "--tracking-batch",
+        action="store_true",
+        help="the tracking inputs (ideas 138, 139): choose, then the best vs adopted",
     )
     parser.add_argument(
         "--pra-combination",

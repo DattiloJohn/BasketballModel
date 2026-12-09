@@ -55,15 +55,22 @@ def pre_game(
 
 # ---------------------------------------------------------------- 63, 64, 140, 142: shots
 def shot_zone(shots: pd.DataFrame) -> pd.Series[str]:
-    """Idea 64: each field-goal attempt's zone from its value, distance and legacy y."""
+    """Idea 64: each field-goal attempt's zone from its value, distance and legacy y.
+
+    A shot with x, y and distance all 0 has no recorded location (the feed fills missing
+    coordinates with 0: 4.6% of twos from 2020 on, 0.016% before, no threes; a corner three with
+    distance 0 still has its x of about ±229): its zone is missing and the zone profiles leave it
+    out.
+    """
     three = shots["shot_value"] == 3
     distance = shots["shot_distance"]
+    unlocated = (distance == 0) & (shots["y"] == 0) & (shots["x"] == 0)
     zone = np.select(
         [three & (shots["y"] <= CORNER_Y), three, distance <= 3, distance <= 13],
         ["corner_three", "above_break_three", "rim", "short_mid"],
         "long_mid",
     )
-    return pd.Series(zone, index=shots.index)
+    return pd.Series(zone, index=shots.index).mask(unlocated)
 
 
 def _with_defence(shots: pd.DataFrame) -> pd.DataFrame:

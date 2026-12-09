@@ -96,5 +96,36 @@ class TestLockedWarehouse(unittest.TestCase):
         self.assertEqual(self.waits, [])
 
 
+class TestStaleFeatureTables(unittest.TestCase):
+    def test_tables_the_daily_update_skips_are_left_joined(self) -> None:
+        sql = warehouse.game_features_select(
+            {"gold.team_form": ["a"], "gold.team_rapm_variants": ["b"]}, has_upcoming=False
+        )  # fmt: skip
+        self.assertIn("LEFT JOIN gold.team_rapm_variants AS h1", sql)
+        self.assertIn("LEFT JOIN gold.team_rapm_variants AS a1", sql)
+        self.assertIn("JOIN gold.team_form AS h0", sql)
+        self.assertNotIn("LEFT JOIN gold.team_form", sql)
+
+    def test_the_skipped_tables_are_not_daily_update_steps_and_have_the_right_contract(
+        self,
+    ) -> None:
+        from src.warehouse import daily_update
+
+        names = {step.name for step in daily_update.steps(2026)}
+        skipped = {"team_rapm_variants", "team_pbp_strength", "team_availability_variants"}
+        self.assertFalse((skipped | {"game_officials"}) & names)
+        self.assertEqual(
+            warehouse.NOT_IN_DAILY_UPDATE,
+            {f"gold.{name}" for name in skipped},
+        )
+        contracts = {c.table: c for c in warehouse.WAREHOUSE_CONTRACTS}
+        self.assertTrue(contracts["gold.team_availability_variants"].optional)
+        self.assertFalse(contracts["gold.team_rapm_variants"].optional)
+        self.assertEqual(
+            warehouse.NOT_IN_DAILY_UPDATE & set(warehouse.TEAM_FEATURE_TABLES),
+            warehouse.NOT_IN_DAILY_UPDATE,
+        )
+
+
 if __name__ == "__main__":
     unittest.main()
