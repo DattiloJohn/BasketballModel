@@ -22,27 +22,39 @@ available and the missing players (:func:`~src.research.stint_ratings.split_stre
 
 A player without a rating (no stint in the window) counts 0, the league average.
 
+**The fit cache** (``meta.team_rapm_fits`` and ``meta.team_rapm_fit_keys``): a fit depends only on
+the stints of its window and the code and libraries that fit them, so each date's fit is kept with
+a key made of a checksum of its window's stints (row hashes, summed), the row count and
+:func:`fit_environment`. A later build reuses a date whose key and row count still match and refits
+the rest: the dates after a reloaded or changed stint, and each new upcoming date. The cache is
+written in the build's own transaction, so a failed gate rolls it back, and :data:`SELF_CHECK`
+cached dates are refitted on every build and compared bit for bit, else every date is refit.
+The cached ratings are identical to a build without it.
+
 CLI
 ---
-    python -m src.features.team_rapm    # build gold.team_rapm (about 6 minutes)
+    python -m src.features.team_rapm    # build gold.team_rapm (about 6 minutes cold, seconds warm)
 """
 
 from __future__ import annotations
 
 import argparse
+import hashlib
 import sys
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from typing import Final
 
 import duckdb
 import numpy as np
 import pandas as pd
+import scipy
+import sklearn
 from joblib import Parallel, delayed
 
 from src.core.config import get_logger, get_settings
 from src.core.sql_helpers import SqlText, table_exists
 from src.features.player_availability import rotation_rows_sql
-from src.research.stint_ratings import rapm, split_strength
+from src.research.stint_ratings import RAPM_L2, rapm, split_strength
 from src.warehouse.warehouse import connect, game_spine_sql
 from src.warehouse.warehouse_meta import (
     QualityRule,
@@ -50,6 +62,7 @@ from src.warehouse.warehouse_meta import (
     atomic_build,
     enforce_quality_rules,
     materialize_frame,
+    source_fingerprint,
 )
 
 logger = get_logger(__name__)
@@ -75,6 +88,15 @@ STINTS_SQL: Final[str] = """
     WHERE s.reconciled
     ORDER BY g.game_date, s.game_id, s.stint
 """
+FITS_TABLE: Final[str] = "meta.team_rapm_fits"
+KEYS_TABLE: Final[str] = "meta.team_rapm_fit_keys"
+FIT_SOURCES: Final[tuple[str, ...]] = (
+    "src/research/stint_ratings.py",
+    "src/features/team_rapm.py",
+)
+"""The code a cached fit depends on (not the rotation's SQL: it never enters a fit)."""
+SELF_CHECK: Final[int] = 3
+"""Cached dates refitted and compared on every build: the oldest, the middle one and the newest."""
 MAX_ABS_STRENGTH: Final[float] = 40.0
 """Plausible bound on a team's summed rating (points per 100 possessions): a gate on units."""
 
@@ -88,6 +110,26 @@ def _fit_on(
 ) -> pd.DataFrame:
     fit = rapm(stints, date, prior=prior, points=points, default_prior=default_prior)
     return fit.assign(game_date=date)
+
+
+def window_bounds(
+    stints: pd.DataFrame, dates: Sequence[pd.Timestamp], window_days: int = WINDOW_DAYS
+) -> list[tuple[pd.Timestamp, int, int]]:
+    """(date, first row, end row) of the stints before each date within ``window_days``.
+
+    ``stints`` must be sorted by ``game_date``; a date with no earlier stint in the window is left
+    out. The one place that cuts the windows, so a cache key reads the rows a fit reads.
+    """
+    stint_dates = pd.to_datetime(stints["game_date"]).to_numpy()
+    bounds = []
+    for date in sorted(pd.Timestamp(d) for d in dates):
+        start = np.searchsorted(
+            stint_dates, (date - pd.Timedelta(days=window_days)).to_datetime64()
+        )
+        end = np.searchsorted(stint_dates, date.to_datetime64())
+        if end > start:
+            bounds.append((date, int(start), int(end)))
+    return bounds
 
 
 def ratings_by_date(
@@ -105,21 +147,158 @@ def ratings_by_date(
     :func:`rapm` (ideas 27 and 28). Returns :func:`rapm`'s columns plus ``game_date``; a date
     with no earlier stint in the window gets no rows.
     """
-    stint_dates = pd.to_datetime(stints["game_date"]).to_numpy()
-    jobs = []
-    for date in sorted(pd.Timestamp(d) for d in dates):
-        start = np.searchsorted(
-            stint_dates, (date - pd.Timedelta(days=window_days)).to_datetime64()
-        )
-        end = np.searchsorted(stint_dates, date.to_datetime64())
-        if end > start:
-            jobs.append((stints.iloc[start:end], date))
+    jobs = [
+        (stints.iloc[start:end], date)
+        for date, start, end in window_bounds(stints, dates, window_days)
+    ]
     workers = n_jobs if n_jobs is not None else get_settings().runtime.n_jobs
     # threads: the fits share the stints without copying them (results identical to one worker)
     fits = Parallel(n_jobs=workers, prefer="threads")(
         delayed(_fit_on)(window, date, points, prior, default_prior) for window, date in jobs
     )
     return pd.concat(fits, ignore_index=True) if fits else pd.DataFrame()
+
+
+def fit_environment() -> str:
+    """What a cached fit depends on besides its stints: the fitting code, settings and libraries."""
+    versions = (pd.__version__, np.__version__, scipy.__version__, sklearn.__version__)
+    return "|".join((source_fingerprint(FIT_SOURCES), str(WINDOW_DAYS), str(RAPM_L2), *versions))
+
+
+def window_keys(
+    stints: pd.DataFrame, bounds: Sequence[tuple[pd.Timestamp, int, int]]
+) -> dict[pd.Timestamp, tuple[str, int]]:
+    """Each date's cache key and the number of stints in its window.
+
+    The key hashes the environment, the date and the sum (modulo 2^64) of the hashes of every
+    stint in the window, over all of the stints' columns.
+    """
+    row_hashes = pd.util.hash_pandas_object(stints, index=False).to_numpy(dtype=np.uint64)
+    running = np.concatenate([np.zeros(1, dtype=np.uint64), np.cumsum(row_hashes, dtype=np.uint64)])
+    environment = fit_environment()
+    keys = {}
+    for date, start, end in bounds:
+        checksum = (int(running[end]) - int(running[start])) % 2**64
+        digest = hashlib.sha256(f"{environment}|{date.date()}|{end - start}|{checksum}".encode())
+        keys[date] = (digest.hexdigest()[:24], end - start)
+    return keys
+
+
+def ensure_fit_cache(connection: duckdb.DuckDBPyConnection) -> None:
+    """Create the cache's tables if they are missing."""
+    connection.execute("CREATE SCHEMA IF NOT EXISTS meta")
+    connection.execute(
+        f"CREATE TABLE IF NOT EXISTS {FITS_TABLE} (game_date DATE, player_id BIGINT, "
+        "o_rapm DOUBLE, d_rapm DOUBLE, rapm DOUBLE, possessions DOUBLE)"
+    )
+    connection.execute(
+        f"CREATE TABLE IF NOT EXISTS {KEYS_TABLE} "
+        "(game_date DATE, window_key VARCHAR, n_stints BIGINT, n_players BIGINT)"
+    )
+
+
+def _cached_fits(
+    connection: duckdb.DuckDBPyConnection, keys: dict[pd.Timestamp, tuple[str, int]]
+) -> dict[pd.Timestamp, pd.DataFrame]:
+    """The stored fit of every date whose key, stint count and player count still match."""
+    stored = connection.execute(
+        f"SELECT game_date, window_key, n_stints, n_players FROM {KEYS_TABLE}"
+    ).fetchall()
+    matching = {
+        pd.Timestamp(day): players
+        for day, key, stints, players in stored
+        if keys.get(pd.Timestamp(day)) == (key, stints)
+    }
+    if not matching:
+        return {}
+    rows = connection.execute(
+        f"SELECT game_date, player_id, o_rapm, d_rapm, rapm, possessions FROM {FITS_TABLE} "
+        "ORDER BY game_date, player_id"
+    ).df()
+    asked = {date: date for date in keys}  # the dates as asked, so a fit's date has their dtype
+    fits = {}
+    for day, group in rows.groupby("game_date", sort=True):
+        date = asked.get(pd.Timestamp(str(day)))
+        if date is not None and date in matching and len(group) == matching[date]:
+            fits[date] = (
+                group.drop(columns="game_date").reset_index(drop=True).assign(game_date=date)
+            )
+    return fits
+
+
+def _self_check(
+    stints: pd.DataFrame, cached: dict[pd.Timestamp, pd.DataFrame], fit: Callable[..., pd.DataFrame]
+) -> bool:
+    """Whether refitting the oldest, middle and newest cached dates gives the cached ratings."""
+    dates = sorted(cached)
+    chosen = sorted({dates[0], dates[len(dates) // 2], dates[-1]})[:SELF_CHECK]
+    return all(fit(stints, [date]).equals(cached[date]) for date in chosen)
+
+
+def _store_fits(
+    connection: duckdb.DuckDBPyConnection,
+    kept: Sequence[pd.Timestamp],
+    fresh: dict[pd.Timestamp, pd.DataFrame],
+    keys: dict[pd.Timestamp, tuple[str, int]],
+) -> None:
+    """Keep the stored fits of ``kept`` dates, drop the rest and add the newly ``fresh`` ones."""
+    connection.register("_kept_dates", pd.DataFrame({"game_date": pd.to_datetime(list(kept))}))
+    for table in (FITS_TABLE, KEYS_TABLE):
+        connection.execute(
+            f"DELETE FROM {table} WHERE game_date NOT IN "
+            "(SELECT CAST(game_date AS DATE) FROM _kept_dates)"
+        )
+    connection.unregister("_kept_dates")
+    if not fresh:
+        return
+    new_keys = pd.DataFrame(
+        [(date, *keys[date], len(fit)) for date, fit in fresh.items()],
+        columns=["game_date", "window_key", "n_stints", "n_players"],
+    )
+    new_fits = pd.concat(fresh.values())
+    for name, frame, table in (
+        ("_new_fits", new_fits, FITS_TABLE),
+        ("_new_keys", new_keys, KEYS_TABLE),
+    ):
+        connection.register(name, frame)
+        connection.execute(
+            f"INSERT INTO {table} BY NAME SELECT * REPLACE (CAST(game_date AS DATE) AS game_date) "
+            f"FROM {name}"
+        )
+        connection.unregister(name)
+
+
+def cached_ratings(
+    connection: duckdb.DuckDBPyConnection,
+    stints: pd.DataFrame,
+    dates: Sequence[pd.Timestamp],
+    fit: Callable[..., pd.DataFrame] = ratings_by_date,
+) -> pd.DataFrame:
+    """:func:`ratings_by_date` with the fits of unchanged windows read back from the cache.
+
+    The result equals ``ratings_by_date(stints, dates)`` cell for cell: a date is read back only
+    when its window's key and counts match, and a refit of the oldest, middle and newest cached
+    dates must reproduce them (else the cache is ignored). New and changed dates are refit and
+    stored; stored dates that are no longer asked for are dropped. ``fit`` is
+    :func:`ratings_by_date` (a parameter for tests).
+    """
+    bounds = window_bounds(stints, dates)
+    keys = window_keys(stints, bounds)
+    ensure_fit_cache(connection)
+    cached = _cached_fits(connection, keys)
+    if cached and not _self_check(stints, cached, fit):
+        logger.warning("the RAPM fit cache failed its self-check: refitting every date")
+        cached = {}
+    missing = [date for date, _, _ in bounds if date not in cached]
+    fitted = fit(stints, missing) if missing else pd.DataFrame()
+    logger.info("RAPM fits: %s read from the cache, %s refit", len(cached), len(missing))
+    fresh = {
+        pd.Timestamp(str(day)): group.reset_index(drop=True)
+        for day, group in (fitted.groupby("game_date") if len(fitted) else [])
+    }
+    _store_fits(connection, list(cached), fresh, keys)
+    parts = [cached[date] if date in cached else fresh[date] for date, _, _ in bounds]
+    return pd.concat(parts, ignore_index=True) if parts else pd.DataFrame()
 
 
 def team_rapm_frame(
@@ -173,7 +352,7 @@ def build_team_rapm(connection: duckdb.DuckDBPyConnection) -> int:
     dates = sorted(pd.to_datetime(team_games["game_date"]).unique())
     logger.info("fitting RAPM on %s dates", len(dates))
     frame = team_rapm_frame(
-        team_games.drop(columns="played"), rotation, ratings_by_date(stints, dates)
+        team_games.drop(columns="played"), rotation, cached_ratings(connection, stints, dates)
     )
     build = TableBuild(
         table=TABLE,

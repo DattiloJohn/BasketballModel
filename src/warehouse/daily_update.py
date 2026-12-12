@@ -62,6 +62,7 @@ INJURY_REFRESH_STEPS: Final[tuple[str, ...]] = (
     "team_availability",
     "team_roster_detail",
     "team_lineup_metrics",
+    "team_rapm",
     "player_game_features",
     "position_allowed",
     "player_bayes",
