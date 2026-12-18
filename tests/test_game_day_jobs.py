@@ -40,6 +40,13 @@ class TestGameDayJobs(unittest.TestCase):
             ahead = [(tip - m) % 60 for _, m in runs]
             self.assertTrue(any(10 <= minutes <= 20 for minutes in ahead))
 
+    def test_the_backup_runs_after_the_last_prediction_and_can_find_its_tools(self) -> None:
+        backup = job("backup")
+        self.assertGreater(min(backup.times), max(job("log-predictions").times))
+        listed = jobs.plist(backup)
+        self.assertEqual(listed["ProgramArguments"][-2:], ["src.core.data_sync", "push"])
+        self.assertIn("/opt/homebrew/bin", listed["EnvironmentVariables"]["PATH"])
+
     def test_the_property_list_runs_from_the_repository_and_serialises(self) -> None:
         listed = jobs.plist(job("daily-update"))
         self.assertEqual(listed["WorkingDirectory"], str(PROJECT_ROOT))

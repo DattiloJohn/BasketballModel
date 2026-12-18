@@ -148,6 +148,7 @@ tip-off has a prediction made before it, and the last one is 13-15 minutes befor
 games that tip off before 3 PM (weekend afternoons) get their last prediction the evening
 before. To wake a sleeping laptop for the window: `sudo pmset repeat wakeorpoweron MTWRFSU
 14:20:00` (one repeating wake time is allowed; `sudo pmset repeat cancel` removes it). A sleeping Mac runs a missed job on waking; logs are in `data/logs/`.
+At 23:00 `com.nba.backup` copies the warehouse and `data/raw/` to R2 (`src.core.data_sync push`).
 
 ### Freshness semantics (`warehouse_meta.py`)
 
@@ -170,13 +171,14 @@ downstream fresh.
 | `http_client.py` | `RetryPolicy` and `with_retries`, used by every downloader. |
 | `arenas.py` | Hand-built arena table: each team's arena by season (Golden State 2019, the Clippers 2024, Detroit 2017, the Nets 2012), coordinates, time zone, altitude; the neutral venues; conferences and divisions; `miles_between`. |
 | `frames.py` | `records`: DataFrame rows as typed dicts for the builders that walk games one by one. |
+| `data_sync.py` | Backs up to and restores from the R2 bucket with `rclone` and `zstd` (both installed outside pip): the warehouse as dated compressed snapshots (3 kept), `data/raw/` and, with `--include-models`, `data/models/` as files. `NBA_DATA_REMOTE` (default `R2:nba-data`). Never syncs or removes backed-up raw or model files; only snapshots past the newest 3 are pruned. |
 
 ### Warehouse (`src/warehouse/`)
 
 | Module | Role |
 |---|---|
 | `warehouse.py` | `connect`, `bootstrap` (schemas, macros `safe_div`, `american_to_prob`, `american_to_decimal`, `possessions`); the silver builds (`silver_games_select`, `silver_team_game_select`, `silver_upcoming_games_select` and their gates); the game spine shared by the gold builders (`game_spine_sql`, `load_game_spine`: played games then upcoming ones); the platinum build (`game_features_select`, `feature_columns` — the allowlist by provenance — and `create_serving_views`); table contracts and the CLI (`--layers`, `--auto`, `--list`, `--check`, `--validate`). `connect` waits out a file lock held by another process (the scheduled jobs and a notebook share the file): `LOCK_RETRY`, 10 tries over about 3 minutes, then `WarehouseLockedError`. |
-| `game_day_jobs.py` | Schedules the game day on this Mac with launchd (`--install`, `--status`, `--remove`): `com.nba.stay-awake` (`caffeinate -i -s` from 14:25 to 23:15), `com.nba.daily-update` at 14:30 and `com.nba.log-predictions` every half hour (:15, :45) from 15:15 to 22:45 (`predict --refresh-injuries --days 2 --model` the three logged models, `LOGGED_MODELS`); output to `data/logs/<label>.log`. |
+| `game_day_jobs.py` | Schedules the game day on this Mac with launchd (`--install`, `--status`, `--remove`): `com.nba.stay-awake` (`caffeinate -i -s` from 14:25 to 23:15), `com.nba.daily-update` at 14:30 and `com.nba.log-predictions` every half hour (:15, :45) from 15:15 to 22:45 (`predict --refresh-injuries --days 2 --model` the three logged models, `LOGGED_MODELS`) and `com.nba.backup` at 23:00 (`data_sync push`); output to `data/logs/<label>.log`. |
 | `daily_update.py` | The README §1 daily update as one call (`run_daily_update`, CLI `python -m src.warehouse.daily_update [--skip-fetch]`): the game-log, schedule, advanced-log and ESPN injury fetches, then silver, every gold builder in order, platinum, the odds match and close and the prop players and closing prop lines (they read the refreshed schedule and box scores; no credits) and a final check (`check_update_tables`), each step an existing module's `main`; stops at the first failing step and reports a table of step, status and seconds. Each fetch step declares the bronze tables it writes (`fetched_tables`), which must be timed sources in `as_of`. A step that raises (a failed gate, a locked warehouse) is logged with its traceback and reported as `failed`, like a non-zero exit. The final check prints `warehouse --check` but fails only for a stale table built by one of the update's own modules (`warehouse_meta.stale_among_builders`): tables built by hand (`load_game_detail`, `load_injury_reports`, `officials`, `pbp_strength`, `team_rapm_variants`, `player_tracking`) go stale when the update rebuilds their inputs, and so would `team_rapm` and both platinum feature tables through them. `warehouse --check` on its own still reports all of these. `refresh(mode)` is the prediction notebook's choice: `"full"` the whole update, `"none"` nothing, and `"injuries"` the `INJURY_REFRESH_STEPS` (as the half-hourly predictions run; they include `team_rapm`, whose rotation reads the injury report and which the fit cache makes a matter of seconds) when `full_update_ran_on` holds, else the whole update. That needs the latest whole update to have finished today (US Eastern) and every game scheduled yesterday (not `PPD` or `CNCL`) to have its result. The whole update records `started` in `meta.ingest_log` (source `daily_update`) and `finished` only if it fetched and every step succeeded, so a failed, interrupted or `--skip-fetch` run does not count. |
 | `warehouse_meta.py` | `meta` schema: build provenance (`TableBuild`, `record_build`, `materialize_table`), freshness, ingest log, data-quality rules; the fetch stamp (`FETCHED_AT`, `add_fetched_at`, `utc_now`) and `to_utc_column` (a naive local time column to UTC in place). `atomic_build` (decorator on every `build_*`: one transaction per build, rolled back on a failed gate or error; a nested build joins the outer transaction) and `materialize_frame` (`materialize_table` from a DataFrame). |
 | `as_of.py` | When each game-day input was updated. `GAME_DAY_SOURCES` registers every table that can change on a game day with its time column (`fetched_at`, `snapshot_ts`, `predicted_at`, `loaded_at`); `timing_issues` (part of `--validate`) flags a missing or non-`TIMESTAMPTZ` time column, rows without a time that are not legacy (dated before `STAMPED_SINCE`, 2026-10-31), times in the future, predictions made at or after tip-off or before their inputs; `coverage_issues` flags a daily-update fetch that writes an unregistered table; `timing_report` (in `--check`); `latest_input_time`; `prediction_at_lead` (each game's latest prediction made at least N minutes before tip-off). |
@@ -383,7 +385,7 @@ cutoff, the tables `MODEL` reads), `FULL_LEAKAGE_CHECK` (off: all 8 cutoffs) and
 them the injury refresh and 44 the truncation check); a run that needs the full update takes about
 8 minutes longer.
 
-### Tests (`tests/`, 913 tests)
+### Tests (`tests/`, 920 tests)
 
 Synthetic payloads and in-memory DuckDB only: no network, no warehouse. `test_fetch_game_logs.py`
 covers payload validation, request planning, retries, idempotent loading and replacing games
@@ -1409,6 +1411,8 @@ $PY -m src.modeling.prop_input_groups --market points  # 199, which input groups
 $PY -m src.warehouse.warehouse --list
 $PY -m src.warehouse.warehouse --check                   # freshness and each game-day source's latest update time
 $PY -m src.warehouse.warehouse --validate                # contracts, update times, prediction order
+$PY -m src.core.data_sync push                            # back up warehouse and raw/ to R2
+$PY -m src.core.data_sync pull                            # restore (--force overwrites local files)
 $PY -m pytest -q
 $PY -m mypy
 $PY -m ruff check src tests dashboards && $PY -m ruff format --check src tests dashboards

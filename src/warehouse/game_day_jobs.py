@@ -1,6 +1,7 @@
 """Run the daily update and log timed predictions on a schedule (macOS launchd agents).
 
-Three LaunchAgents, in the Mac's local time (New York), all inside the 3 PM to 11 PM game window:
+Four LaunchAgents, in the Mac's local time (New York): three inside the 3 PM to 11 PM game window
+and a backup after it.
 
 * ``com.nba.stay-awake`` at 14:25: ``caffeinate -i -s`` until 23:15, so a laptop on power does
   not sleep while the window runs (closing the lid still sleeps it).
@@ -15,6 +16,8 @@ Three LaunchAgents, in the Mac's local time (New York), all inside the 3 PM to 1
   :45 run for an on-the-hour tip-off, the :15 run for a half-hour one), and the dashboard finds
   a prediction at every hour from 6 to 1 hours before tip-off and right before it. Games that
   tip off before 3 PM (weekend afternoons) get their last prediction from the previous evening.
+* ``com.nba.backup`` at 23:00: ``python -m src.core.data_sync push`` (warehouse and raw files to
+  R2), under its own ``caffeinate`` so the upload can outlast the stay-awake job.
 
 A Mac that is asleep at a run time runs the job once when it wakes; one that is off skips it.
 To wake a sleeping laptop for the window, run ``sudo pmset repeat wakeorpoweron MTWRFSU 14:20:00``
@@ -51,6 +54,8 @@ PREDICTION_MINUTES: Final[tuple[int, ...]] = (15, 45)
 """Runs at :15 and :45 from 15:15 to 22:45: the 3 PM to 11 PM window."""
 STAY_AWAKE_SECONDS: Final[int] = 8 * 3600 + 50 * 60
 """From 14:25 to 23:15."""
+TOOL_PATH: Final[str] = "/opt/homebrew/bin:/opt/miniconda3/bin:/usr/bin:/bin:/usr/sbin:/sbin"
+"""launchd's own PATH misses ``rclone`` (Homebrew) and ``zstd`` (conda), which the backup runs."""
 
 
 class Job(BaseModel):
@@ -88,6 +93,11 @@ JOBS: Final[tuple[Job, ...]] = (
         ),
         times=tuple((hour, minute) for hour in PREDICTION_HOURS for minute in PREDICTION_MINUTES),
     ),
+    Job(
+        label="com.nba.backup",
+        program=("/usr/bin/caffeinate", "-i", *python_module("src.core.data_sync", "push")),
+        times=((23, 0),),
+    ),
 )
 
 
@@ -101,7 +111,7 @@ def plist(job: Job) -> dict[str, Any]:
         "StartCalendarInterval": [{"Hour": hour, "Minute": minute} for hour, minute in job.times],
         "StandardOutPath": log,
         "StandardErrorPath": log,
-        "EnvironmentVariables": {"PYTHONUNBUFFERED": "1"},
+        "EnvironmentVariables": {"PYTHONUNBUFFERED": "1", "PATH": TOOL_PATH},
     }
 
 
@@ -161,7 +171,9 @@ def status(job: Job) -> str:
 
 def main(argv: list[str] | None = None) -> int:
     """Install, remove or report the game-day jobs."""
-    parser = argparse.ArgumentParser(description="Schedule the daily update and logged predictions")
+    parser = argparse.ArgumentParser(
+        description="Schedule the daily update, logged predictions and backup"
+    )
     action = parser.add_mutually_exclusive_group(required=True)
     action.add_argument("--install", action="store_true", help="install (or reinstall) the jobs")
     action.add_argument("--remove", action="store_true", help="unload and delete the jobs")
