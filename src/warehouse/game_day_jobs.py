@@ -9,7 +9,8 @@ and a backup after it.
   results, the schedule, the injury report and every rebuild), done before the first prediction.
 * ``com.nba.log-predictions`` every half hour at :15 and :45 from 15:15 to 22:45:
   ``python -m src.modeling.predict --refresh-injuries --days 2 --model …`` for the models the
-  betting dashboard reads (:data:`LOGGED_MODELS`). Each run (about two minutes) takes a new
+  betting dashboard reads, plus ``all columns C=0.01`` (:data:`LOGGED_MODELS`). Each run (about
+  two minutes) takes a new
   injury report, predicts the next two dates with games and saves them with their time; a game
   that has tipped off is skipped, and the evening runs cover the next day's early games. Tip-offs
   are on the hour or the half hour, so the last run before one is 13-15 minutes ahead of it (the
@@ -41,14 +42,24 @@ from typing import Any, Final
 from pydantic import BaseModel, ConfigDict
 
 from src.core.config import PROJECT_ROOT
-from src.modeling.backtest import LINEUP_COMPARISON, PREVIOUS_COMPARISON
+from src.modeling.backtest import (
+    ALL_COLUMNS_COMPARISON,
+    LINEUP_COMPARISON,
+    PREVIOUS_COMPARISON,
+)
 from src.modeling.win_model import ADOPTED_MODEL
 
 PYTHON: Final[str] = "/Library/Frameworks/Python.framework/Versions/3.12/bin/python3"
 AGENTS_DIRECTORY: Final[Path] = Path.home() / "Library" / "LaunchAgents"
 LOG_DIRECTORY: Final[Path] = PROJECT_ROOT / "data" / "logs"
-LOGGED_MODELS: Final[tuple[str, ...]] = (ADOPTED_MODEL, LINEUP_COMPARISON, PREVIOUS_COMPARISON)
-"""The models logged every hour: the ones the betting dashboard bets by hour."""
+LOGGED_MODELS: Final[tuple[str, ...]] = (
+    ADOPTED_MODEL,
+    LINEUP_COMPARISON,
+    PREVIOUS_COMPARISON,
+    ALL_COLUMNS_COMPARISON,
+)
+"""The models logged every hour: the ones the betting dashboard bets by hour, and the every-column
+model at ``C=0.01`` (adopted until 2026-12-21), kept as a shadow of the adopted one."""
 PREDICTION_HOURS: Final[tuple[int, ...]] = tuple(range(15, 23))
 PREDICTION_MINUTES: Final[tuple[int, ...]] = (15, 45)
 """Runs at :15 and :45 from 15:15 to 22:45: the 3 PM to 11 PM window."""

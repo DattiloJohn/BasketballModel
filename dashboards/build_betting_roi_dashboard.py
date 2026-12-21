@@ -9,7 +9,7 @@ side whose model chance most exceeds that price's implied chance (the rule of
 
 Predictions, all out of sample (each season predicted by models fitted on earlier seasons):
 
-* **Adopted model** (``all columns C=0.01``, 135 inputs): ``src.modeling.backtest.out_of_sample_predictions``.
+* **Adopted model** (``all columns C=0.001``, 135 inputs): ``src.modeling.backtest.out_of_sample_predictions``.
 * **Availability + lineup-14**, **previous model** (``availability C=0.1``, adopted until
   2026-11-04) and **every column, 10-game lineup** (the lineup inputs over 10 games instead of
   14, at ``C=0.01``), **availability + RAPM** (``availability+rapm C=0.01``) and **every column +

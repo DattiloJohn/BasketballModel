@@ -168,7 +168,7 @@ BATCH_BASES: Final[dict[str, tuple[FeatureSetName, float]]] = {
     "all columns C=0.01": (ALL_COLUMNS_SET, 0.01),
     "availability C=0.1": ("availability", 0.1),
 }
-"""The two models each first-batch idea is tried on: the adopted model and the family baseline,
+"""The two models each first-batch idea is tried on: the model adopted then and the family baseline,
 with their inputs and ``C``. A batch candidate is named ``<base> <idea>`` and judged against its
 base."""
 HALF_LIVES: Final[tuple[float, ...]] = (2.0, 4.0, 8.0)
@@ -227,8 +227,8 @@ def _first_batch() -> tuple[Candidate, ...]:
 
 
 FIRST_BATCH_CANDIDATES: Final[tuple[Candidate, ...]] = _first_batch()
-"""Registered 2026-11-16 before any was scored. Idea 118 (era z-scores) applies only to the
-adopted model: the family baseline has none of the era-drifting level inputs."""
+"""Registered 2026-11-16 before any was scored. Idea 118 (era z-scores) applies only to
+``all columns C=0.01``: the family baseline has none of the era-drifting level inputs."""
 
 CANDIDATES: Final[tuple[Candidate, ...]] = (
     Candidate(name="elo", kind="elo"),
@@ -425,17 +425,24 @@ structure batch's ideas 75 and 93 are not here: the inner elastic net is not a f
 both were registered in :mod:`src.analysis.structure_batch`'s docstring before they were scored.
 Every candidate is registered before it is scored."""
 
-ADOPTED_MODEL: Final[str] = "all columns C=0.01"
+ADOPTED_MODEL: Final[str] = "all columns C=0.001"
 """The adopted model (README §7). ``--confirm``, the backtest and the predictions use it.
 
-2026-11-04, adopted by the owner's decision, overriding the adoption rule: ``all columns C=0.01``
+2026-12-21, adopted by the owner's decision: ``all columns C=0.001`` (the same 135 inputs,
+shrunk ten times harder; Brier 0.20514 on 2012-2018). ``--compare`` against ``all columns C=0.01``,
+the model adopted before it: −0.00256 on 2012-2018 (95% interval −0.00349 to −0.00165, 7/7
+seasons better) and −0.00083 on 2019-2025 (−0.00122 to −0.00041, 6/7): the rule holds on both.
+Against ``availability C=0.1`` it is −0.00025 on 2012-2018 (not significant) and −0.00234 on
+2019-2025 (7/7). Caveats: it is the best of a widened ``C`` grid
+(:data:`EXTRA_INVERSE_REGULARIZATION`), and its 2019-2025 score had been seen on 2026-11-04.
+
+Before it, from 2026-11-04, overriding the adoption rule: ``all columns C=0.01``
 (135 inputs; Brier 0.20770 on 2012-2018). ``--compare`` against ``availability C=0.1``: +0.00231
 on 2012-2018 (95% interval +0.00084 to +0.00373, 2/7 seasons better: the rule is NOT met) and
 −0.00152 on 2019-2025 (−0.00288 to −0.00021, 5/7). Fit once on 2011-2021 and tested on 2022-2025
-it scores 0.20687 against 0.20908. A widened ``C`` grid (:data:`EXTRA_INVERSE_REGULARIZATION`) found
-``all columns C=0.001`` better (0.20514 on 2012-2018; −0.00025 vs ``availability C=0.1`` there,
-not significant; −0.00234 on 2019-2025, 7/7), adopted for a few hours the same day and then
-reverted by the owner. The family experiments build on :data:`FAMILY_BASELINE`. Before it, ``availability C=0.1``:
+it scores 0.20687 against 0.20908. ``all columns C=0.001`` was adopted for a few hours that day
+and then reverted. The family experiments build on :data:`FAMILY_BASELINE`.
+Before it, ``availability C=0.1``:
 
 2026-10-26, player availability: ``--choose`` picked ``availability C=0.1`` on 2012-2018 (Brier
 0.20534 against 0.20864 for the previously adopted ``compact C=0.1`` and 0.20942 for Elo alone).

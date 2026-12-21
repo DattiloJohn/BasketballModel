@@ -94,8 +94,8 @@ PREVIOUS_COMPARISON: Final[str] = win_model.FAMILY_BASELINE
 """The model adopted before the all-columns model (``availability C=0.1``), backtested and logged
 next to the adopted model for comparison."""
 ALL_COLUMNS_COMPARISON: Final[str] = "all columns C=0.01"
-"""The all-columns model's candidate chosen on 2012-2018 (every column in the research plan),
-the adopted model's candidate (``C=0.01``; README §7)."""
+"""The all-columns model adopted from 2026-11-04 to 2026-12-21 (every column in the research plan
+at ``C=0.01``; README §7), kept for comparison."""
 ALL_COLUMNS_LINEUP10_COMPARISON: Final[str] = "all columns lineup10 C=0.01"
 """The all-columns model with the lineup inputs over 10 games instead of 14 (best C as for 14),
 backtested for comparison: no better than the 14-game model (README §7)."""
@@ -103,8 +103,8 @@ RAPM_COMPARISON: Final[str] = "availability+rapm C=0.01"
 """The previous model with the rotation's stint RAPM (family ``rapm``), backtested for comparison:
 meets the rule against it on both season sets, not adopted (README §7, 2026-12-04)."""
 ALL_COLUMNS_RAPM_COMPARISON: Final[str] = "all columns+rapm C=0.01"
-"""The adopted model with the two RAPM columns, backtested for comparison: better on 2012-2018,
-not confirmed on 2019-2025; not adopted (README §7, 2026-12-04)."""
+"""The every-column model at ``C=0.01`` with the two RAPM columns, backtested for comparison: better
+than it on 2012-2018, not confirmed on 2019-2025; not adopted (README §7, 2026-12-04)."""
 
 
 def out_of_sample_predictions(

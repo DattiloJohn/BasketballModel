@@ -9,13 +9,12 @@ truth, thin loaders that bring external data into `bronze` once, and every later
 inside the database. This document is the only documentation; each module is described by its
 row in §2 and its tables in §3.
 
-**Status (2026-11-04):** every layer is built. The adopted model (`all columns C=0.01`, an
-Elo-anchored logistic regression on all 135 planned columns, adopted by the owner's decision
-although it misses the adoption rule on 2012-2018; §7) beats Elo alone in 7/7 selection seasons
-and 7/7 confirmation seasons. Until 2026-11-04 it was `availability C=0.1` (12 inputs), which
-remains `win_model.FAMILY_BASELINE`: the base of the feature-family experiments and the
+**Status (2026-12-21):** every layer is built. The adopted model (`all columns C=0.001`, an
+Elo-anchored logistic regression on all 135 planned columns, adopted by the owner's decision; §7)
+beats Elo alone in 7/7 selection seasons and 7/7 confirmation seasons. From 2026-11-04 it was
+`all columns C=0.01`, and before that `availability C=0.1` (12 inputs), which remains `win_model.FAMILY_BASELINE`: the base of the feature-family experiments and the
 "previous model" on the betting dashboard. Older §7 entries that say "the adopted model" mean
-the model adopted at the time (`availability C=0.1`). The model predicts
+the model adopted at the time. The model predicts
 upcoming games with `python -m src.modeling.predict`, using ESPN's injury report for who is out.
 It does not beat the closing line (§7, the betting backtest).
 
@@ -142,7 +141,8 @@ Run `$PY -m src.modeling.predict --refresh-injuries` at the hours you want logge
 kept. `$PY -m src.warehouse.game_day_jobs --install` schedules it on this Mac (launchd, local
 time) for the 3 PM to 11 PM game window: `caffeinate` from 14:25 (a laptop on power does not
 sleep; a closed lid still sleeps it), the daily update at 14:30, then every half hour (:15 and
-:45) from 15:15 to 22:45 a new injury report and the adopted, lineup-14 and every-column predictions for the next two dates with
+:45) from 15:15 to 22:45 a new injury report and predictions from the four logged models (adopted, lineup-14, availability and
+every column at C=0.01) for the next two dates with
 games (about two minutes a run). Tip-offs fall on :00 and :30, so each hour from 6 to 1 before
 tip-off has a prediction made before it, and the last one is 13-15 minutes before tip-off;
 games that tip off before 3 PM (weekend afternoons) get their last prediction the evening
@@ -178,7 +178,7 @@ downstream fresh.
 | Module | Role |
 |---|---|
 | `warehouse.py` | `connect`, `bootstrap` (schemas, macros `safe_div`, `american_to_prob`, `american_to_decimal`, `possessions`); the silver builds (`silver_games_select`, `silver_team_game_select`, `silver_upcoming_games_select` and their gates); the game spine shared by the gold builders (`game_spine_sql`, `load_game_spine`: played games then upcoming ones); the platinum build (`game_features_select`, `feature_columns` — the allowlist by provenance — and `create_serving_views`); table contracts and the CLI (`--layers`, `--auto`, `--list`, `--check`, `--validate`). `connect` waits out a file lock held by another process (the scheduled jobs and a notebook share the file): `LOCK_RETRY`, 10 tries over about 3 minutes, then `WarehouseLockedError`. |
-| `game_day_jobs.py` | Schedules the game day on this Mac with launchd (`--install`, `--status`, `--remove`): `com.nba.stay-awake` (`caffeinate -i -s` from 14:25 to 23:15), `com.nba.daily-update` at 14:30 and `com.nba.log-predictions` every half hour (:15, :45) from 15:15 to 22:45 (`predict --refresh-injuries --days 2 --model` the three logged models, `LOGGED_MODELS`) and `com.nba.backup` at 23:00 (`data_sync push`); output to `data/logs/<label>.log`. |
+| `game_day_jobs.py` | Schedules the game day on this Mac with launchd (`--install`, `--status`, `--remove`): `com.nba.stay-awake` (`caffeinate -i -s` from 14:25 to 23:15), `com.nba.daily-update` at 14:30 and `com.nba.log-predictions` every half hour (:15, :45) from 15:15 to 22:45 (`predict --refresh-injuries --days 2 --model` the four logged models, `LOGGED_MODELS`) and `com.nba.backup` at 23:00 (`data_sync push`); output to `data/logs/<label>.log`. |
 | `daily_update.py` | The README §1 daily update as one call (`run_daily_update`, CLI `python -m src.warehouse.daily_update [--skip-fetch]`): the game-log, schedule, advanced-log and ESPN injury fetches, then silver, every gold builder in order, platinum, the odds match and close and the prop players and closing prop lines (they read the refreshed schedule and box scores; no credits) and a final check (`check_update_tables`), each step an existing module's `main`; stops at the first failing step and reports a table of step, status and seconds. Each fetch step declares the bronze tables it writes (`fetched_tables`), which must be timed sources in `as_of`. A step that raises (a failed gate, a locked warehouse) is logged with its traceback and reported as `failed`, like a non-zero exit. The final check prints `warehouse --check` but fails only for a stale table built by one of the update's own modules (`warehouse_meta.stale_among_builders`): tables built by hand (`load_game_detail`, `load_injury_reports`, `officials`, `pbp_strength`, `team_rapm_variants`, `player_tracking`) go stale when the update rebuilds their inputs, and so would `team_rapm` and both platinum feature tables through them. `warehouse --check` on its own still reports all of these. `refresh(mode)` is the prediction notebook's choice: `"full"` the whole update, `"none"` nothing, and `"injuries"` the `INJURY_REFRESH_STEPS` (as the half-hourly predictions run; they include `team_rapm`, whose rotation reads the injury report and which the fit cache makes a matter of seconds) when `full_update_ran_on` holds, else the whole update. That needs the latest whole update to have finished today (US Eastern) and every game scheduled yesterday (not `PPD` or `CNCL`) to have its result. The whole update records `started` in `meta.ingest_log` (source `daily_update`) and `finished` only if it fetched and every step succeeded, so a failed, interrupted or `--skip-fetch` run does not count. |
 | `warehouse_meta.py` | `meta` schema: build provenance (`TableBuild`, `record_build`, `materialize_table`), freshness, ingest log, data-quality rules; the fetch stamp (`FETCHED_AT`, `add_fetched_at`, `utc_now`) and `to_utc_column` (a naive local time column to UTC in place). `atomic_build` (decorator on every `build_*`: one transaction per build, rolled back on a failed gate or error; a nested build joins the outer transaction) and `materialize_frame` (`materialize_table` from a DataFrame). |
 | `as_of.py` | When each game-day input was updated. `GAME_DAY_SOURCES` registers every table that can change on a game day with its time column (`fetched_at`, `snapshot_ts`, `predicted_at`, `loaded_at`); `timing_issues` (part of `--validate`) flags a missing or non-`TIMESTAMPTZ` time column, rows without a time that are not legacy (dated before `STAMPED_SINCE`, 2026-10-31), times in the future, predictions made at or after tip-off or before their inputs; `coverage_issues` flags a daily-update fetch that writes an unregistered table; `timing_report` (in `--check`); `latest_input_time`; `prediction_at_lead` (each game's latest prediction made at least N minutes before tip-off). |
@@ -337,7 +337,7 @@ from CDNs).
 | Module | What it does |
 |---|---|
 | `page_builder.py` | Shared plumbing (BaseballModel's): the three file locations, JSON cleaning, the page write with the refresh time in US Eastern, and `--reuse`. |
-| `build_betting_roi_dashboard.py` | Computes the page's data and re-implements its betting rule in Python. Data: every game of the odds seasons with each book's moneyline at 6, 5, 4, 3, 2 and 1 hours before tip-off and at the close (`lead_prices`, by the closing-line rules), the consensus at each hour, the stored close, and the out-of-sample home-win chance of eight models: the adopted model (`all columns C=0.01`), availability + lineup-14, the previous model (`availability C=0.1`), every column with the 10-game lineup (`all columns lineup10 C=0.01`), the model search's winner (refit by season), Elo alone, and the stint RAPM models, availability + RAPM (`availability+rapm C=0.01`) and every column + RAPM (`all columns+rapm C=0.01`, both not adopted, added 2026-12-04). The out-of-sample predictions cover `backtest.ODDS_SEASONS` (2023-24 to 2025-26) only, so in 2026-27 only the three logged models (adopted, lineup-14, previous) place bets; the other five have no 2026-27 chance. At each hour, the adopted, lineup-14 and previous models use the latest prediction logged at least that long before tip-off (`logged_predictions`, `chances_at`) instead of the final one; the bet list counts how many did. The page picks the bets in the browser: for the books you select it takes the best price on each side, bets the side whose model chance most exceeds the price's implied chance (above the minimum edge, not above the maximum, inside the chosen model-chance band and side, for the chosen games and seasons), and settles it; it shows the return by hour with a game-day bootstrap interval, bets, closing-line value, the model's expected and calibrated expected return (`calibration_weights`, fitted on earlier seasons), return by minimum edge, units over time, a table of every model and hour and the bet list. `Filters`, `moneyline_bets`, `no_skill_bets`, `consensus_bets`, `calibrated_returns`, `summarize` and `default_report` are the Python rule. `python -m dashboards.build_betting_roi_dashboard [--reuse] [--report]`. |
+| `build_betting_roi_dashboard.py` | Computes the page's data and re-implements its betting rule in Python. Data: every game of the odds seasons with each book's moneyline at 6, 5, 4, 3, 2 and 1 hours before tip-off and at the close (`lead_prices`, by the closing-line rules), the consensus at each hour, the stored close, and the out-of-sample home-win chance of eight models: the adopted model (`all columns C=0.001`), availability + lineup-14, the previous model (`availability C=0.1`), every column with the 10-game lineup (`all columns lineup10 C=0.01`), the model search's winner (refit by season), Elo alone, and the stint RAPM models, availability + RAPM (`availability+rapm C=0.01`) and every column + RAPM (`all columns+rapm C=0.01`, both not adopted, added 2026-12-04). The out-of-sample predictions cover `backtest.ODDS_SEASONS` (2023-24 to 2025-26) only, so in 2026-27 only logged models can place bets: lineup-14 and previous, and the adopted model once odds from 2026-12-21 on are pulled. The other models have no 2026-27 chance. Logged predictions are read by candidate name, so the adopted model's 2026-27 history starts with its adoption on 2026-12-21. At each hour, the adopted, lineup-14 and previous models use the latest prediction logged at least that long before tip-off (`logged_predictions`, `chances_at`) instead of the final one; the bet list counts how many did. The page picks the bets in the browser: for the books you select it takes the best price on each side, bets the side whose model chance most exceeds the price's implied chance (above the minimum edge, not above the maximum, inside the chosen model-chance band and side, for the chosen games and seasons), and settles it; it shows the return by hour with a game-day bootstrap interval, bets, closing-line value, the model's expected and calibrated expected return (`calibration_weights`, fitted on earlier seasons), return by minimum edge, units over time, a table of every model and hour and the bet list. `Filters`, `moneyline_bets`, `no_skill_bets`, `consensus_bets`, `calibrated_returns`, `summarize` and `default_report` are the Python rule. `python -m dashboards.build_betting_roi_dashboard [--reuse] [--report]`. |
 
 Checked against the page: 150 random settings (model, hour, minimum and maximum edge, band, side,
 games, books, seasons) give the same bet count, wins and profit (to 2e-12), closing-line value,
@@ -348,7 +348,7 @@ returns at the page's defaults (every book and season, edge above 0).
 ### Notebooks (`src/notebooks/`)
 
 Thin, like BaseballModel's: all logic lives in `src/`. `NBAModel.ipynb` runs in four parts.
-**Part A — data and features** (sections 1-3): the adopted model's 12 inputs (`feature_table`),
+**Part A — data and features** (sections 1-3): the adopted model's 135 inputs (`feature_table`),
 every column in the research plan (135 columns in 18 groups, with meaning, source and statistics)
 and home-court advantage by season. **Part B — models and AUC curves** (sections 4-10): the
 candidates on the selection seasons (table and chart), the feature families and the model on
@@ -374,7 +374,7 @@ lines, and recording the run. Parameters: `MARKET`, `RUN_CANDIDATE_SEARCH`, `USE
 `RECORD_RUN` (off).
 
 `TodaysPredictions.ipynb` is the game-day notebook: it refreshes the data, predicts the next
-day with games with the adopted model (`MODEL`, `all columns C=0.01`, 135 inputs; the previous model and Elo
+day with games with the adopted model (`MODEL`, `all columns C=0.001`, 135 inputs; the previous model and Elo
 beside it, and a warning for teams under 5 games played), lists per team the American odds
 needed to bet it at an edge of 0 to 0.10 (`reporting.team_odds_table`), lists every input by
 group with its meaning and source, shows each game's inputs and what each added to its log-odds,
@@ -659,8 +659,17 @@ against the old builders' output on the full warehouse: identical.
 - **Elo settings** (`team_strength --tune`, Brier on 2011-2018): home advantage 80 beat 100
   (0.20922 vs 0.21023) and 60 (0.20941); the K surface is flat (15: 0.20921, 20: 0.20922,
   25: 0.20972), so FiveThirtyEight's 20 was kept; reversion 1/4 beat 0.4.
-- **Adopted 2026-11-04: `all columns C=0.01`** (135 inputs), by the owner's decision, overriding the
-  adoption rule. Against `availability C=0.1`: +0.00231 on 2012-2018 (95% interval +0.00084 to
+- **Adopted 2026-12-21: `all columns C=0.001`** (the same 135 inputs, shrunk ten times harder), by
+  the owner's decision. Against `all columns C=0.01`: −0.00256 on 2012-2018 (95% interval −0.00349
+  to −0.00165, 7/7 seasons) and −0.00083 on 2019-2025 (−0.00122 to −0.00041, 6/7): the adoption rule
+  holds on both. Against Elo alone: −0.00428 and −0.01056 (7/7 and 7/7; 2019-2025 Brier 0.20966 vs
+  0.22022, accuracy 66.8% vs 64.5%). Against `availability C=0.1`: −0.00025 on 2012-2018 (not
+  significant) and −0.00234 on 2019-2025 (7/7). Caveats: it is the best of a widened `C` grid, so
+  2012-2018 flatters it, and its 2019-2025 score had been seen on 2026-11-04. It ties the margin
+  model (`all columns C=0.01 margin ridge alpha=1000`: margin model minus `C=0.001`: +0.00023 / −0.00004).
+  `all columns C=0.01` is still logged by the game-day job as a shadow of it.
+- **Previously adopted: `all columns C=0.01`** (2026-11-04 to 2026-12-21), by the owner's decision,
+  overriding the adoption rule. Against `availability C=0.1`: +0.00231 on 2012-2018 (95% interval +0.00084 to
   +0.00373, 2/7 seasons; rule NOT met) and −0.00152 on 2019-2025 (5/7). Fit once on 2011-2021 and
   tested on 2022-2025: 0.20687 against 0.20908. A widened `C` grid
   (0.0001 to 1.0, `EXTRA_INVERSE_REGULARIZATION`) found `all columns C=0.001` better (Brier 0.20514
@@ -1317,7 +1326,7 @@ $PY -m src.warehouse.game_day_jobs --status              # loaded? last exit cod
 $PY -m src.modeling.win_model --choose                   # candidates on 2012-2018
 $PY -m src.modeling.win_model --confirm                  # adopted model vs Elo, 2019-2025
 $PY -m src.modeling.win_model --record                   # save the walk-forward run
-$PY -m src.modeling.win_model --compare "availability C=0.1"   # a candidate vs the adopted model (all columns C=0.01)
+$PY -m src.modeling.win_model --compare "availability C=0.1"   # a candidate vs the adopted model (all columns C=0.001)
 $PY -m src.modeling.model_runs --history
 $PY -m src.features.team_strength --tune                 # Elo sweep, 2011-2018
 $PY -m jupyter nbconvert --to notebook --execute --inplace src/notebooks/NBAModel.ipynb

@@ -3,10 +3,11 @@
 Predicts **NBA home-team win probability** before tip-off (2011-12 onward, about 20,500 games),
 on BaseballModel's structure. Models are judged by **Brier score** under season-by-season
 walk-forward validation: chosen on 2012-2018, confirmed on 2019-2025. The adopted model
-(`win_model.ADOPTED_MODEL` = `all columns C=0.01`, an Elo-anchored logistic regression on all
-135 planned columns, adopted 2026-11-04 by the owner's decision although it misses the adoption
-rule on 2012-2018; the earlier `availability C=0.1` is `win_model.FAMILY_BASELINE`, the base of the
-feature-family experiments) beats Elo alone in 7/7 seasons of each; `python -m src.modeling.predict` predicts
+(`win_model.ADOPTED_MODEL` = `all columns C=0.001`, an Elo-anchored logistic regression on all
+135 planned columns, adopted 2026-12-21 by the owner's decision; it meets the adoption rule against
+`all columns C=0.01`, adopted before it, but not against `availability C=0.1` on 2012-2018;
+`availability C=0.1` is `win_model.FAMILY_BASELINE`, the base of the feature-family experiments) beats Elo alone in 7/7 seasons of each;
+`python -m src.modeling.predict` predicts
 the upcoming games, with ESPN's injury report standing in for who appears (run
 `src.espn.fetch_injuries` and `src.espn.injury_report` before predicting).
 
@@ -63,12 +64,13 @@ on a module: §1 data flow and build order, §2 modules, §3 warehouse inventory
   TS%, eFG%, USG%, WS/48, net rating, AST/TO, PIE and four factors) was added later; not adopted.
   `gold.team_lineup10_metrics` is the same family over 10 games (variant family `lineup10`, kept
   out of `FAMILY_COLUMNS`): `all columns lineup10` is no better than `all columns` (2026-11-01).
-  The model on every column (135 inputs, `all columns` candidates) was not adopted either;
+  The model on every column (135 inputs, `all columns` candidates) was adopted later by the owner's
+  decision (C=0.01 on 2026-11-04, C=0.001 on 2026-12-21);
   `src.modeling.input_groups` measures which input groups help. New gold tables must pass
   `python -m src.analysis.truncation_check` (add the builder to its `BUILDERS`).
 - `src/odds/`: the Odds API moneyline pull (spends credits; run by hand with `ODDS_API_KEY`),
   then load → match → close into `platinum.game_odds` (2023-24 to 2025-26). The closing line is a
-  benchmark only: it beats the model (Brier 0.1993 vs 0.2045). The NBA Cup finals (2023-24 on)
+  benchmark only: it beats the model (Brier 0.1993 vs 0.2015). The NBA Cup finals (2023-24 on)
   are in `silver.games` with no close. `python -m src.modeling.backtest`
   bets the model against it; choosing on season N−1 and betting N placed no bets on 2024-25 and
   lost on 2025-26.
