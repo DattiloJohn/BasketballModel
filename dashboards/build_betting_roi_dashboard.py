@@ -10,19 +10,20 @@ side whose model chance most exceeds that price's implied chance (the rule of
 Predictions, all out of sample (each season predicted by models fitted on earlier seasons):
 
 * **Adopted model** (``all columns C=0.001``, 135 inputs): ``src.modeling.backtest.out_of_sample_predictions``.
-* **Availability + lineup-14**, **previous model** (``availability C=0.1``, adopted until
+* **Previous model** (``all columns C=0.01``, adopted 2026-11-04 to 2026-12-21),
+  **availability + lineup-14**, **earlier model** (``availability C=0.1``, adopted until
   2026-11-04) and **every column, 10-game lineup** (the lineup inputs over 10 games instead of
   14, at ``C=0.01``), **availability + RAPM** (``availability+rapm C=0.01``) and **every column +
   RAPM** (``all columns+rapm C=0.01``, the rotation's stint RAPM added): the comparison candidates
-  of ``src.modeling.backtest`` (not adopted).
+  of ``src.modeling.backtest``.
 * **Search winner**: the saved model search's winner refit season by season
   (``src.modeling.backtest.search_winner_predictions``); run ``python -m src.modeling.model_search``
   first.
 * **Elo alone**: ``gold.team_strength`` before each game.
 
 **Logged predictions.** ``python -m src.modeling.predict`` logs each prediction with its time
-(``meta.game_predictions``). At each hour, a game of the adopted, lineup-14 or previous model
-uses the latest prediction logged at least that long before tip-off
+(``meta.game_predictions``). At each hour, a game of the adopted, previous, lineup-14 or earlier
+model uses the latest prediction logged at least that long before tip-off
 (:func:`src.warehouse.as_of.prediction_at_lead`) instead of the final one, so the hour sees only
 what was known then. The log starts in 2026-27, so the odds seasons before it use the final
 prediction, whose availability inputs know who played; the page counts the bets of each kind.
@@ -108,18 +109,20 @@ BAND_LOW: Final[dict[str, float]] = {"all": 0.0, "wide": 0.35, "mid": 0.4}
 MODEL_NAMES: Final[dict[str, str]] = {
     "adopted": "Adopted model",
     "lineup14": "Availability + lineup-14",
-    "previous": "Previous model (availability)",
+    "previous": "Earlier model (availability)",
     "all_columns10": "Every column, 10-game lineup (135)",
     "winner": "Search winner",
     "elo": "Elo alone",
     "rapm": "Availability + RAPM",
     "all_columns_rapm": "Every column + RAPM (137)",
+    "all_columns": "Previous model (every column, C=0.01)",
 }
 
 LOGGED_MODELS: Final[dict[str, str]] = {
     "adopted": win_model.ADOPTED_MODEL,
     "lineup14": backtest.LINEUP_COMPARISON,
     "previous": backtest.PREVIOUS_COMPARISON,
+    "all_columns": backtest.ALL_COLUMNS_COMPARISON,
 }
 """Page model key -> the candidate name its logged predictions are saved under."""
 
@@ -191,6 +194,9 @@ def model_predictions(
             connection, candidate=backtest.ALL_COLUMNS_RAPM_COMPARISON
         ),
         "winner": backtest.search_winner_predictions(connection, search),
+        "all_columns": backtest.out_of_sample_predictions(
+            connection, candidate=backtest.ALL_COLUMNS_COMPARISON
+        ),
     }
     for key, predictions in others.items():
         merged = merged.merge(

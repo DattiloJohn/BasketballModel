@@ -9,8 +9,7 @@ and a backup after it.
   results, the schedule, the injury report and every rebuild), done before the first prediction.
 * ``com.nba.log-predictions`` every half hour at :15 and :45 from 15:15 to 22:45:
   ``python -m src.modeling.predict --refresh-injuries --days 2 --model …`` for the models the
-  betting dashboard reads, plus ``all columns C=0.01`` (:data:`LOGGED_MODELS`). Each run (about
-  two minutes) takes a new
+  betting dashboard reads (:data:`LOGGED_MODELS`). Each run (about two minutes) takes a new
   injury report, predicts the next two dates with games and saves them with their time; a game
   that has tipped off is skipped, and the evening runs cover the next day's early games. Tip-offs
   are on the hour or the half hour, so the last run before one is 13-15 minutes ahead of it (the
