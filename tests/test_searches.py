@@ -6,7 +6,7 @@ from types import SimpleNamespace
 
 import pandas as pd
 import pytest
-from sports_core.run_models import list_tried
+from sports_core.agreed_models import require_agreed_models
 
 from src.modeling import model_search, prop_model, prop_search, searches
 from src.modeling.model_runs import input_hash
@@ -95,13 +95,4 @@ def test_a_prop_search_uses_its_market_and_list_and_is_saved(
 
 
 def test_the_models_settings_and_seed_are_the_agreed_ones() -> None:
-    # Changed on purpose, or a library now names its settings differently? Copy the new values.
-    tried = {name: list_tried(job.models())[:16] for name, job in searches.SEARCHES.items()}
-    assert tried == {
-        "win": "7d43b8b764ef81df",
-        "points": "0f1cd4dad3ac0beb",
-        "rebounds": "0f1cd4dad3ac0beb",
-        "assists": "0f1cd4dad3ac0beb",
-        "pra": "0f1cd4dad3ac0beb",
-    }
-    assert model_search.SEARCH_SETTINGS.seed == 2026
+    require_agreed_models(searches)

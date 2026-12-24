@@ -20,6 +20,7 @@ from typing import Any, Final, NamedTuple
 
 import pandas as pd
 from sports_core.model_lists import ModelSpec
+from sports_core.model_search import CV_SPLITS
 from sports_core.run_models import SearchJob
 
 from src.features.player_feature_sets import build_player_feature_set
@@ -145,3 +146,8 @@ SEARCHES: Final[dict[str, SearchJob[Any, Any]]] = {
     **{market: PropSearch(market) for market in prop_model.MARKETS},
 }
 """Every search ``sports_core.run_models`` can run here, by name."""
+CHOICES: Final[dict[str, object]] = {
+    "seed": model_search.SEARCH_SETTINGS.seed,
+    "time-ordered folds": CV_SPLITS,
+}
+"""Settings all of them share. A test checks these and every model against ``agreed_models.json``."""
