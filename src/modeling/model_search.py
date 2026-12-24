@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import argparse
 import pickle
+import struct
 import sys
 import warnings
 from collections.abc import Mapping
@@ -206,7 +207,7 @@ def load_search(
         saved = joblib.load(path)
     except (
         AttributeError, EOFError, ImportError, IndexError, KeyError, TypeError, ValueError,
-        pickle.UnpicklingError,
+        pickle.UnpicklingError, struct.error,
     ) as error:  # fmt: skip
         raise ModelLoadError(f"{path.name} cannot be read ({error})") from error
     if not isinstance(saved, SavedSearch) or saved.input_hash != input_hash(features, labels):

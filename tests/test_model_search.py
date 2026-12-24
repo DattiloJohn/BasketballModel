@@ -180,9 +180,12 @@ class TestSavedSearch(unittest.TestCase):
             self.assertEqual(loaded.best_model_name, result.best_model_name)
             with self.assertRaises(ms.ModelLoadError):
                 ms.load_search(features.iloc[:-1], labels.iloc[:-1], Path(directory))
-            ms.search_path(features, labels, Path(directory)).write_bytes(b"not a pickle")
-            with self.assertRaises(ms.ModelLoadError):
-                ms.load_search(features, labels, Path(directory))
+            path = ms.search_path(features, labels, Path(directory))
+            whole = path.read_bytes()
+            for damaged in (b"not a pickle", b"", whole[:10], whole[: len(whole) // 2], whole[:-5]):
+                path.write_bytes(damaged)
+                with self.assertRaises(ms.ModelLoadError):
+                    ms.load_search(features, labels, Path(directory))
 
 
 if __name__ == "__main__":

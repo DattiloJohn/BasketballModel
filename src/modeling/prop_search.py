@@ -50,7 +50,7 @@ from typing import Any, Final, NamedTuple
 import numpy as np
 import pandas as pd
 from numpy.typing import ArrayLike, NDArray
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, ValidationError
 from sklearn.base import clone
 from sklearn.exceptions import ConvergenceWarning
 from sklearn.pipeline import Pipeline
@@ -220,7 +220,8 @@ def load_prop_search(
     """The search saved for ``market`` on ``feature_set``.
 
     Raises:
-        ModelLoadError: If none was saved, or it searched other inputs than ``columns``.
+        ModelLoadError: If none was saved, its file is damaged, or it searched other inputs than
+            ``columns``.
     """
     path = search_path(market, feature_set, directory)
     if not path.exists():
@@ -228,7 +229,11 @@ def load_prop_search(
             f"no saved prop search for {market} on {feature_set} ({path.name}); run "
             f"python -m src.modeling.prop_search --market {market}"
         )
-    result = PropSearchResult.model_validate_json(path.read_text())
+    content = path.read_bytes()
+    try:
+        result = PropSearchResult.model_validate_json(content)
+    except ValidationError as error:
+        raise ModelLoadError(f"{path.name} is damaged; run the search again") from error
     if result.columns != list(columns):
         raise ModelLoadError(f"{path.name} searched other inputs; run the search again")
     return result

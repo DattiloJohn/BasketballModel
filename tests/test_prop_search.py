@@ -162,6 +162,16 @@ class TestSaved:
         with pytest.raises(ModelLoadError, match="no saved prop search"):
             prop_search.load_prop_search("rebounds", "prop_all", COLUMNS, tmp_path)
 
+    def test_a_damaged_file_refuses(
+        self, result: prop_search.PropSearchResult, tmp_path: Path
+    ) -> None:
+        path = prop_search.save_prop_search(result, tmp_path)
+        whole = path.read_bytes()
+        for damaged in (b"", b"garbage", b"\xff\xfe", whole[: len(whole) // 2], whole[:-5]):
+            path.write_bytes(damaged)
+            with pytest.raises(ModelLoadError, match="damaged"):
+                prop_search.load_prop_search("points", "prop_all", COLUMNS, tmp_path)
+
     def test_fingerprint_follows_the_winners_settings(
         self, result: prop_search.PropSearchResult
     ) -> None:
