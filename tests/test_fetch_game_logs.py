@@ -155,7 +155,7 @@ class TestRetries(unittest.TestCase):
                 raise requests.ReadTimeout("slow")
             return TEAM_PAYLOAD
 
-        with mock.patch("src.core.http_client.time.sleep"):
+        with mock.patch("time.sleep"):
             frame = fgl.fetch_game_log(REGULAR_TEAM, flaky)
         self.assertEqual(len(calls), 2)
         self.assertEqual(len(frame), 2)

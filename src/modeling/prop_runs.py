@@ -19,7 +19,7 @@ from typing import Final
 import duckdb
 import pandas as pd
 
-from src.modeling.model_runs import code_state, environment, insert_frame, to_json
+from src.modeling.model_runs import code_state, insert_frame, run_environment, to_json
 from src.modeling.prop_model import MODEL_VERSION, PropMarket, candidate, score_predictions
 from src.warehouse.warehouse_meta import utc_now
 
@@ -78,7 +78,7 @@ def record_prop_run(
                 "code_dirty": state.dirty,
                 "model_version": MODEL_VERSION,
                 "config": to_json(dict(config or {})),
-                "environment": json.dumps(environment()),
+                "environment": json.dumps(run_environment()),
             }
         ]
     )

@@ -20,27 +20,50 @@ CLI
 from __future__ import annotations
 
 import argparse
-import hashlib
-import json
-import platform
-import subprocess
 import sys
 import uuid
 from collections.abc import Mapping, Sequence
 from datetime import datetime
-from importlib import metadata
 from pathlib import Path
-from typing import Final, NamedTuple
+from typing import Final
 
 import duckdb
 import numpy as np
 import pandas as pd
 from pydantic import BaseModel, ConfigDict
+from sports_core import run_records
+from sports_core.database import create_meta_tables, insert_frame
+from sports_core.run_records import CodeState, input_hash, to_json
 
 from src.core.config import PROJECT_ROOT
 from src.modeling.run_models import SEED, score
 from src.warehouse.warehouse import connect
 from src.warehouse.warehouse_meta import read_build_state
+
+__all__ = [
+    "DATA_TABLES",
+    "ENVIRONMENT_PACKAGES",
+    "RUNS_TABLE",
+    "RUN_PREDICTIONS_TABLE",
+    "RUN_SEASONS_TABLE",
+    "SHARED_PACKAGE",
+    "CodeState",
+    "ModelRun",
+    "code_state",
+    "create_meta_tables",
+    "data_versions",
+    "ensure_run_tables",
+    "environment",
+    "input_hash",
+    "insert_frame",
+    "load_runs",
+    "main",
+    "prediction_rows",
+    "record_run",
+    "run_environment",
+    "season_rows",
+    "to_json",
+]
 
 RUNS_TABLE: Final[str] = "meta.model_runs"
 RUN_SEASONS_TABLE: Final[str] = "meta.model_run_seasons"
@@ -60,6 +83,8 @@ ENVIRONMENT_PACKAGES: Final[tuple[str, ...]] = (
     "catboost",
     "duckdb",
 )
+SHARED_PACKAGE: Final[str] = "sports-core"
+"""The package of code shared with the BaseballModel and NFL projects (README §2)."""
 
 _TABLE_DDL: Final[tuple[str, ...]] = (
     f"""CREATE TABLE IF NOT EXISTS {RUNS_TABLE} (
@@ -101,56 +126,23 @@ class ModelRun(BaseModel):
     accuracy: float
 
 
-class CodeState(NamedTuple):
-    """The git state of the checkout a run came from."""
-
-    version: str
-    dirty: bool
-
-
-def _git(root: Path, *args: str) -> bytes:
-    return subprocess.run(["git", *args], cwd=root, capture_output=True, check=True).stdout
-
-
 def code_state(root: Path = PROJECT_ROOT) -> CodeState:
-    """The commit of ``root``, and whether it has uncommitted changes.
-
-    A dirty tree is versioned as ``<commit>+<digest>`` (the digest covers the diff against HEAD
-    and the untracked files), so two dirty runs with different edits never share a version.
-    Without git the version is ``unknown`` and the run counts as dirty.
-    """
-    try:
-        commit = _git(root, "rev-parse", "--short", "HEAD").decode().strip()
-        if not _git(root, "status", "--porcelain").strip():
-            return CodeState(commit, dirty=False)
-        digest = hashlib.sha256(_git(root, "diff", "HEAD", "--binary"))
-        untracked = _git(root, "ls-files", "--others", "--exclude-standard").decode().splitlines()
-        for name in untracked:
-            digest.update(name.encode())
-            if (root / name).is_file():
-                digest.update((root / name).read_bytes())
-    except (OSError, subprocess.CalledProcessError):
-        return CodeState("unknown", dirty=True)
-    return CodeState(f"{commit}+{digest.hexdigest()[:12]}", dirty=True)
-
-
-def input_hash(features: pd.DataFrame, labels: pd.Series[int]) -> str:
-    """SHA-256 of the training matrix: column names, then each row's features and label."""
-    table = features.reset_index(drop=True).assign(__label__=np.asarray(labels))
-    digest = hashlib.sha256(",".join(table.columns).encode())
-    digest.update(pd.util.hash_pandas_object(table, index=False).to_numpy().tobytes())
-    return digest.hexdigest()
+    """The version of this project's code, and whether it has uncommitted changes."""
+    return run_records.code_state(root)
 
 
 def environment() -> dict[str, str]:
     """Python and the numerical packages a run depends on, by version."""
-    versions = {"python": platform.python_version()}
-    for package in ENVIRONMENT_PACKAGES:
-        try:
-            versions[package] = metadata.version(package)
-        except metadata.PackageNotFoundError:
-            versions[package] = "missing"
-    return versions
+    return run_records.environment(ENVIRONMENT_PACKAGES)
+
+
+def run_environment() -> dict[str, str]:
+    """:func:`environment` plus the version of the shared code, for the record of a run.
+
+    Saved searches are checked against :func:`environment` alone, so an update of the shared code
+    does not stop them from loading.
+    """
+    return {**environment(), **run_records.environment([SHARED_PACKAGE])}
 
 
 def data_versions(
@@ -171,11 +163,6 @@ def data_versions(
             }
         )
     return versions
-
-
-def to_json(value: object) -> str:
-    """Canonical JSON text (sorted keys), for the JSON columns of the ``meta`` tables."""
-    return json.dumps(value, sort_keys=True, default=str)
 
 
 def prediction_rows(run_id: str, games: pd.DataFrame) -> pd.DataFrame:
@@ -212,15 +199,6 @@ def season_rows(run_id: str, games: pd.DataFrame) -> pd.DataFrame:
         for group in [games[games["season"] == season]]
     ]
     return pd.DataFrame(rows)
-
-
-def insert_frame(connection: duckdb.DuckDBPyConnection, table: str, rows: pd.DataFrame) -> None:
-    """Append ``rows`` to ``table``, matching columns by name."""
-    connection.register("_run_rows", rows)
-    try:
-        connection.execute(f"INSERT INTO {table} BY NAME SELECT * FROM _run_rows")
-    finally:
-        connection.unregister("_run_rows")
 
 
 def ensure_run_tables(connection: duckdb.DuckDBPyConnection) -> None:
@@ -265,7 +243,7 @@ def record_run(
         data_versions=to_json(data_versions(connection)),
         seed=SEED,
         config=to_json(config),
-        environment=to_json(environment()),
+        environment=to_json(run_environment()),
         games=pooled.games,
         brier=pooled.brier,
         log_loss=pooled.log_loss,

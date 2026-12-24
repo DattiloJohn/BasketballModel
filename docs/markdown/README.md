@@ -167,8 +167,8 @@ downstream fresh.
 |---|---|
 | `config.py` | Paths (from the repo root) and runtime limits from `NBA_N_JOBS`, `NBA_DUCKDB_THREADS`, `NBA_WAREHOUSE`; `get_logger`. |
 | `sql_helpers.py` | `SqlText`, `QualifiedTableName`, quoting, `table_exists`, `fetch_count`, `count_rows`. |
-| `duckdb_queries.py` | `query_row`, `qualified_table_exists`. |
-| `http_client.py` | `RetryPolicy` and `with_retries`, used by every downloader. |
+| `duckdb_queries.py` | `query_row`, `qualified_table_exists`, from the shared package `sports_core` (`~/sports-core`, used by BaseballModel, NBA and NFL since 2026-12-23). After a change there: `/Library/Frameworks/Python.framework/Versions/3.12/bin/python3 -m pip install --no-deps ~/sports-core`, and the same with `.venv/bin/python`. `config.py`, `modeling/calibration_metrics.py` and `modeling/model_runs.py` use it too. |
+| `http_client.py` | `RetryPolicy` and `with_retries` from `sports_core`, used by every downloader. |
 | `arenas.py` | Hand-built arena table: each team's arena by season (Golden State 2019, the Clippers 2024, Detroit 2017, the Nets 2012), coordinates, time zone, altitude; the neutral venues; conferences and divisions; `miles_between`. |
 | `frames.py` | `records`: DataFrame rows as typed dicts for the builders that walk games one by one. |
 | `data_sync.py` | Backs up to and restores from the R2 bucket with `rclone` and `zstd` (both installed outside pip): the warehouse as dated compressed snapshots (3 kept), `data/raw/` and, with `--include-models`, `data/models/` as files. `NBA_DATA_REMOTE` (default `R2:nba-data`). Never syncs or removes backed-up raw or model files; only snapshots past the newest 3 are pruned. |
