@@ -13,10 +13,13 @@ from sklearn.ensemble import HistGradientBoostingRegressor
 from sklearn.linear_model import Ridge
 from sklearn.pipeline import Pipeline
 from sklearn.preprocessing import StandardScaler
+from sports_core.model_lists import ModelSpec
+from sports_core.model_search import CV_SPLITS, ENSEMBLE_NAME, RECALIBRATION_METHODS
 from xgboost import XGBRegressor
 
+from src.modeling import prop_distributions as dist
 from src.modeling import prop_model, prop_search
-from src.modeling.model_search import ModelLoadError, ModelSpec
+from src.modeling.model_search import ModelLoadError
 
 COLUMNS = ["exp_min", "pts_g10", "noise"]
 
@@ -129,28 +132,18 @@ class TestSearch:
     def test_blend_reference_and_families_are_scored(
         self, result: prop_search.PropSearchResult
     ) -> None:
-        assert prop_search.ENSEMBLE_NAME in result.models
+        assert ENSEMBLE_NAME in result.models
         assert prop_search.REFERENCE_NAME in result.models
         assert set(result.families) == {"Ridge", "XGBoost", "LightGBM"}
         for family in result.families.values():
-            assert family.recalibration in prop_search.RECALIBRATION_METHODS
-        assert result.families["Ridge"].fits == 2 * prop_search.CV_SPLITS
+            assert family.recalibration in RECALIBRATION_METHODS
+        assert result.families["Ridge"].fits == 2 * CV_SPLITS
 
     def test_holdout_scores_are_finite(self, result: prop_search.PropSearchResult) -> None:
         for score in result.models.values():
             assert np.isfinite(score.test_scope_crps) and score.test_scope_crps > 0
             assert 0.0 <= score.shrinkage_weight <= 1.0
             assert score.alpha > 0
-
-    def test_recalibration_line(self) -> None:
-        class Half:
-            def predict(self, features: pd.DataFrame) -> prop_search.FloatArray:
-                return np.asarray(features["exp_min"], dtype=float) / 2
-
-        x = pd.DataFrame({"exp_min": np.arange(1.0, 21.0)})
-        line = prop_search.recalibrate(Half(), x, pd.Series(np.arange(1, 21)))
-        assert line.slope == pytest.approx(2.0)
-        assert line.intercept == pytest.approx(0.0, abs=1e-9)
 
 
 class TestSaved:
@@ -183,7 +176,7 @@ class TestSaved:
 
 
 class TestRefit:
-    @pytest.mark.parametrize("winner", ["Ridge", prop_search.ENSEMBLE_NAME])
+    @pytest.mark.parametrize("winner", ["Ridge", ENSEMBLE_NAME])
     def test_refit_predicts_every_row(
         self, result: prop_search.PropSearchResult, winner: str
     ) -> None:
@@ -199,7 +192,7 @@ class TestRefit:
         assert predictor.importance().index.tolist() == COLUMNS
 
     def test_blend_members_are_the_boosters(self, result: prop_search.PropSearchResult) -> None:
-        chosen = result.model_copy(update={"best_model_name": prop_search.ENSEMBLE_NAME})
+        chosen = result.model_copy(update={"best_model_name": ENSEMBLE_NAME})
         assert prop_search.winner_families(chosen) == ("XGBoost", "LightGBM")
 
 
@@ -225,3 +218,7 @@ class TestCandidates:
         assert hashlib.sha1(text.encode()).hexdigest()[:12] in path.name
         searched = prop_model.cache_path(market, chosen, (2019, 2025), "f", (), "abc")
         assert searched != path
+
+
+def test_no_model_can_predict_below_the_lowest_mean() -> None:
+    assert {kind.minimum for kind in prop_search.MEAN_TYPES} == {dist.MIN_MEAN}

@@ -17,6 +17,8 @@ from numpy.typing import NDArray
 from sklearn.linear_model import LogisticRegression
 from sklearn.pipeline import Pipeline
 from sklearn.preprocessing import StandardScaler
+from sports_core.model_lists import ModelSpec
+from sports_core.model_search import CALIBRATION_METHODS, ENSEMBLE_MEMBERS, ENSEMBLE_NAME
 from xgboost import XGBClassifier
 
 from src.modeling import model_search as ms
@@ -34,19 +36,19 @@ def _synthetic(rows: int = 600, seed: int = 0) -> tuple[pd.DataFrame, pd.Series[
     return features, pd.Series(home_win)
 
 
-def _small_registry() -> dict[str, ms.ModelSpec]:
+def _small_registry() -> dict[str, ModelSpec]:
     return {
-        "Logistic": ms.ModelSpec(
+        "Logistic": ModelSpec(
             estimator=LogisticRegression(max_iter=500),
             parameter_space={"C": [0.1, 1.0]},
             search_iterations=None,
         ),
-        "XGBoost": ms.ModelSpec(
+        "XGBoost": ModelSpec(
             estimator=XGBClassifier(n_estimators=20, max_depth=1, n_jobs=1, verbosity=0),
             parameter_space={"learning_rate": [0.05, 0.1]},
             search_iterations=None,
         ),
-        "LightGBM": ms.ModelSpec(
+        "LightGBM": ModelSpec(
             estimator=LGBMClassifier(n_estimators=20, num_leaves=3, verbose=-1, n_jobs=1),
             parameter_space={"learning_rate": [0.05, 0.1]},
             search_iterations=None,
@@ -75,14 +77,6 @@ class TestSplits(unittest.TestCase):
         self.assertEqual(split.x_test["x"].tolist(), [100.0, 3.0])  # gap filled from training
         self.assertEqual(split.y_test.tolist(), [1, 1])
 
-    def test_selection_slices_are_in_order_and_non_empty(self) -> None:
-        features, labels = _synthetic(100)
-        splits = ms.split_for_selection(features, labels)
-        self.assertEqual((len(splits.x_fit), len(splits.x_cal), len(splits.x_sel)), (60, 20, 20))
-        self.assertEqual(splits.x_sel.index[0], 80)
-        with self.assertRaises(ValueError):
-            ms.split_for_selection(features.iloc[:2], labels.iloc[:2])
-
 
 class TestComposites(unittest.TestCase):
     def test_shrinkage_weight_one_is_the_identity(self) -> None:
@@ -92,13 +86,6 @@ class TestComposites(unittest.TestCase):
         np.testing.assert_allclose(shrunk.predict_proba(features), model.predict_proba(features))
         halfway = ms.ShrinkageWrapper(model, 0.0, 0.6).fit(features, labels)
         np.testing.assert_allclose(halfway.predict_proba(features)[:, 1], 0.6)
-
-    def test_ensemble_weights_are_convex(self) -> None:
-        labels = pd.Series([0, 1, 1, 0, 1] * 20)
-        good = labels.to_numpy(dtype=float) * 0.6 + 0.2
-        weights = ms.optimize_ensemble_weights([good, np.full(len(labels), 0.5)], labels)
-        self.assertAlmostEqual(float(weights.sum()), 1.0, places=6)
-        self.assertGreater(weights[0], weights[1])
 
     def test_elo_probability_is_the_logistic_of_elo_logit(self) -> None:
         frame = pd.DataFrame({"elo_logit": [0.0, np.log(3.0)]})
@@ -113,9 +100,7 @@ class TestRunAllModels(unittest.TestCase):
             features.iloc[:600], features.iloc[600:], labels.iloc[:600], labels.iloc[600:],
             registry=_small_registry(), show_progress=False,
         )  # fmt: skip
-        self.assertEqual(
-            set(result.test_brier), {"Logistic", "XGBoost", "LightGBM", ms.ENSEMBLE_NAME}
-        )
+        self.assertEqual(set(result.test_brier), {"Logistic", "XGBoost", "LightGBM", ENSEMBLE_NAME})
         best = min(result.shrinkage, key=lambda name: result.shrinkage[name].selection_brier)
         self.assertEqual(result.best_model_name, best)
         self.assertTrue(all(0 < brier < 0.3 for brier in result.test_brier.values()))
@@ -132,7 +117,7 @@ class TestRunAllModels(unittest.TestCase):
 
 
 class TestWinnerBuilder(unittest.TestCase):
-    def _search(self, registry: dict[str, ms.ModelSpec]) -> ms.ModelSearchResult:
+    def _search(self, registry: dict[str, ModelSpec]) -> ms.ModelSearchResult:
         features, labels = _synthetic(800)
         features = features.fillna(0.0)
         return ms.run_all_models(
@@ -152,15 +137,15 @@ class TestWinnerBuilder(unittest.TestCase):
     def test_an_ensemble_winner_refits_its_three_tuned_boosters(self) -> None:
         registry = _small_registry()
         registry.pop("Logistic")
-        registry["CatBoost"] = ms.ModelSpec(
+        registry["CatBoost"] = ModelSpec(
             estimator=ms.build_model_registry()["CatBoost"].estimator,
             parameter_space={"iterations": [30], "depth": [1]},
             search_iterations=None,
         )
         result = self._search(registry)
-        result = result.model_copy(update={"best_model_name": ms.ENSEMBLE_NAME})
+        result = result.model_copy(update={"best_model_name": ENSEMBLE_NAME})
         members = ms.tuned_members(result)
-        self.assertEqual(list(members), list(ms.ENSEMBLE_MEMBERS))
+        self.assertEqual(list(members), list(ENSEMBLE_MEMBERS))
         self.assertEqual(members["CatBoost"].estimator.get_params()["iterations"], 30)
         probabilities = self._refit_and_predict(result)
         self.assertEqual(len(probabilities), 100)
@@ -168,7 +153,7 @@ class TestWinnerBuilder(unittest.TestCase):
 
     def test_a_single_winner_keeps_its_tuned_parameters_and_calibration(self) -> None:
         registry = {
-            "Logistic": ms.ModelSpec(
+            "Logistic": ModelSpec(
                 estimator=Pipeline([("scaler", StandardScaler()), ("lr", LogisticRegression())]),
                 parameter_space={"lr__C": [0.01]},
                 search_iterations=None,
@@ -177,7 +162,7 @@ class TestWinnerBuilder(unittest.TestCase):
         result = self._search(registry)
         member = ms.tuned_members(result)["Logistic"]
         self.assertEqual(member.estimator.get_params()["lr__C"], 0.01)
-        self.assertIn(member.calibration_method, ms.CALIBRATION_METHODS)
+        self.assertIn(member.calibration_method, CALIBRATION_METHODS)
         self.assertEqual(len(self._refit_and_predict(result)), 100)
 
 

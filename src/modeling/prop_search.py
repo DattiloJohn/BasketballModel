@@ -1,9 +1,8 @@
-"""BaseballModel's strikeout model search, run on the player prop markets.
+"""The shared search for a player's count, run on the player prop markets.
 
-BaseballModel chooses its starting-pitcher strikeout model with a search
-(``src/strikeouts/strikeout_models.py`` there, on its totals machinery). This module runs that
-search, with the strikeout registry unchanged (families, search spaces and budgets), on each prop
-market. The steps are the strikeout search's:
+BaseballModel chooses its starting-pitcher strikeout model with the same models, settings and
+search, which live in the ``sports_core`` package (:func:`sports_core.model_lists.count_models`,
+:func:`sports_core.model_search.search_means`). The steps:
 
 1. the training rows are cut in time order into fit / calibration / selection slices
    (60 / 20 / 20);
@@ -46,42 +45,40 @@ import warnings
 from collections.abc import Mapping, Sequence
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any, Final, NamedTuple, Protocol
+from typing import Any, Final, NamedTuple
 
 import numpy as np
 import pandas as pd
-from catboost import CatBoostRegressor
-from lightgbm import LGBMRegressor
 from numpy.typing import ArrayLike, NDArray
 from pydantic import BaseModel, ConfigDict
 from sklearn.base import clone
-from sklearn.ensemble import HistGradientBoostingRegressor, RandomForestRegressor
-from sklearn.exceptions import ConvergenceWarning, FitFailedWarning
-from sklearn.linear_model import PoissonRegressor, Ridge
-from sklearn.model_selection import GridSearchCV, RandomizedSearchCV, TimeSeriesSplit
-from sklearn.model_selection import ParameterGrid as GridCandidates
-from sklearn.neural_network import MLPRegressor
+from sklearn.exceptions import ConvergenceWarning
 from sklearn.pipeline import Pipeline
-from sklearn.preprocessing import StandardScaler
-from tqdm import tqdm  # type: ignore[import-untyped]  # no stubs installed
-from xgboost import XGBRegressor
+from sports_core import model_search
+from sports_core.model_lists import ModelSpec, count_models
+from sports_core.model_search import (
+    ENSEMBLE_MEMBERS,
+    ENSEMBLE_NAME,
+    SHRINKAGE_IDENTITY_THRESHOLD,
+    MeanModel,
+    MeanTypes,
+    SelectionSplits,
+    ShrunkFit,
+    recalibrate,
+    search_fit_count,
+    search_means,
+    shrink_mean,
+    split_for_selection,
+    squared_error,
+    weighted_booster_mean,
+)
 
 from src.core.config import get_logger
 from src.features.player_feature_sets import build_player_feature_set
 from src.modeling import prop_distributions as dist
 from src.modeling import prop_model
 from src.modeling.model_runs import environment, input_hash
-from src.modeling.model_search import (
-    N_JOBS,
-    SEARCHES_DIR,
-    SHRINKAGE_IDENTITY_THRESHOLD,
-    ModelLoadError,
-    ModelSpec,
-    SelectionSplits,
-    optimize_ensemble_weights,
-    optimize_shrinkage,
-    split_for_selection,
-)
+from src.modeling.model_search import N_JOBS, SEARCH_SETTINGS, SEARCHES_DIR, ModelLoadError
 from src.modeling.run_models import SEED, Features
 from src.warehouse.warehouse import connect
 
@@ -93,12 +90,6 @@ SEARCH_SEASONS: Final[tuple[int, int]] = (2011, 2018)
 """The search trains on these seasons (the choice seasons and 2011, as the moneyline's search)."""
 TEST_SEASONS: Final[tuple[int, int]] = (2019, 2025)
 """Scored as a holdout; never used to choose."""
-CV_SPLITS: Final[int] = 5
-SCORING: Final[str] = "neg_mean_squared_error"
-"""What the hyper-parameter search maximises: minus the squared error of the mean."""
-RECALIBRATION_METHODS: Final[tuple[str, ...]] = ("identity", "linear")
-ENSEMBLE_NAME: Final[str] = "Ensemble (XGB+LGBM+Cat)"
-ENSEMBLE_MEMBERS: Final[tuple[str, ...]] = ("XGBoost", "LightGBM", "CatBoost")
 REFERENCE_NAME: Final[str] = "Adopted settings (LightGBM, fixed)"
 """The adopted model's fixed booster, fitted on the same slices, for comparison."""
 SEARCH_PREFIX: Final[str] = "prop_search_"
@@ -106,221 +97,37 @@ THREAD_PARAMETERS: Final[tuple[str, ...]] = ("n_jobs", "thread_count")
 """A refit uses every allowed thread (the search ran one per fit, in parallel)."""
 
 
-class MeanModel(Protocol):
-    """Anything fitted that predicts an expected count per row (a regressor or a wrapper)."""
-
-    def predict(self, features: Features) -> ArrayLike:
-        """Expected count for each row."""
-        ...
-
-
 # ---------------------------------------------------------------------------
-# Fitted models (the strikeout search's wrappers)
+# Fitted models (the shared wrappers, with this project's lowest count)
 # ---------------------------------------------------------------------------
 def _floor(means: ArrayLike) -> FloatArray:
     return np.maximum(np.asarray(means, dtype=np.float64), dist.MIN_MEAN)
 
 
-class RecalibratedMean:
-    """``intercept + slope * model.predict(x)``; the identity when slope 1 and intercept 0."""
+class RecalibratedMean(model_search.RecalibratedMean):
+    """The shared straight-line correction, floored at ``dist.MIN_MEAN``."""
 
-    def __init__(self, model: MeanModel, intercept: float = 0.0, slope: float = 1.0) -> None:
-        """Wrap a fitted regressor with a straight-line correction of its mean."""
-        self.model = model
-        self.intercept = intercept
-        self.slope = slope
-
-    def predict(self, features: Features) -> FloatArray:
-        """Each row's expected count after the correction, floored."""
-        raw = np.asarray(self.model.predict(features), dtype=np.float64)
-        return _floor(self.intercept + self.slope * raw)
+    minimum = dist.MIN_MEAN
 
 
-def recalibrate(model: MeanModel, x_cal: Features, y_cal: pd.Series[int]) -> RecalibratedMean:
-    """Least-squares straight line from the model's means to the counts of the calibration rows."""
-    raw = np.asarray(model.predict(x_cal), dtype=np.float64)
-    if np.ptp(raw) == 0:
-        return RecalibratedMean(model)
-    slope, intercept = np.polyfit(raw, np.asarray(y_cal, dtype=np.float64), 1)
-    return RecalibratedMean(model, float(intercept), float(slope))
+class MeanEnsemble(model_search.MeanEnsemble):
+    """The shared weighted blend, floored at ``dist.MIN_MEAN``."""
+
+    minimum = dist.MIN_MEAN
 
 
-class MeanEnsemble:
-    """Weighted average of already-fitted members' means (weights convex, summing to 1)."""
+class ShrunkMean(model_search.ShrunkMean):
+    """The shared pull toward the average, floored at ``dist.MIN_MEAN``."""
 
-    def __init__(self, members: Sequence[MeanModel], weights: FloatArray) -> None:
-        """Store the fitted members and their weights."""
-        self.members = list(members)
-        self.weights = np.asarray(weights, dtype=np.float64)
-
-    def predict(self, features: Features) -> FloatArray:
-        """The members' means weighted by ``weights``, floored."""
-        stacked = np.column_stack(
-            [np.asarray(member.predict(features), dtype=np.float64) for member in self.members]
-        )
-        return _floor(stacked @ self.weights)
+    minimum = dist.MIN_MEAN
 
 
-class ShrunkMean:
-    """``weight * mean + (1 - weight) * training_mean``."""
-
-    def __init__(self, model: MeanModel, weight: float, training_mean: float) -> None:
-        """Wrap a fitted model with its blend weight toward the training mean."""
-        self.model = model
-        self.weight = weight
-        self.training_mean = training_mean
-
-    def predict(self, features: Features) -> FloatArray:
-        """Each row's expected count pulled toward ``training_mean`` by ``weight``, floored."""
-        raw = np.asarray(self.model.predict(features), dtype=np.float64)
-        return _floor(self.weight * raw + (1 - self.weight) * self.training_mean)
-
-
-def squared_error(counts: ArrayLike, means: ArrayLike) -> float:
-    """Mean squared error of ``means`` as predictions of ``counts``."""
-    difference = np.asarray(means, dtype=np.float64) - np.asarray(counts, dtype=np.float64)
-    return float(np.mean(difference**2))
-
-
-# ---------------------------------------------------------------------------
-# The strikeout registry (BaseballModel's families, spaces and budgets, unchanged)
-# ---------------------------------------------------------------------------
-def _linear_specs() -> dict[str, ModelSpec]:
-    return {
-        "Ridge": ModelSpec(
-            estimator=Pipeline([("scaler", StandardScaler()), ("ridge", Ridge())]),
-            parameter_space={"ridge__alpha": [1.0, 10.0, 100.0, 300.0, 1000.0, 3000.0, 10000.0]},
-            search_iterations=None,
-        ),
-        "Poisson GLM": ModelSpec(
-            estimator=Pipeline(
-                [("scaler", StandardScaler()), ("glm", PoissonRegressor(max_iter=3000))]
-            ),
-            parameter_space={"glm__alpha": [0.0001, 0.0003, 0.001, 0.003, 0.01, 0.03, 0.1]},
-            search_iterations=None,
-        ),
-    }
-
-
-def _booster_specs() -> dict[str, ModelSpec]:
-    return {
-        "XGBoost": ModelSpec(
-            estimator=XGBRegressor(
-                objective="count:poisson", random_state=SEED, n_jobs=1, verbosity=0,
-                max_delta_step=0.7,
-            ),
-            parameter_space={
-                "n_estimators": [200, 400, 800, 1200, 2000],
-                "max_depth": [1, 2, 3, 4],
-                "learning_rate": [0.005, 0.01, 0.02, 0.03, 0.05],
-                "subsample": [0.5, 0.6, 0.7, 0.8, 0.9],
-                "colsample_bytree": [0.3, 0.4, 0.5, 0.6, 0.8],
-                "min_child_weight": [100, 250, 500, 1000, 2000, 4000],
-                "reg_lambda": [10, 25, 50, 100, 250, 500],
-                "reg_alpha": [0, 0.1, 1, 5, 10],
-                "gamma": [0, 0.1, 0.5, 1, 2],
-            },
-            search_iterations=40,
-        ),
-        "LightGBM": ModelSpec(
-            estimator=LGBMRegressor(
-                objective="poisson", random_state=SEED, verbose=-1, n_jobs=1, subsample_freq=1
-            ),
-            parameter_space={
-                "n_estimators": [200, 400, 800, 1200, 2000],
-                "num_leaves": [2, 3, 5, 7, 10, 15, 31],
-                "max_depth": [-1, 2, 3, 4, 5],
-                "learning_rate": [0.005, 0.01, 0.02, 0.03, 0.05],
-                "subsample": [0.5, 0.6, 0.7, 0.8, 0.9],
-                "colsample_bytree": [0.3, 0.4, 0.5, 0.6, 0.8],
-                "min_child_samples": [40, 100, 200, 400, 800],
-                "reg_lambda": [1, 10, 25, 50, 100, 250],
-                "reg_alpha": [0, 0.1, 1, 5, 10],
-                "min_split_gain": [0, 0.1, 0.5, 1],
-            },
-            search_iterations=40,
-        ),
-        # squared error, not Poisson: CatBoost's Poisson loss starts every row at a mean of 1
-        "CatBoost": ModelSpec(
-            estimator=CatBoostRegressor(
-                loss_function="RMSE", verbose=False, random_seed=SEED, thread_count=1,
-                bootstrap_type="Bernoulli", allow_writing_files=False,
-            ),
-            parameter_space={
-                "iterations": [200, 400, 800, 1200],
-                "depth": [1, 2, 3, 4, 5],
-                "learning_rate": [0.01, 0.02, 0.03, 0.05, 0.1],
-                "l2_leaf_reg": [1, 3, 10, 30, 100],
-                "random_strength": [0.1, 1, 5, 10],
-                "rsm": [0.3, 0.5, 0.8],
-                "subsample": [0.5, 0.7, 0.9],
-            },
-            search_iterations=25,
-        ),
-    }  # fmt: skip
-
-
-def _tree_specs() -> dict[str, ModelSpec]:
-    return {
-        "Random Forest": ModelSpec(
-            estimator=RandomForestRegressor(random_state=SEED, n_jobs=1),
-            parameter_space={
-                "n_estimators": [300, 500, 800],
-                "max_depth": [4, 6, 8, 10, 15],
-                "min_samples_leaf": [25, 50, 100, 200, 400],
-                "max_features": ["sqrt", 0.1, 0.2, 0.3, 0.5],
-                "max_samples": [0.5, 0.7, 0.9],
-            },
-            search_iterations=20,
-        ),
-        "HistGradientBoosting": ModelSpec(
-            estimator=HistGradientBoostingRegressor(
-                loss="poisson", random_state=SEED, early_stopping=False
-            ),
-            parameter_space={
-                "learning_rate": [0.01, 0.02, 0.03, 0.05, 0.1],
-                "max_iter": [200, 400, 800, 1200],
-                "max_leaf_nodes": [3, 5, 7, 15, 31],
-                "max_depth": [1, 2, 3, 4, None],
-                "l2_regularization": [0, 1, 10, 50, 150],
-                "min_samples_leaf": [25, 50, 100, 200, 400],
-                "max_features": [0.3, 0.5, 0.7, 1.0],
-            },
-            search_iterations=30,
-        ),
-    }
-
-
-def _neural_specs() -> dict[str, ModelSpec]:
-    return {
-        "MLP": ModelSpec(
-            estimator=Pipeline(
-                [
-                    ("scaler", StandardScaler()),
-                    (
-                        "mlp",
-                        MLPRegressor(
-                            solver="adam", random_state=SEED, early_stopping=True,
-                            n_iter_no_change=10, tol=1e-6, max_iter=2000,
-                        ),
-                    ),
-                ]
-            ),
-            parameter_space={
-                "mlp__hidden_layer_sizes": [(4,), (8,), (16,), (32,), (8, 4), (16, 8), (32, 16)],
-                "mlp__alpha": [0.01, 0.1, 1, 3, 10, 30],
-                "mlp__learning_rate_init": [0.0003, 0.001, 0.003],
-                "mlp__activation": ["relu", "tanh"],
-                "mlp__batch_size": [128, 256, 512],
-            },
-            search_iterations=20,
-        ),
-    }  # fmt: skip
+MEAN_TYPES: Final[MeanTypes] = MeanTypes(RecalibratedMean, MeanEnsemble, ShrunkMean)
 
 
 def build_prop_registry() -> dict[str, ModelSpec]:
-    """BaseballModel's strikeout registry, in its search order."""
-    return {**_linear_specs(), **_booster_specs(), **_tree_specs(), **_neural_specs()}
+    """The families searched, in order (:func:`sports_core.model_lists.count_models`)."""
+    return count_models(SEED)
 
 
 # ---------------------------------------------------------------------------
@@ -430,85 +237,6 @@ def load_prop_search(
 # ---------------------------------------------------------------------------
 # The search
 # ---------------------------------------------------------------------------
-def make_search(spec: ModelSpec, cv: TimeSeriesSplit) -> GridSearchCV | RandomizedSearchCV:
-    """The full grid when ``spec`` sets no ``search_iterations``, otherwise seeded random draws."""
-    if spec.search_iterations is None:
-        return GridSearchCV(
-            spec.estimator, spec.parameter_space, scoring=SCORING, cv=cv, n_jobs=N_JOBS
-        )
-    return RandomizedSearchCV(
-        spec.estimator,
-        spec.parameter_space,
-        n_iter=spec.search_iterations,
-        scoring=SCORING,
-        cv=cv,
-        n_jobs=N_JOBS,
-        random_state=SEED,
-    )
-
-
-def search_fit_count(spec: ModelSpec, cv: TimeSeriesSplit) -> int:
-    """Model fits one family's search runs: its candidates times the folds."""
-    candidates = spec.search_iterations or len(GridCandidates(spec.parameter_space))
-    return int(candidates * cv.get_n_splits())
-
-
-def search_families(
-    registry: Mapping[str, ModelSpec],
-    splits: SelectionSplits,
-    show_progress: bool = False,
-) -> dict[str, GridSearchCV | RandomizedSearchCV]:
-    """Fit every family's hyper-parameter search on the fit slice."""
-    cv = TimeSeriesSplit(n_splits=CV_SPLITS)
-    searches: dict[str, GridSearchCV | RandomizedSearchCV] = {}
-    progress = tqdm(registry.items(), total=len(registry), unit="model", disable=not show_progress)
-    for name, spec in progress:
-        progress.set_postfix_str(f"searching {name} ({search_fit_count(spec, cv)} fits)")
-        started = time.time()
-        search = make_search(spec, cv)
-        with warnings.catch_warnings():
-            warnings.simplefilter("ignore", category=ConvergenceWarning)
-            warnings.simplefilter("ignore", category=FitFailedWarning)
-            warnings.filterwarnings(
-                "ignore", message="One or more of the test scores are non-finite"
-            )
-            search.fit(splits.x_fit, splits.y_fit)
-        logger.info("  %s: cv mse %.4f in %.0fs", name, -search.best_score_, time.time() - started)
-        searches[name] = search
-    return searches
-
-
-def recalibrated(
-    searches: Mapping[str, GridSearchCV | RandomizedSearchCV], splits: SelectionSplits
-) -> tuple[dict[str, RecalibratedMean], dict[str, str]]:
-    """Keep each best estimator's better correction (identity or linear) on the selection slice."""
-    models: dict[str, RecalibratedMean] = {}
-    methods: dict[str, str] = {}
-    for name, search in searches.items():
-        options = {
-            "identity": RecalibratedMean(search.best_estimator_),
-            "linear": recalibrate(search.best_estimator_, splits.x_cal, splits.y_cal),
-        }
-        errors = {
-            method: squared_error(splits.y_sel, model.predict(splits.x_sel))
-            for method, model in options.items()
-        }
-        chosen = min(RECALIBRATION_METHODS, key=lambda method: errors[method])
-        models[name], methods[name] = options[chosen], chosen
-    return models, methods
-
-
-def booster_blend(
-    models: Mapping[str, MeanModel], x_cal: Features, y_cal: pd.Series[int]
-) -> MeanEnsemble | None:
-    """Squared-error-weighted blend of the boosters, weights fitted on the calibration slice."""
-    members = [models[name] for name in ENSEMBLE_MEMBERS if name in models]
-    if len(members) < 2:
-        return None
-    weights = optimize_ensemble_weights(
-        [np.asarray(member.predict(x_cal), dtype=np.float64) for member in members], y_cal
-    )
-    return MeanEnsemble(members, weights)
 
 
 class Deployed(NamedTuple):
@@ -519,18 +247,12 @@ class Deployed(NamedTuple):
     alpha: float
 
 
-def deploy(model: MeanModel, training_mean: float, splits: SelectionSplits) -> Deployed:
-    """Shrink toward the training mean when it helps the selection slice; fit the dispersion."""
-    weight = optimize_shrinkage(
-        np.asarray(model.predict(splits.x_sel), dtype=np.float64), splits.y_sel, training_mean
-    )
-    deployed: MeanModel = (
-        ShrunkMean(model, weight, training_mean) if weight < SHRINKAGE_IDENTITY_THRESHOLD else model
-    )
+def with_dispersion(shrunk: ShrunkFit, splits: SelectionSplits) -> Deployed:
+    """Fit the dispersion around a model on the rows no family learned from."""
     held_out_x = pd.concat([splits.x_cal, splits.x_sel])
     held_out_y = np.concatenate([np.asarray(splits.y_cal), np.asarray(splits.y_sel)])
-    alpha = dist.fit_dispersion(held_out_y, _floor(deployed.predict(held_out_x)))
-    return Deployed(deployed, weight, alpha)
+    alpha = dist.fit_dispersion(held_out_y, _floor(shrunk.model.predict(held_out_x)))
+    return Deployed(shrunk.model, shrunk.weight, alpha)
 
 
 class Holdout(NamedTuple):
@@ -591,39 +313,33 @@ def run_prop_search(
         reference) and the training mean.
     """
     x_train, y_train = train
-    training_mean = float(np.asarray(y_train, dtype=np.float64).mean())
-    splits = split_for_selection(x_train, y_train)
     chosen_registry = registry if registry is not None else build_prop_registry()
-    searches = search_families(chosen_registry, splits, show_progress)
-    corrected, methods = recalibrated(searches, splits)
-    models: dict[str, MeanModel] = dict(corrected)
-    blend = booster_blend(corrected, splits.x_cal, splits.y_cal)
-    if blend is not None:
-        models[ENSEMBLE_NAME], methods[ENSEMBLE_NAME] = blend, "weighted blend"
+    found = search_means(
+        x_train, y_train, chosen_registry, SEARCH_SETTINGS, MEAN_TYPES, show_progress
+    )
+    splits, training_mean = found.splits, found.training_mean
     scores = {
         name: score_deployed(
-            deploy(model, training_mean, splits), methods[name], splits, holdout, cap
+            with_dispersion(shrunk, splits), found.recalibration[name], splits, holdout, cap
         )
-        for name, model in models.items()
+        for name, shrunk in found.shrunk.items()
     }
     best = min(scores, key=lambda name: scores[name].selection_mse)
     reference = ReferenceBooster(splits.x_fit, splits.y_fit)
+    reference_alpha = with_dispersion(
+        shrink_mean(reference, training_mean, splits, ShrunkMean), splits
+    ).alpha
     scores[REFERENCE_NAME] = score_deployed(
-        Deployed(reference, 1.0, deploy(reference, training_mean, splits).alpha),
-        "identity",
-        splits,
-        holdout,
-        cap,
+        Deployed(reference, 1.0, reference_alpha), "identity", splits, holdout, cap
     )
-    cv = TimeSeriesSplit(n_splits=CV_SPLITS)
     families = {
         name: FamilySearch(
             best_params=dict(search.best_params_),
             best_cv_mse=float(-search.best_score_),
-            recalibration=methods[name],
-            fits=search_fit_count(chosen_registry[name], cv),
+            recalibration=found.recalibration[name],
+            fits=search_fit_count(chosen_registry[name]),
         )
-        for name, search in searches.items()
+        for name, search in found.searches.items()
     }
     return best, families, scores, training_mean
 
@@ -767,7 +483,7 @@ class SearchedPredictor:
                 )
             self.fitted[family] = estimator
             corrected[family] = (
-                recalibrate(estimator, splits.x_cal, splits.y_cal)
+                recalibrate(estimator, splits.x_cal, splits.y_cal, RecalibratedMean)
                 if search.recalibration == "linear"
                 else RecalibratedMean(estimator)
             )
@@ -782,7 +498,7 @@ class SearchedPredictor:
     ) -> MeanModel:
         if result.best_model_name != ENSEMBLE_NAME:
             return corrected[result.best_model_name]
-        blend = booster_blend(corrected, splits.x_cal, splits.y_cal)
+        blend = weighted_booster_mean(corrected, splits.x_cal, splits.y_cal, MeanEnsemble)
         if blend is None:
             raise ValueError("the blend needs at least two boosters")
         return blend
@@ -793,7 +509,7 @@ class SearchedPredictor:
         if result.models[result.best_model_name].shrinkage_weight >= SHRINKAGE_IDENTITY_THRESHOLD:
             return self.model
         training_mean = float(np.asarray(y_train, dtype=np.float64).mean())
-        return deploy(self.model, training_mean, splits).model
+        return shrink_mean(self.model, training_mean, splits, ShrunkMean).model
 
     def __call__(self, rows: pd.DataFrame) -> FloatArray:
         """The predicted mean of each row."""
