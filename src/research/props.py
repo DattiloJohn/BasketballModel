@@ -301,10 +301,10 @@ def simulate_possessions(
     """Idea 166: (simulations, players, 3) points, rebounds and assists from one team's game.
 
     Each possession one shot is taken by a player drawn by usage × his share of minutes; it goes
-    in at his rate (a made two or three), a make is assisted by a teammate drawn by assist share
-    with probability 0.6, and a miss is rebounded by a player drawn by rebound share (offensive
-    rebounds are not re-simulated). Free throws are left out. The counts come out jointly, so
-    their correlation (PRA's) is built in.
+    in at his rate (a made two or three), a make is assisted with probability 0.6 by a teammate
+    drawn by assist share (by nobody if no teammate has one), and a miss is rebounded by a player
+    drawn by rebound share (offensive rebounds are not re-simulated). Free throws are left out.
+    The counts come out jointly, so their correlation (PRA's) is built in.
     """
     rng = np.random.default_rng(seed)
     n = len(players)
@@ -312,7 +312,10 @@ def simulate_possessions(
     shooter_p = np.array([p.usage for p in players]) * on_floor
     assist_p = np.array([p.assist_share for p in players]) * on_floor
     rebound_p = np.array([p.rebound_share for p in players]) * on_floor
-    shooter_p, assist_p, rebound_p = (v / v.sum() for v in (shooter_p, assist_p, rebound_p))
+    shooter_p, rebound_p = (v / v.sum() for v in (shooter_p, rebound_p))
+    passer_cdf = np.cumsum(assist_p * (1.0 - np.eye(n)), axis=1)  # one row per shooter
+    has_passer = passer_cdf[:, -1] > 0
+    passer_cdf[has_passer] /= passer_cdf[has_passer, -1:]
     three_rate = np.array([p.three_rate for p in players])
     make = np.array([[p.two_pct, p.three_pct] for p in players])
     out = np.zeros((simulations, n, 3))
@@ -322,9 +325,9 @@ def simulate_possessions(
         threes = rng.random(counts[s]) < three_rate[shooters]
         made = rng.random(counts[s]) < make[shooters, threes.astype(int)]
         np.add.at(out[s, :, 0], shooters[made], np.where(threes[made], 3.0, 2.0))
-        assisted = made & (rng.random(counts[s]) < 0.6)
-        passers = rng.choice(n, int(assisted.sum()), p=assist_p)
-        passers = np.where(passers == shooters[assisted], (passers + 1) % n, passers)
+        assisted = made & (rng.random(counts[s]) < 0.6) & has_passer[shooters]
+        draws = rng.random(int(assisted.sum()))
+        passers = (passer_cdf[shooters[assisted]] <= draws[:, None]).sum(axis=1)
         np.add.at(out[s, :, 2], passers, 1.0)
         rebounders = rng.choice(n, int((~made).sum()), p=rebound_p)
         np.add.at(out[s, :, 1], rebounders, 1.0)

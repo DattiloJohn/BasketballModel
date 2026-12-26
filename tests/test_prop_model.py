@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import tempfile
 import unittest
+from pathlib import Path
 from typing import Any
 from unittest import mock
 
@@ -301,8 +303,18 @@ class TestBook(unittest.TestCase):
         self.assertEqual(int(joined["over"].iloc[0]), 1)
 
 
+def _use_empty_run_folder(case: unittest.TestCase) -> None:
+    """Save the test's runs in a new folder, so none is read back from an earlier run."""
+    folder = tempfile.TemporaryDirectory()
+    case.addCleanup(folder.cleanup)
+    patch = mock.patch.object(pm, "CACHE_SUBDIRECTORY", Path(folder.name))
+    patch.start()
+    case.addCleanup(patch.stop)
+
+
 class TestMinutesFloor(unittest.TestCase):
     def setUp(self) -> None:
+        _use_empty_run_folder(self)
         self.frame = _frame()
         self.market = pm.MARKETS["points"]
 
@@ -377,6 +389,7 @@ class TestMinutesFloor(unittest.TestCase):
 
 class TestImprovements(unittest.TestCase):
     def setUp(self) -> None:
+        _use_empty_run_folder(self)
         self.frame = _frame()
         for column in ("opp_pos_pts", "opp_pos_reb", "opp_pos_ast", "opp_pos_pra"):
             self.frame[column] = 0.0

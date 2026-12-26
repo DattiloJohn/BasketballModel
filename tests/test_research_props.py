@@ -148,6 +148,29 @@ class TestSimulation(unittest.TestCase):
         team_points = out[:, :, 0].sum(axis=1).mean()
         self.assertTrue(80 < team_points < 130)
 
+    @staticmethod
+    def _player(usage: float, minutes: float, assist_share: float) -> pp.SimulatedPlayer:
+        return pp.SimulatedPlayer(usage=usage, minutes=minutes, two_pct=0.5, three_rate=0.3,
+                                  three_pct=0.35, assist_share=assist_share, rebound_share=0.2)  # fmt: skip
+
+    def test_a_shooters_own_assist_is_redrawn_by_assist_share(self) -> None:
+        star, bench, passer = (
+            self._player(1, 36, 0.5),
+            self._player(0, 0, 0),
+            self._player(0, 36, 0.5),
+        )
+        assists = pp.simulate_possessions([star, bench, passer], simulations=50)[:, :, 2].sum(
+            axis=0
+        )
+        self.assertEqual(assists[:2].tolist(), [0.0, 0.0])
+        self.assertGreater(assists[2], 0)
+
+    def test_with_no_teammate_to_pass_a_basket_is_unassisted(self) -> None:
+        players = [self._player(1, 36, 0.5), self._player(0, 36, 0)]
+        out = pp.simulate_possessions(players, simulations=50)
+        self.assertEqual(out[:, :, 2].sum(), 0.0)
+        self.assertGreater(out[:, 0, 0].sum(), 0)
+
 
 class TestBoosters(unittest.TestCase):
     def _data(self) -> tuple[pd.DataFrame, pd.Series[float], pd.Series[float]]:
