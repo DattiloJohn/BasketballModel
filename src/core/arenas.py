@@ -3,8 +3,8 @@
 A hand-built table (no download): each team's home arena with its coordinates, time zone and
 altitude, by the seasons it was used (Golden State left Oakland for San Francisco in 2019-20, the
 Clippers moved to the Intuit Dome in 2024-25, Detroit left Auburn Hills in 2017-18, the Nets left
-Newark for Brooklyn in 2012-13), and the neutral venues the schedule names. Conferences and
-divisions have not changed since 2004-05.
+Newark for Brooklyn in 2012-13, Toronto played its 2020-21 home games in Tampa), and the neutral
+venues the schedule names. Conferences and divisions have not changed since 2004-05.
 
 Coordinates are the arenas' published locations to about 0.01°, altitudes in feet above sea level;
 the travel features need distances to a few miles and altitudes to a few hundred feet.
@@ -69,6 +69,7 @@ def _home(team_id: int, venue: Venue, first: int = 2000, last: int = 2100) -> Ho
 
 
 CRYPTO_COM: Final[Venue] = _venue("Crypto.com Arena", 34.043, -118.267, LA, 270)
+SCOTIABANK: Final[Venue] = _venue("Scotiabank Arena", 43.644, -79.379, "America/Toronto", 250)
 
 HOME_ARENAS: Final[tuple[HomeArena, ...]] = (
     _home(1610612737, _venue("State Farm Arena", 33.757, -84.396, NY, 1050)),
@@ -98,7 +99,9 @@ HOME_ARENAS: Final[tuple[HomeArena, ...]] = (
     _home(1610612758, _venue("Golden 1 Center", 38.580, -121.500, LA, 30)),
     _home(1610612759, _venue("Frost Bank Center", 29.427, -98.438, CHI, 650)),
     _home(1610612760, _venue("Paycom Center", 35.463, -97.515, CHI, 1200)),
-    _home(1610612761, _venue("Scotiabank Arena", 43.644, -79.379, "America/Toronto", 250)),
+    _home(1610612761, SCOTIABANK, last=2019),
+    _home(1610612761, _venue("Amalie Arena", 27.943, -82.452, NY, 10), first=2020, last=2020),
+    _home(1610612761, SCOTIABANK, first=2021),
     _home(1610612762, _venue("Delta Center", 40.768, -111.901, DEN, 4230)),
     _home(1610612763, _venue("FedExForum", 35.138, -90.051, CHI, 260)),
     _home(1610612764, _venue("Capital One Arena", 38.898, -77.021, NY, 50)),

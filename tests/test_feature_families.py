@@ -40,6 +40,8 @@ class TestArenas(unittest.TestCase):
         self.assertEqual(arenas.home_arena(1610612744, 2018).name, "Oracle Arena")
         self.assertEqual(arenas.home_arena(1610612744, 2019).name, "Chase Center")
         self.assertEqual(arenas.home_arena(1610612746, 2024).name, "Intuit Dome")
+        raptors = [arenas.home_arena(1610612761, season).name for season in (2019, 2020, 2021)]
+        self.assertEqual(raptors, ["Scotiabank Arena", "Amalie Arena", "Scotiabank Arena"])
 
     def test_distances(self) -> None:
         boston, lakers = arenas.home_arena(BOS, 2024), arenas.home_arena(LAL, 2024)
