@@ -37,7 +37,7 @@ import pandas as pd
 
 from src.core.config import get_logger
 from src.modeling import prop_distributions as dist
-from src.modeling.predict import injury_snapshot_time, tipoffs
+from src.modeling.predict import as_timestamp, injury_snapshot_time, on_dates, tipoffs
 from src.modeling.prop_model import (
     ADOPTED_MIN20_MODELS,
     ADOPTED_PROP_MODELS,
@@ -131,13 +131,7 @@ def load_upcoming_players(
         "JOIN silver.upcoming_games AS u USING (game_id) "
         "WHERE i.game_date >= current_date ORDER BY i.game_date, i.game_id, i.team_id, i.player_id"
     ).df()
-    if upcoming.empty:
-        return upcoming
-    dates = pd.to_datetime(upcoming["game_date"]).dt.date
-    if on is not None:
-        return upcoming[dates == on].reset_index(drop=True)
-    wanted = sorted(dates.unique())[:days]
-    return upcoming[dates.isin(wanted)].reset_index(drop=True)
+    return on_dates(upcoming, on, days)
 
 
 def fair_american(probability: FloatArray) -> FloatArray:
@@ -150,7 +144,6 @@ def project(
     fitted: FittedProp,
     upcoming: pd.DataFrame,
     min_expected_minutes: float = MIN_EXPECTED_MINUTES,
-    min_prior: int = MIN_PRIOR_APPEARANCES,
 ) -> pd.DataFrame:
     """The scoring-population players with their projection, fair line and P(over) ladder.
 
@@ -158,7 +151,7 @@ def project(
     """
     floor = max(min_expected_minutes, fitted.min_expected_minutes)
     rows = upcoming[
-        (upcoming["exp_min"] >= floor) & (upcoming["n_prior"] >= min_prior)
+        (upcoming["exp_min"] >= floor) & (upcoming["n_prior"] >= MIN_PRIOR_APPEARANCES)
     ].reset_index(drop=True)
     if rows.empty:
         return rows
@@ -196,11 +189,6 @@ def ensure_prop_predictions_table(connection: duckdb.DuckDBPyConnection) -> None
     connection.execute(f"ALTER TABLE {TABLE} ADD COLUMN IF NOT EXISTS zero DOUBLE")
 
 
-def _timestamp(moment: datetime | None) -> pd.Timestamp:
-    """``moment`` as a pandas time (``NaT`` for ``None``)."""
-    return pd.Timestamp(moment) if moment is not None else pd.Timestamp("NaT")
-
-
 def timed_prop_rows(
     connection: duckdb.DuckDBPyConnection,
     projections: pd.DataFrame,
@@ -228,8 +216,8 @@ def timed_prop_rows(
         fitted_through=fitted_through,
         tipoff_utc=tipoff,
         lead_minutes=(tipoff - stamp).dt.total_seconds() / 60,
-        injury_snapshot_at=_timestamp(snapshot),
-        inputs_as_of=_timestamp(inputs_as_of),
+        injury_snapshot_at=as_timestamp(snapshot),
+        inputs_as_of=as_timestamp(inputs_as_of),
     )
     started = rows["lead_minutes"] <= 0
     if started.any():

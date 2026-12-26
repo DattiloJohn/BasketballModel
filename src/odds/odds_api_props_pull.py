@@ -68,7 +68,10 @@ from src.odds.odds_api_pull import (
     RETRY_POLICY,
     SPORT,
     OddsApiError,
+    PullSettings,
+    TransientRequestError,
     books_regions,
+    completed_instants,
     drop_partial_last_line,
     iso_utc,
     parse_date,
@@ -166,10 +169,6 @@ class PropResponse:
     last_cost: str | None
 
 
-class _TransientRequestError(Exception):
-    """A failure worth another try: a network error, a 429 (rate limit) or a 5xx."""
-
-
 Game = tuple[str, str, dt.datetime]
 """``(game_id, event_id, cutoff)``."""
 
@@ -239,19 +238,6 @@ def parse_offsets(text: str) -> tuple[int, ...]:
     return tuple(dict.fromkeys(values))
 
 
-def completed_keys(path: Path) -> set[str]:
-    """Request keys already written. A line counts only if it is a complete record."""
-    if not path.exists():
-        return set()
-    done: set[str] = set()
-    with path.open() as handle:
-        for line in handle:
-            match = RECORD_START.match(line)
-            if match and line.rstrip().endswith("}"):
-                done.add(match.group(1))
-    return done
-
-
 def _prop_response(response: StatusResponse, where: str, api_key: str) -> PropResponse:
     """The result of a 200 holding an event snapshot, or of a 404."""
     remaining = response.headers.get("x-requests-remaining")
@@ -294,7 +280,7 @@ def fetch_event_odds(
             response = get(url, params=params, timeout=REQUEST_TIMEOUT_SECONDS)
         except requests.RequestException as error:
             # the error text can carry the request URL, and the URL carries the key
-            raise _TransientRequestError(
+            raise TransientRequestError(
                 redact(f"{type(error).__name__}: {error}", api_key)
             ) from None
         if response.status_code in (200, NOT_FOUND):
@@ -302,16 +288,16 @@ def fetch_event_odds(
         if response.status_code != 429 and response.status_code < 500:
             detail = redact(response.text[:200], api_key)
             raise OddsApiError(f"HTTP {response.status_code} for {where}: {detail}")
-        raise _TransientRequestError(f"HTTP {response.status_code}")
+        raise TransientRequestError(f"HTTP {response.status_code}")
 
     def log_retry(_attempt: int, failure: Exception, wait_seconds: float) -> None:
         logger.warning("%s for %s; retrying in %ds", failure, where, wait_seconds)
 
     try:
         return with_retries(
-            request_once, RETRY_POLICY, (_TransientRequestError,), on_retry=log_retry
+            request_once, RETRY_POLICY, (TransientRequestError,), on_retry=log_retry
         )
-    except _TransientRequestError as failure:
+    except TransientRequestError as failure:
         raise OddsApiError(
             f"no success after {MAX_ATTEMPTS} attempts for {where}: {failure}"
         ) from None
@@ -363,17 +349,6 @@ class _Progress:
             )
 
 
-@dataclass(frozen=True)
-class PullSettings:
-    """What every request of one pull shares."""
-
-    get: StatusGetter
-    api_key: str
-    books: Sequence[str]
-    workers: int
-    reserve: int
-
-
 def _drain(pending: Sequence[PropRequest], out: Path, settings: PullSettings) -> _Progress:
     """Run the pending requests with a bounded window, writing each one as it lands.
 
@@ -412,7 +387,7 @@ def run_pull(
     *, plan: Sequence[PropRequest], out: Path, settings: PullSettings, max_requests: int
 ) -> int:
     """Fetch every pending request and append it to ``out``. Returns a process exit code."""
-    done = completed_keys(out)
+    done = completed_instants(out, RECORD_START)
     pending = [request for request in plan if request.key not in done]
     already = len(plan) - len(pending)
     if max_requests:
@@ -531,7 +506,7 @@ def build_plan(args: argparse.Namespace, games: Sequence[Game]) -> list[PropRequ
 
 def _log_dry_run(plan: Sequence[PropRequest], games: int, out: Path) -> None:
     cost = credits_per_request(DEFAULT_BOOKS, plan[0].markets)
-    done = completed_keys(out)
+    done = completed_instants(out, RECORD_START)
     pending = sum(1 for request in plan if request.key not in done)
     logger.info("dry run: %d games, %d requests", games, len(plan))
     logger.info("markets (%d): %s", len(plan[0].markets), ", ".join(plan[0].markets))

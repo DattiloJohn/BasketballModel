@@ -30,11 +30,11 @@ from src.modeling.prop_model import (
     book_comparison,
     candidate,
     in_scope,
+    paired_crps,
     predictions_for,
     restrict,
     row_crps,
     score_predictions,
-    versus_general,
     with_book,
     zero_share,
 )
@@ -57,7 +57,6 @@ BLOWOUT_BUCKETS: Final[tuple[tuple[str, float, float], ...]] = (
 """Elo-gap buckets (the blowout proxy)."""
 COVERAGE_LEVELS: Final[tuple[float, ...]] = (0.5, 0.8, 0.9)
 RELIABILITY_BINS: Final[int] = 10
-LEADERBOARD_ROUND: Final[int] = 4
 
 
 def stat_profile(frame: pd.DataFrame, market: PropMarket) -> pd.DataFrame:
@@ -336,30 +335,21 @@ def plot_importance(importance: pd.Series[float], top: int = 20) -> Figure:
 
 def book_table(joined: pd.DataFrame, overall: BookComparison) -> pd.DataFrame:
     """Model and book Brier by season and overall; negative ``model_minus_book`` favours the model."""
-    rows = []
-    for season, group in joined.groupby("season"):
-        over = group["over"].to_numpy()
-        model_brier = float(((group["model_p_over"].to_numpy() - over) ** 2).mean())
-        book_brier = float(((group["p_over_novig"].to_numpy() - over) ** 2).mean())
-        rows.append(
-            {
-                "season": str(season),
-                "lines": len(group),
-                "brier_model": model_brier,
-                "brier_book": book_brier,
-                "model_minus_book": model_brier - book_brier,
-            }
-        )
-    rows.append(
+    errors = pd.DataFrame(
         {
-            "season": "all",
-            "lines": overall.rows,
-            "brier_model": overall.brier_model,
-            "brier_book": overall.brier_book,
-            "model_minus_book": overall.brier_model - overall.brier_book,
+            "season": joined["season"].astype(str),
+            "brier_model": (joined["model_p_over"] - joined["over"]) ** 2,
+            "brier_book": (joined["p_over_novig"] - joined["over"]) ** 2,
         }
     )
-    return pd.DataFrame(rows).set_index("season")
+    table = errors.groupby("season").agg(
+        lines=("brier_model", "size"),
+        brier_model=("brier_model", "mean"),
+        brier_book=("brier_book", "mean"),
+    )
+    table.loc["all"] = [overall.rows, overall.brier_model, overall.brier_book]
+    table["model_minus_book"] = table["brier_model"] - table["brier_book"]
+    return table.astype({"lines": int})
 
 
 def plot_book_curves(joined: pd.DataFrame) -> Figure:
@@ -423,7 +413,7 @@ def versus_general_table(
         everyone = restrict(
             predictions_for(frame, market, candidate(general), seasons, allowed), floor
         )
-        comparison = versus_general(frame, market, allowed, name, general, seasons)
+        comparison = paired_crps(everyone, dedicated, market)
         rows.append(
             {
                 "seasons": label,

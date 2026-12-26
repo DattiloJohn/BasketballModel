@@ -33,10 +33,9 @@ from src.nba.fetch_game_detail import (
     MAX_CONSECUTIVE_FAILURES,
     PAUSE_SECONDS,
     REQUEST_TIMEOUT_SECONDS,
-    RETRY_POLICY,
     write_payload,
 )
-from src.nba.stats_api import TEAM_ID_RANGE, season_label
+from src.nba.stats_api import RETRY_POLICY, TEAM_ID_RANGE, season_label
 
 logger = get_logger(__name__)
 

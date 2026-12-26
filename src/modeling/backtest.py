@@ -32,7 +32,7 @@ from __future__ import annotations
 
 import argparse
 import sys
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Mapping, Sequence
 from typing import Final
 
 import duckdb
@@ -181,11 +181,6 @@ def bettable_games(predictions: pd.DataFrame, game_odds: pd.DataFrame) -> pd.Dat
     return games.reset_index(drop=True)
 
 
-def in_probability_band(games: pd.DataFrame, settings: BacktestSettings) -> pd.Series[bool]:
-    """Games whose predicted home-win probability lies in the band."""
-    return (games["p_home"] >= settings.band_low) & (games["p_home"] <= settings.band_high)
-
-
 # ---------------------------------------------------------------------------
 # Betting rule
 # ---------------------------------------------------------------------------
@@ -228,10 +223,6 @@ def value_bets(
         roi_pct=round(total / (bets * stake) * 100, 2) if bets else 0.0,
         roi_se_pct=round(spread / np.sqrt(bets) / stake * 100, 2) if bets > 1 else 0.0,
     )
-
-
-BetsAtEdge = Callable[[pd.DataFrame, float, float, "tuple[float, float] | None"], BacktestResultRow]
-"""A betting rule: ``(games, min_edge, stake, band) -> result``, e.g. :func:`value_bets`."""
 
 
 def value_bet_table(
@@ -295,44 +286,23 @@ MIN_CHOICE_BETS: Final[int] = 100
 """A setting needs this many bets on the choosing season to be chosen: fewer is mostly noise."""
 
 
-def setting_grid(
-    bands: Sequence[tuple[float, float]] = CHOICE_BANDS,
-    edges: Sequence[float] = CHOICE_EDGES,
-) -> list[BetSetting]:
+def setting_grid() -> list[BetSetting]:
     """Every band crossed with every minimum edge (fixed in advance; BaseballModel's grid)."""
     return [
         BetSetting(band_low=low, band_high=high, min_edge=edge)
-        for low, high in bands
-        for edge in edges
+        for low, high in CHOICE_BANDS
+        for edge in CHOICE_EDGES
     ]
 
 
-def bets_at(
-    games: pd.DataFrame, setting: BetSetting, rule: BetsAtEdge = value_bets, stake: float = 100.0
-) -> BacktestResultRow:
-    """The betting ``rule`` under one setting."""
-    return rule(games, setting.min_edge, stake, (setting.band_low, setting.band_high))
-
-
-def grid_results(
-    games: pd.DataFrame,
-    grid: Sequence[BetSetting],
-    rule: BetsAtEdge = value_bets,
-    stake: float = 100.0,
-) -> pd.DataFrame:
-    """Every setting's result on ``games``: ``setting`` plus the result fields."""
-    return pd.DataFrame(
-        [
-            {"setting": setting.label(), **bets_at(games, setting, rule, stake).model_dump()}
-            for setting in grid
-        ]
-    )
+def bets_at(games: pd.DataFrame, setting: BetSetting, stake: float = 100.0) -> BacktestResultRow:
+    """:func:`value_bets` under one setting."""
+    return value_bets(games, setting.min_edge, stake, (setting.band_low, setting.band_high))
 
 
 def choose_setting(
     games: pd.DataFrame,
     grid: Sequence[BetSetting],
-    rule: BetsAtEdge = value_bets,
     stake: float = 100.0,
     min_bets: int = MIN_CHOICE_BETS,
 ) -> BetSetting | None:
@@ -343,7 +313,7 @@ def choose_setting(
     """
     best: tuple[float, BetSetting] | None = None
     for setting in grid:
-        result = bets_at(games, setting, rule, stake)
+        result = bets_at(games, setting, stake)
         if result.n_bets < min_bets:
             continue
         if best is None or result.roi_pct > best[0]:
@@ -374,7 +344,6 @@ class ChosenBetResult(BaseModel):
 def choose_then_bet(
     bettable: Mapping[int, pd.DataFrame],
     bet_seasons: Sequence[int] = BET_SEASONS,
-    rule: BetsAtEdge = value_bets,
     grid: Sequence[BetSetting] | None = None,
     stake: float = 100.0,
     min_bets: int = MIN_CHOICE_BETS,
@@ -393,7 +362,7 @@ def choose_then_bet(
         choose = season - 1
         if choose not in bettable or season not in bettable:
             raise ValueError(f"betting {season} needs bettable games for {choose} and {season}")
-        chosen = choose_setting(bettable[choose], settings, rule, stake, min_bets)
+        chosen = choose_setting(bettable[choose], settings, stake, min_bets)
         if chosen is None:
             rows.append(
                 ChosenBetResult(
@@ -410,8 +379,8 @@ def choose_then_bet(
                 )
             )
             continue
-        on_choose = bets_at(bettable[choose], chosen, rule, stake)
-        on_bet = bets_at(bettable[season], chosen, rule, stake)
+        on_choose = bets_at(bettable[choose], chosen, stake)
+        on_bet = bets_at(bettable[season], chosen, stake)
         rows.append(
             ChosenBetResult(
                 choose_season=choose,

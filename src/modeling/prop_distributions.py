@@ -62,14 +62,6 @@ def cdf(
     return values
 
 
-def pmf(k: ArrayLike, mean: ArrayLike, alpha: ArrayLike) -> FloatArray:
-    """P(stat = k)."""
-    mu, spread = _arrays(mean, alpha)
-    size = 1.0 / spread
-    values: FloatArray = np.asarray(stats.nbinom.pmf(k, size, size / (size + mu)), dtype=float)
-    return values
-
-
 def p_over(
     mean: ArrayLike, alpha: ArrayLike, line: ArrayLike, zero: ArrayLike | None = None
 ) -> FloatArray:

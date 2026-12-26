@@ -33,9 +33,15 @@ import requests
 from pydantic import BaseModel, ConfigDict, Field
 
 from src.core.config import get_logger
-from src.core.http_client import RetryPolicy, with_retries
+from src.core.http_client import with_retries
 from src.core.sql_helpers import SqlText, count_rows
-from src.nba.stats_api import SeasonType, is_season_type_game, season_label, season_types_for
+from src.nba.stats_api import (
+    RETRY_POLICY,
+    SeasonType,
+    is_season_type_game,
+    season_label,
+    season_types_for,
+)
 from src.warehouse.warehouse import bootstrap, connect
 from src.warehouse.warehouse_meta import (
     FETCHED_AT,
@@ -49,9 +55,6 @@ from src.warehouse.warehouse_meta import (
 logger = get_logger(__name__)
 
 Entity: TypeAlias = Literal["team", "player"]
-RETRY_POLICY: Final[RetryPolicy] = RetryPolicy(
-    attempts=4, first_wait_seconds=5.0, growth="exponential", max_wait_seconds=60.0
-)
 REQUEST_TIMEOUT_SECONDS: Final[int] = 60
 DEFAULT_PAUSE_SECONDS: Final[float] = 1.0
 BUILDER: Final[str] = "python -m src.nba.fetch_advanced_logs --seasons <seasons>"

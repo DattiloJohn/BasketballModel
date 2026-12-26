@@ -88,9 +88,3 @@ def record_prop_run(
     columns = ["run_id", "game_id", "player_id", "season", "mean", "alpha", "zero", "actual"]
     insert_frame(connection, PREDICTIONS_TABLE, saved[[*columns, "in_scope"]])
     return run_id
-
-
-def load_prop_runs(connection: duckdb.DuckDBPyConnection) -> pd.DataFrame:
-    """Every recorded prop run, newest first."""
-    ensure_prop_run_tables(connection)
-    return connection.execute(f"SELECT * FROM {RUNS_TABLE} ORDER BY recorded_at DESC").df()

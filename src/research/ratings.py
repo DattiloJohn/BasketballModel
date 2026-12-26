@@ -29,7 +29,6 @@ from numpy.typing import NDArray
 
 from src.features.player_availability import (
     RATING_APPEARANCES,
-    REPLACEMENT_GAME_SCORE,
     SHRINK_MINUTES,
 )
 
@@ -196,7 +195,6 @@ PIE_REPLACEMENT: Final[float] = 0.07
 """PIE of a replacement-level player (the league average is 0.10 by construction)."""
 NET_RATING_REPLACEMENT: Final[float] = -6.0
 """On-court net rating of a replacement-level player (points per 100 possessions)."""
-GAME_SCORE_REPLACEMENT: Final[float] = REPLACEMENT_GAME_SCORE
 
 
 def rolling_rating(

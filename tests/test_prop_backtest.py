@@ -61,10 +61,6 @@ class TestSettlement(unittest.TestCase):
         best = bt.value_bets(games, 0.0, "over", "best")["profit"].iloc[0]
         self.assertGreater(best, median)
 
-    def test_american_odds_convert_to_decimal(self) -> None:
-        decimal = bt.american_to_decimal(pd.Series([100.0, -200.0, 150.0]))
-        np.testing.assert_allclose(decimal, [2.0, 1.5, 2.5])
-
 
 class TestTable(unittest.TestCase):
     def test_the_table_has_every_side_and_edge(self) -> None:

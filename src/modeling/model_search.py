@@ -297,7 +297,7 @@ def winner_builder(result: ModelSearchResult) -> EstimatorBuilder:
 # Inputs and references
 # ---------------------------------------------------------------------------
 class SearchInputs(NamedTuple):
-    """The adopted model's inputs for every played game from 2011-12, in game order."""
+    """The inputs of ``win_model.FAMILY_BASELINE`` for every played game from 2011-12, in game order."""
 
     features: Features
     labels: Labels

@@ -116,11 +116,13 @@ def fit_candidate(
     return model, columns, medians
 
 
-def fit_adopted(
-    frame: pd.DataFrame, allowed: list[str]
-) -> tuple[ProbabilityModel, list[str], pd.Series[float]]:
-    """:func:`fit_candidate` for the adopted model."""
-    return fit_candidate(frame, allowed, ADOPTED_MODEL)
+def on_dates(upcoming: pd.DataFrame, on: date | None, days: int) -> pd.DataFrame:
+    """The rows of ``upcoming`` on ``on``, or on the next ``days`` dates with games."""
+    if upcoming.empty:
+        return upcoming
+    dates = pd.to_datetime(upcoming["game_date"]).dt.date
+    wanted = [on] if on is not None else sorted(dates.unique())[:days]
+    return upcoming[dates.isin(wanted)].reset_index(drop=True)
 
 
 def load_upcoming(
@@ -131,13 +133,7 @@ def load_upcoming(
         "SELECT * FROM platinum.inference_set WHERE game_date >= current_date "
         "ORDER BY game_date, game_id"
     ).df()
-    if upcoming.empty:
-        return upcoming
-    dates = pd.to_datetime(upcoming["game_date"]).dt.date
-    if on is not None:
-        return upcoming[dates == on].reset_index(drop=True)
-    wanted = sorted(dates.unique())[:days]
-    return upcoming[dates.isin(wanted)].reset_index(drop=True)
+    return on_dates(upcoming, on, days)
 
 
 def predict(
@@ -253,7 +249,7 @@ def injury_snapshot_time(connection: duckdb.DuckDBPyConnection) -> datetime | No
     return row[0] if row else None
 
 
-def _timestamp(moment: datetime | None) -> pd.Timestamp:
+def as_timestamp(moment: datetime | None) -> pd.Timestamp:
     """``moment`` as a pandas time (``NaT`` for ``None``)."""
     return pd.Timestamp(moment) if moment is not None else pd.Timestamp("NaT")
 
@@ -284,8 +280,8 @@ def timed_rows(
         fitted_through=fitted_through,
         tipoff_utc=tipoff,
         lead_minutes=(tipoff - stamp).dt.total_seconds() / 60,
-        injury_snapshot_at=_timestamp(injury_snapshot_time(connection)),
-        inputs_as_of=_timestamp(inputs_as_of),
+        injury_snapshot_at=as_timestamp(injury_snapshot_time(connection)),
+        inputs_as_of=as_timestamp(inputs_as_of),
     )
     started = rows["lead_minutes"] <= 0
     if started.any():

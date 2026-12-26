@@ -34,7 +34,8 @@ import duckdb
 import requests
 
 from src.core.config import get_logger
-from src.core.http_client import RetryPolicy, with_retries
+from src.core.http_client import with_retries
+from src.nba.stats_api import RETRY_POLICY
 
 logger = get_logger(__name__)
 
@@ -52,9 +53,6 @@ REQUEST_TIMEOUT_SECONDS: Final[int] = 30
 PAUSE_SECONDS: Final[float] = 0.8
 """Wait after each request: with the response time, about one request a second."""
 MAX_CONSECUTIVE_FAILURES: Final[int] = 10
-RETRY_POLICY: Final[RetryPolicy] = RetryPolicy(
-    attempts=4, first_wait_seconds=5.0, growth="exponential", max_wait_seconds=60.0
-)
 
 Fetcher: TypeAlias = Callable[[Endpoint, str], object]
 """Returns the decoded JSON for (endpoint, game id); tests pass a fake."""

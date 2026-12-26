@@ -27,7 +27,7 @@ from __future__ import annotations
 
 from collections.abc import Iterable
 from datetime import date, datetime, timedelta
-from typing import Final, Literal, NamedTuple, TypeAlias
+from typing import Final, NamedTuple
 
 import duckdb
 import pandas as pd
@@ -35,10 +35,6 @@ from pydantic import BaseModel, ConfigDict
 
 from src.core.sql_helpers import fetch_count
 from src.warehouse.warehouse_meta import FETCHED_AT, utc_now
-
-SourceKind: TypeAlias = Literal["appended", "replaced", "snapshot"]
-"""``appended``: rows are added once and never changed; ``replaced``: a fetch rewrites its
-season, stamping every row again; ``snapshot``: every fetch is kept whole."""
 
 STAMPED_SINCE: Final[date] = date(2026, 10, 31)
 """The first day fetches were stamped. A row dated earlier with no time is legacy."""
@@ -55,7 +51,6 @@ class TimedSource(BaseModel):
 
     table: str
     time_column: str
-    kind: SourceKind
     row_date: str | None = None
     """SQL for the row's own date. A row dated before :data:`STAMPED_SINCE` may lack a time
     (legacy); ``None`` means every row must have one."""
@@ -63,12 +58,12 @@ class TimedSource(BaseModel):
     """The model reads it (its latest time bounds a prediction's ``inputs_as_of``)."""
 
 
-def _stats_source(
-    table: str, kind: SourceKind = "appended", row_date: str = "game_date"
-) -> TimedSource:
-    return TimedSource(table=table, time_column=FETCHED_AT, kind=kind, row_date=row_date)
+def _stats_source(table: str, row_date: str = "game_date") -> TimedSource:
+    return TimedSource(table=table, time_column=FETCHED_AT, row_date=row_date)
 
 
+# A fetch rewrites the season of the player bio and the schedule, stamping every row again; the
+# injury report and the odds keep every fetch whole; every other source only gains rows.
 GAME_DAY_SOURCES: Final[tuple[TimedSource, ...]] = (
     _stats_source("bronze.nba_team_game_log"),
     _stats_source("bronze.nba_player_game_log"),
@@ -76,25 +71,25 @@ GAME_DAY_SOURCES: Final[tuple[TimedSource, ...]] = (
     _stats_source("bronze.nba_team_misc"),
     _stats_source("bronze.nba_team_scoring"),
     _stats_source("bronze.nba_player_advanced"),
-    _stats_source("bronze.nba_player_bio", "replaced", "make_date(season + 1, 6, 30)"),
-    _stats_source("bronze.nba_schedule", "replaced", "game_date_est"),
-    TimedSource(table="bronze.espn_injury_reports", time_column=FETCHED_AT, kind="snapshot"),
+    _stats_source("bronze.nba_player_bio", "make_date(season + 1, 6, 30)"),
+    _stats_source("bronze.nba_schedule", "game_date_est"),
+    TimedSource(table="bronze.espn_injury_reports", time_column=FETCHED_AT),
     TimedSource(
-        table="bronze.odds_api_snapshots", time_column="snapshot_ts", kind="snapshot",
+        table="bronze.odds_api_snapshots", time_column="snapshot_ts",
         model_input=False,
     ),
     TimedSource(
-        table="bronze.odds_api_player_prop_snapshots", time_column="snapshot_ts", kind="snapshot",
+        table="bronze.odds_api_player_prop_snapshots", time_column="snapshot_ts",
         row_date="CAST(cutoff_ts AS DATE)", model_input=False,
     ),
     TimedSource(
-        table=PREDICTIONS_TABLE, time_column="predicted_at", kind="appended", model_input=False
+        table=PREDICTIONS_TABLE, time_column="predicted_at", model_input=False
     ),
     TimedSource(
-        table=PROP_PREDICTIONS_TABLE, time_column="predicted_at", kind="appended",
+        table=PROP_PREDICTIONS_TABLE, time_column="predicted_at",
         model_input=False,
     ),
-    TimedSource(table="meta.ingest_log", time_column="loaded_at", kind="appended", model_input=False),
+    TimedSource(table="meta.ingest_log", time_column="loaded_at", model_input=False),
 )  # fmt: skip
 """Every game-day source, with its time column. Add a new source here before fetching it."""
 
@@ -116,19 +111,6 @@ class SourceTiming(NamedTuple):
     stamped: int
     legacy: int
     """Rows dated before :data:`STAMPED_SINCE` without a time."""
-
-
-def _exists(connection: duckdb.DuckDBPyConnection, table: str) -> bool:
-    schema, name = table.split(".")
-    return (
-        fetch_count(
-            connection,
-            "SELECT count(*) FROM information_schema.tables "
-            "WHERE table_schema = ? AND table_name = ?",
-            [schema, name],
-        )
-        > 0
-    )
 
 
 def column_types(connection: duckdb.DuckDBPyConnection, table: str) -> dict[str, str]:

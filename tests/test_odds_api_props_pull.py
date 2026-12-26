@@ -16,7 +16,7 @@ from unittest import mock
 import duckdb
 
 from src.odds import odds_api_props_pull as pp
-from src.odds.odds_api_pull import DEFAULT_BOOKS, OddsApiError, iso_utc
+from src.odds.odds_api_pull import DEFAULT_BOOKS, OddsApiError, PullSettings, iso_utc
 from tests.test_odds_api_pull import FakeResponse, RecordingGetter
 
 KEY = "secret-key-123"
@@ -45,8 +45,8 @@ def ok(remaining: int = 5000, last: int = 20) -> FakeResponse:
     return FakeResponse(200, snapshot(), headers)
 
 
-def settings(getter: object, reserve: int = 0) -> pp.PullSettings:
-    return pp.PullSettings(
+def settings(getter: object, reserve: int = 0) -> PullSettings:
+    return PullSettings(
         get=getter,  # type: ignore[arg-type]
         api_key=KEY,
         books=DEFAULT_BOOKS,

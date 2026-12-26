@@ -113,17 +113,8 @@ def helping_groups(
     table: pd.DataFrame, groups: Mapping[str, tuple[str, ...]] = PLAYER_INPUT_GROUPS
 ) -> list[str]:
     """Groups whose removal raises the CRPS on both the choice and the confirmation seasons."""
-    helping = []
-    for name in groups:
-        row = table[table["set"] == f"without {name}"]
-        if row.empty:
-            continue
-        if (
-            float(row["vs_all_selection"].iloc[0]) > 0
-            and float(row["vs_all_confirmation"].iloc[0]) > 0
-        ):
-            helping.append(name)
-    return helping
+    rows = table.set_index("set")[["vs_all_selection", "vs_all_confirmation"]]
+    return [name for name in groups if (rows.loc[f"without {name}"] > 0).all()]
 
 
 def main(argv: list[str] | None = None) -> int:

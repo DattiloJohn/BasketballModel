@@ -147,23 +147,6 @@ def first_batch_suites() -> list[tuple[str, str, list[win_model.Candidate]]]:
     return suites
 
 
-def run_family(
-    frame: pd.DataFrame,
-    allowed: Sequence[str],
-    family: str,
-    base: str | None = None,
-    use_cache: bool = False,
-) -> FamilyResult:
-    """Score a family's candidates, then compare the best with the adopted model.
-
-    With ``base`` the family is added to that set instead of the adopted model's (``compact``:
-    lineup14 in place of the availability inputs), and the result is labelled
-    ``family on base``.
-    """
-    label = family if base is None else f"{family} on {base}"
-    return run_candidates(frame, allowed, label, family_candidates(family, base), use_cache)
-
-
 def run_candidates(
     frame: pd.DataFrame,
     allowed: Sequence[str],
@@ -280,31 +263,30 @@ def main(argv: list[str] | None = None) -> int:
     if not (arguments.suite or arguments.all_columns or arguments.bayes or arguments.first_batch):
         parser.error("give --suite, --all-columns, --bayes, --first-batch or --history")
     families = list(FAMILY_COLUMNS) if "all" in (arguments.suite or []) else arguments.suite or []
+    baseline = win_model.FAMILY_BASELINE
+    suites = [
+        (
+            f"{family} on {arguments.base}" if arguments.base else family,
+            baseline,
+            family_candidates(family, arguments.base),
+        )
+        for family in families
+    ]
+    if arguments.all_columns:
+        suites.append((ALL_COLUMNS_LABEL, baseline, all_columns_candidates()))
+    if arguments.bayes:
+        suites.append((BAYES_LABEL, baseline, bayes_candidates()))
+    if arguments.first_batch:
+        suites += first_batch_suites()
     with connect(read_only=not arguments.record) as connection:
         frame, allowed = (
             win_model.load_training_frame(connection),
             win_model.allowed_columns_of(connection),
         )
         results = []
-        for family in families:
-            result = run_family(frame, allowed, family, arguments.base, use_cache=True)
-            print(describe(result), flush=True)
-            results.append(result)
-        if arguments.all_columns:
-            result = run_candidates(
-                frame, allowed, ALL_COLUMNS_LABEL, all_columns_candidates(), use_cache=True
-            )
-            print(describe(result), flush=True)
-            results.append(result)
-        if arguments.bayes:
-            result = run_candidates(frame, allowed, BAYES_LABEL, bayes_candidates(), use_cache=True)
-            print(describe(result), flush=True)
-            results.append(result)
-        if arguments.first_batch:
-            for label, base, candidates in first_batch_suites():
-                result = run_candidates(frame, allowed, label, candidates, True, base)
-                print(describe(result), flush=True)
-                results.append(result)
+        for label, base, candidates in suites:
+            results.append(run_candidates(frame, allowed, label, candidates, True, base))
+            print(describe(results[-1]), flush=True)
         if arguments.record:
             record(connection, results)
     return 0

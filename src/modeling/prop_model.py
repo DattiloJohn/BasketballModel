@@ -341,16 +341,11 @@ PYMC_CANDIDATES: Final[tuple[PropCandidate, ...]] = (
 """The hierarchical Bayesian model (:mod:`src.modeling.prop_bayes`, registered 2026-11-02 before it
 was scored) on the market's core inputs and on all of them, with the dispersion by predicted mean.
 Judged by ``--pymc`` against the adopted model, not chosen among the others."""
-FIRST_BATCH_BASES: Final[tuple[tuple[str, str, Dispersion], ...]] = (
-    ("all", "mean-binned", "binned_mean"),
-    ("all_pos", "binned", "binned"),
-)
-"""The adopted inputs (before ``+engineered``) and dispersion of each market's model."""
 
 
 def _first_batch_props() -> tuple[PropCandidate, ...]:
     batch: list[PropCandidate] = []
-    for base, label, dispersion in FIRST_BATCH_BASES:
+    for base, label, dispersion in FE_BASES:
         inputs = f"{base}+engineered"
         shown = inputs.replace("_", "+")
         pruned = f"{base.replace('all', 'pruned')}+engineered"
@@ -405,7 +400,7 @@ FEATURE_BATCH_CANDIDATES: Final[tuple[PropCandidate, ...]] = tuple(
         feature_set=f"{base}+engineered+{groups}",
         dispersion=dispersion,
     )
-    for base, label, dispersion in FIRST_BATCH_BASES
+    for base, label, dispersion in FE_BASES
     for groups in FEATURE_BATCH_GROUPS
 )
 """The new player features on each market's adopted model, registered 2026-11-16 before any was
@@ -658,15 +653,9 @@ ALL_CANDIDATES: Final[tuple[PropCandidate, ...]] = (
     *TRACKING_BATCH_CANDIDATES,
 )
 
-FIRST_ADOPTED: Final[str] = "lightgbm poisson all binned"
-"""The model first adopted for every market, kept for comparison."""
-
-ADOPTED_MIN20_MODELS: Final[dict[str, str]] = {
-    "points": MIN20_PREFIX + "lightgbm poisson all binned",
-    "rebounds": MIN20_PREFIX + "lightgbm poisson all binned",
-    "assists": MIN20_PREFIX + "lightgbm poisson all binned",
-    "pra": MIN20_PREFIX + "lightgbm poisson all binned",
-}
+ADOPTED_MIN20_MODELS: Final[dict[str, str]] = dict.fromkeys(
+    MARKETS, MIN20_PREFIX + "lightgbm poisson all binned"
+)
 """The 20+ minute model for each market (set from the choice-season runs, README §7)."""
 
 LOGGED_COLUMNS: Final[frozenset[str]] = frozenset(
@@ -1419,7 +1408,7 @@ def dispersion_model(
     calibration: pd.DataFrame,
     mean: FloatArray,
     stat: str,
-    predictor: MeanPredictor | None = None,
+    predictor: MeanPredictor,
 ) -> AlphaPredictor:
     """Fit the dispersion on the calibration slice's scoring population; return its predictor.
 
@@ -1429,8 +1418,6 @@ def dispersion_model(
     """
     scoped = in_scope(calibration, chosen.min_expected_minutes or MIN_EXPECTED_MINUTES).to_numpy()
     if chosen.dispersion == "modeled":
-        if predictor is None:
-            raise ValueError("a modeled dispersion needs the mean model")
         return modeled_dispersion(calibration, mean, stat, scoped, predictor)
     if chosen.dispersion in ("binned_player", "binned_mean_player"):
         plain = "binned" if chosen.dispersion == "binned_player" else "binned_mean"
@@ -1456,8 +1443,6 @@ def dispersion_model(
         alpha = dist.fit_dispersion(actual, fitted)
         return lambda rows: np.full(len(rows), alpha)
     if chosen.dispersion == "binned_mean":
-        if predictor is None:
-            raise ValueError("a mean-binned dispersion needs the mean model")
         edges = dist.bin_edges(fitted, DISPERSION_BINS)
         by_mean = dist.fit_dispersion_binned(actual, fitted, fitted, edges)
         return lambda rows: dist.dispersion_for(predictor(rows), edges, by_mean)
@@ -1821,7 +1806,7 @@ def compare(
 def restrict(predictions: pd.DataFrame, floor: float) -> pd.DataFrame:
     """The rows of ``predictions`` for players expected to play at least ``floor`` minutes, scored."""
     keep = predictions["exp_min"] >= floor
-    return predictions[keep].assign(in_scope=predictions.loc[keep, "in_scope"])
+    return predictions[keep]
 
 
 def versus_general(
