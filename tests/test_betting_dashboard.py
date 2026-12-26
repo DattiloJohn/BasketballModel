@@ -17,6 +17,7 @@ from numpy.typing import NDArray
 
 from dashboards import build_betting_roi_dashboard as rd
 from dashboards import page_builder
+from src.modeling.win_model import ADOPTED_MODEL
 
 BOOKS = [{"key": "a", "name": "A"}, {"key": "b", "name": "B"}]
 
@@ -241,7 +242,7 @@ class TestPage(unittest.TestCase):
         self.assertIn("G.type[g] === 1 || G.type[g] === 2", template)
 
     def test_the_page_opens_on_the_adopted_model(self) -> None:
-        self.assertEqual(rd.LOGGED_MODELS["adopted"], rd.win_model.ADOPTED_MODEL)
+        self.assertEqual(rd.LOGGED_MODELS["adopted"], ADOPTED_MODEL)
         self.assertIn('focus: "adopted"', rd.FILES.template.read_text(encoding="utf-8"))
 
 

@@ -16,6 +16,7 @@ import pandas as pd
 from src.odds import odds_api_close as close
 from src.odds import odds_api_load as load
 from src.odds import odds_api_match as match
+from src.warehouse.warehouse_meta import materialize_table
 from tests.support import query_int, query_value
 
 BOS, NYK, LAC = 1610612738, 1610612752, 1610612746
@@ -123,12 +124,11 @@ class TestLoad(unittest.TestCase):
         counts = [f"SELECT count(*) FROM {build.table}" for build in
                   (load.BRONZE_BUILD, load.EVENTS_BUILD, load.PRICES_BUILD)]  # fmt: skip
         before = [query_int(self.connection, sql) for sql in counts]
-        real = load.materialize_table
 
         def fails_on_prices(connection: duckdb.DuckDBPyConnection, build: Any, sql: str) -> int:
             if build is load.PRICES_BUILD:
                 raise RuntimeError("stopped")
-            return real(connection, build, sql)
+            return materialize_table(connection, build, sql)
 
         with (
             mock.patch.object(load, "materialize_table", fails_on_prices),

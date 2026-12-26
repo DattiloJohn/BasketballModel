@@ -327,7 +327,7 @@ class TestPlayerBio(unittest.TestCase):
         connection = duckdb.connect()
         connection.execute("CREATE SCHEMA bronze")
         row = dict.fromkeys(fal.BIO_COLUMNS, 1) | {"season": 2025, "player_name": "A"}
-        good = pd.DataFrame([row]).drop(columns=fal.FETCHED_AT)
+        good = pd.DataFrame([row]).drop(columns="fetched_at")
         self.assertEqual(fal.load_bio(connection, good), 1)
         with self.assertRaises(duckdb.ConversionException):
             fal.load_bio(connection, good.assign(age="not a number"))
