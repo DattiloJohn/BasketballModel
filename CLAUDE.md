@@ -121,6 +121,14 @@ $PY -m mypy                                     # strict mode, must report 0 err
 $PY -m ruff check src tests dashboards && $PY -m ruff format --check src tests dashboards
 ```
 
+## Sharing the computer
+
+- **Tests:** while editing, run only the test files your change affects. Run the full suite once on the
+  final state, before a commit or PR, and again if the code changes after that.
+- **Heavy jobs:** `NBA_N_JOBS` caps one process, not the Mac (8 cores, 16 GB). Run one model search,
+  notebook run or warehouse rebuild at a time across all sessions and projects; check with `uptime` and
+  `ps` first. If two must overlap, give each `NBA_N_JOBS=2`.
+
 ## Conventions
 
 - Annotate every function. mypy runs strict with the Pydantic plugin. Pydantic models use
