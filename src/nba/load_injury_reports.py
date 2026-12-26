@@ -41,8 +41,9 @@ logger = get_logger(__name__)
 TABLE: Final[str] = "bronze.nba_injury_reports"
 BUILD: Final[TableBuild] = TableBuild(
     table=TABLE, layer="bronze",
-    sources=("src/nba/load_injury_reports.py", "src/nba/injury_report_parse.py"),
-    depends_on=("bronze.nba_player_game_log", "bronze.nba_team_rosters"),
+    sources=("src/nba/load_injury_reports.py", "src/nba/injury_report_parse.py",
+             "src/espn/injury_report.py"),
+    depends_on=("bronze.nba_player_game_log", "bronze.nba_team_rosters", "bronze.nba_schedule"),
     builder="python -m src.nba.load_injury_reports",
 )  # fmt: skip
 PLAYERS_SQL: Final[str] = """

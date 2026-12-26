@@ -7,6 +7,8 @@ import json
 import tempfile
 import unittest
 from pathlib import Path
+from typing import Any
+from unittest import mock
 
 import duckdb
 import pandas as pd
@@ -115,6 +117,25 @@ class TestLoad(unittest.TestCase):
         event["bookmakers"][0]["markets"][0]["outcomes"][0]["name"] = "Somebody"
         with self.assertRaisesRegex(ValueError, "neither team"):
             load.load_file(_write(bad), self.connection)
+
+    def test_a_failure_while_publishing_keeps_all_three_old_tables(self) -> None:
+        load.load_file(_write(_feed()[:1]), self.connection)
+        counts = [f"SELECT count(*) FROM {build.table}" for build in
+                  (load.BRONZE_BUILD, load.EVENTS_BUILD, load.PRICES_BUILD)]  # fmt: skip
+        before = [query_int(self.connection, sql) for sql in counts]
+        real = load.materialize_table
+
+        def fails_on_prices(connection: duckdb.DuckDBPyConnection, build: Any, sql: str) -> int:
+            if build is load.PRICES_BUILD:
+                raise RuntimeError("stopped")
+            return real(connection, build, sql)
+
+        with (
+            mock.patch.object(load, "materialize_table", fails_on_prices),
+            self.assertRaisesRegex(RuntimeError, "stopped"),
+        ):
+            load.load_file(_write(_feed()), self.connection)
+        self.assertEqual([query_int(self.connection, sql) for sql in counts], before)
 
     def test_a_repeated_instant_is_refused_and_nothing_is_published(self) -> None:
         records = _feed()
