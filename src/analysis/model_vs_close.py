@@ -29,6 +29,7 @@ from sklearn.pipeline import make_pipeline
 from sklearn.preprocessing import StandardScaler
 
 from src.analysis.diagnostic_predictions import load_walk_forward_table
+from src.analysis.oracles import close_sql, logit
 from src.core.sql_helpers import SqlText
 from src.modeling import win_model
 from src.warehouse.warehouse import connect
@@ -39,14 +40,6 @@ GAME_NUMBER_BINS: Final[tuple[int, ...]] = (0, 10, 20, 41, 72, 82, 200)
 FAVOURITE_BINS: Final[tuple[float, ...]] = (0, 0.1, 0.2, 0.3, 0.5)
 """Bins of the close favourite's margin over 50%."""
 RIDGE_ALPHAS: Final[FloatArray] = np.logspace(-1, 4, 20, dtype=np.float64)
-CLIP: Final[float] = 1e-4
-
-
-def close_sql() -> SqlText:
-    """Each game's no-vig consensus close (a benchmark)."""
-    return SqlText(
-        "SELECT game_id, close_home_prob_novig AS close FROM platinum.game_odds WHERE has_close"
-    )
 
 
 def game_number_sql() -> SqlText:
@@ -57,19 +50,12 @@ def game_number_sql() -> SqlText:
     )
 
 
-def logit(probability: ArrayLike) -> FloatArray:
-    """The log-odds, clipped away from 0 and 1."""
-    p = np.clip(np.asarray(probability, dtype=float), CLIP, 1 - CLIP)
-    return np.asarray(np.log(p / (1 - p)))
-
-
 def with_losses(games: pd.DataFrame, model: str) -> pd.DataFrame:
-    """Add each game's Brier for the model, the close and Elo, and ``gap`` (model - close)."""
+    """Add each game's Brier for the model and the close, and ``gap`` (model - close)."""
     label = games["label"].astype(float)
     out = games.assign(
         b_model=(games[model] - label) ** 2,
         b_close=(games["close"] - label) ** 2,
-        b_elo=(games["elo_prob_home"] - label) ** 2,
     )
     return out.assign(gap=out["b_model"] - out["b_close"])
 

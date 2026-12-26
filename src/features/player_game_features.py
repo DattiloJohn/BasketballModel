@@ -59,7 +59,6 @@ from typing import Final
 
 import duckdb
 
-from src.core.config import get_logger
 from src.core.sql_helpers import SqlText, count_rows, fetch_count, table_exists
 from src.features.player_availability import (
     GAME_SCORE_SQL,
@@ -78,8 +77,6 @@ from src.warehouse.warehouse_meta import (
     enforce_quality_rules,
     materialize_table,
 )
-
-logger = get_logger(__name__)
 
 SOURCES: Final[tuple[str, ...]] = (
     "src/features/player_game_features.py",

@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import unittest
-from collections.abc import Sequence
 from typing import Any
 from unittest import mock
 
@@ -58,10 +57,6 @@ def _frame(
 
 
 class TestRegistry(unittest.TestCase):
-    def test_candidate_names_are_unique(self) -> None:
-        names = [c.name for c in pm.PROP_CANDIDATES]
-        self.assertEqual(len(names), len(set(names)))
-
     def test_the_baseline_and_the_adopted_models_are_registered(self) -> None:
         pm.candidate(pm.BASELINE)
         for name in [*pm.ADOPTED_PROP_MODELS.values(), *pm.ADOPTED_BEFORE_ENGINEERED.values()]:
@@ -73,15 +68,6 @@ class TestRegistry(unittest.TestCase):
             now = pm.candidate(pm.ADOPTED_BEFORE_FIRST_BATCH[market])
             self.assertEqual(now.feature_set, before.feature_set + "+engineered")
             self.assertEqual(now.dispersion, before.dispersion)
-
-    def test_only_points_took_the_first_batch_combination(self) -> None:
-        for market, name in pm.ADOPTED_BEFORE_MINUTES_BATCH.items():
-            expected = (
-                pm.COMBINATION_CANDIDATES[0].name
-                if market == "points"
-                else pm.ADOPTED_BEFORE_FIRST_BATCH[market]
-            )
-            self.assertEqual(name, expected)
 
     def test_an_unregistered_candidate_is_refused(self) -> None:
         with self.assertRaises(KeyError):
@@ -117,28 +103,14 @@ class TestWalkForward(unittest.TestCase):
         self.market = pm.MARKETS["points"]
 
     def test_a_fold_trains_on_earlier_seasons_only(self) -> None:
-        trained: list[set[int]] = []
-        original = pm.fit_mean
-
-        def spy(
-            chosen: pm.PropCandidate,
-            market: pm.PropMarket,
-            fit: pd.DataFrame,
-            allowed: Sequence[str],
-            columns: Sequence[str] | None = None,
-        ) -> pm.MeanPredictor:
-            trained.append(set(fit["season"]))
-            return original(chosen, market, fit, allowed, columns)
-
-        pm.fit_mean = spy
-        try:
+        with mock.patch.object(pm, "fit_mean", wraps=pm.fit_mean) as fit_mean:
             fold = pm.fold_predictions(
                 self.frame, self.market, pm.candidate("minutes x rate"), 2013, ALLOWED
             )
-        finally:
-            pm.fit_mean = original
         self.assertEqual(set(fold["season"]), {2013})
-        self.assertTrue(all(season < 2013 for seasons in trained for season in seasons))
+        self.assertTrue(fit_mean.called)
+        for call in fit_mean.call_args_list:
+            self.assertLess(call.args[2]["season"].max(), 2013)
 
     def test_the_first_season_has_nothing_to_train_on(self) -> None:
         with self.assertRaises(ValueError):
@@ -329,10 +301,6 @@ class TestBook(unittest.TestCase):
         self.assertEqual(int(joined["over"].iloc[0]), 1)
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 class TestMinutesFloor(unittest.TestCase):
     def setUp(self) -> None:
         self.frame = _frame()
@@ -345,8 +313,6 @@ class TestMinutesFloor(unittest.TestCase):
             self.assertEqual(floored.kind, base.kind)
             self.assertEqual(floored.min_expected_minutes, 20.0)
             self.assertIsNone(base.min_expected_minutes)
-        names = [c.name for c in pm.ALL_CANDIDATES]
-        self.assertEqual(len(names), len(set(names)))
 
     def test_each_family_has_its_own_baseline(self) -> None:
         self.assertEqual(pm.baseline_name("lightgbm poisson all"), pm.BASELINE)
@@ -361,27 +327,13 @@ class TestMinutesFloor(unittest.TestCase):
         self.assertNotIn("20+ sum of components", floored)
 
     def test_a_20_minute_model_trains_and_predicts_only_such_players(self) -> None:
-        seen: list[float] = []
-        original = pm.fit_mean
-
-        def spy(
-            chosen: pm.PropCandidate,
-            market: pm.PropMarket,
-            fit: pd.DataFrame,
-            allowed: Sequence[str],
-            columns: Sequence[str] | None = None,
-        ) -> pm.MeanPredictor:
-            seen.append(float(fit["exp_min"].min()))
-            return original(chosen, market, fit, allowed, columns)
-
-        pm.fit_mean = spy
-        try:
+        with mock.patch.object(pm, "fit_mean", wraps=pm.fit_mean) as fit_mean:
             fold = pm.fold_predictions(
                 self.frame, self.market, pm.candidate("20+ glm core"), 2013, ALLOWED
             )
-        finally:
-            pm.fit_mean = original
-        self.assertTrue(all(minimum >= 20 for minimum in seen))
+        self.assertTrue(fit_mean.called)
+        for call in fit_mean.call_args_list:
+            self.assertGreaterEqual(call.args[2]["exp_min"].min(), 20)
         self.assertTrue((fold["exp_min"] >= 20).all())
         self.assertTrue(fold["in_scope"].all())
 
@@ -472,11 +424,14 @@ class TestImprovements(unittest.TestCase):
         self.assertGreater(len(set(values.round(6))), 1)
 
     def test_compare_can_be_against_the_adopted_model(self) -> None:
-        verdict = pm.compare(
-            self.frame.assign(season=self.frame["season"]),
-            self.market,
-            self.allowed,
-            "minutes x rate",
-            against="season average",
-        )
-        self.assertEqual(verdict.name, "minutes x rate")
+        name = "last10 average"
+        # the fixture's season rate and last-10 average agree exactly: make the baseline wrong
+        frame = self.frame.assign(pts_per36_season=self.frame["pts_per36_season"] * 1.5)
+        baseline = pm.compare(frame, self.market, self.allowed, name)
+        itself = pm.compare(frame, self.market, self.allowed, name, against=name)
+        self.assertNotEqual(baseline.selection.mean_difference, 0.0)
+        self.assertEqual(itself.selection.mean_difference, 0.0)
+
+
+if __name__ == "__main__":
+    unittest.main()

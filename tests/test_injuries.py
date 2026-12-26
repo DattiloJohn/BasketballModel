@@ -87,13 +87,24 @@ class TestDesignation(unittest.TestCase):
         self.assertEqual(fi.designation_for("listed as probable"), ("probable", None))
         self.assertEqual(fi.designation_for("did not return to Sunday's game"), (None, None))
 
-    def test_the_designation_nearest_the_weekday_wins(self) -> None:
-        comment = "Smith sat out Sunday. He is questionable for Monday's game."
-        self.assertEqual(fi.designation_for(comment), ("questionable", "sunday"))
-        self.assertEqual(
-            fi.designation_for("Smith, ruled out Sunday, is questionable for Tuesday."),
-            ("out", "sunday"),
-        )
+    def test_a_designation_takes_the_weekday_it_is_about(self) -> None:
+        expected = {
+            "Smith sat out Sunday. He is questionable for Monday's game.": (
+                "questionable",
+                "monday",
+            ),
+            "Smith sat out Sunday, questionable for Monday's game.": ("questionable", "monday"),
+            "Smith did not play Sunday. He is doubtful to play Monday.": ("doubtful", "monday"),
+            "In Monday's game he is doubtful.": ("doubtful", "monday"),
+            "Smith, ruled out Sunday, is questionable for Tuesday.": ("out", "sunday"),
+            "Ruled out for Friday's game. He was questionable after Wednesday's win.": (
+                "out",
+                "friday",
+            ),
+        }
+        for comment, designation in expected.items():
+            with self.subTest(comment):
+                self.assertEqual(fi.designation_for(comment), designation)
 
     def test_report_rows_and_types(self) -> None:
         frame = fi.fetch_report(lambda: PAYLOAD, now=datetime(2026, 10, 26, 18, tzinfo=UTC))

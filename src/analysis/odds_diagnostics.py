@@ -26,13 +26,13 @@ from numpy.typing import NDArray
 from scipy.optimize import brentq
 
 from src.analysis.diagnostic_predictions import COMPACT_MODEL, load_walk_forward_table
+from src.analysis.oracles import close_sql
 from src.core.sql_helpers import SqlText
 from src.modeling import win_model
 from src.warehouse.warehouse import connect
 
 FloatArray = NDArray[np.float64]
 
-DEVIG_METHODS: Final[tuple[str, ...]] = ("multiplicative", "additive", "power", "shin")
 POWER_BRACKET: Final[tuple[float, float]] = (0.5, 3.0)
 SHIN_MAX: Final[float] = 0.4
 """The largest share of insider money Shin's z is searched up to."""
@@ -226,13 +226,6 @@ def hourly_market_sql() -> SqlText:
     """)
 
 
-def close_sql() -> SqlText:
-    """Each game's no-vig consensus close."""
-    return SqlText(
-        "SELECT game_id, close_home_prob_novig AS p_close FROM platinum.game_odds WHERE has_close"
-    )
-
-
 def line_move(games: pd.DataFrame, model: str) -> dict[str, float]:
     """Slope of (close - market) on (model - market), and the share of big edges it moved toward.
 
@@ -282,7 +275,7 @@ def load_hourly(connection: duckdb.DuckDBPyConnection) -> pd.DataFrame:
     keep = ["game_id", "label", *LINE_VALUE_MODELS]
     return (
         connection.execute(hourly_market_sql()).df()
-        .merge(connection.execute(close_sql()).df(), on="game_id")
+        .merge(connection.execute(close_sql()).df().rename(columns={"close": "p_close"}), on="game_id")
         .merge(table[keep], on="game_id")
     )  # fmt: skip
 

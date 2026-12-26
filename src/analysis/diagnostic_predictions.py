@@ -61,7 +61,6 @@ def walk_forward_table(
     frame: pd.DataFrame,
     allowed: Sequence[str],
     names: Sequence[str] = DIAGNOSTIC_MODELS,
-    use_cache: bool = True,
 ) -> pd.DataFrame:
     """Every model's walk-forward probability on 2012-2025, one column per model.
 
@@ -74,7 +73,7 @@ def walk_forward_table(
     keys = pd.DataFrame()
     for name in names:
         predictions = win_model.predictions_for(
-            registered[name], frame, allowed, seasons, use_cache=use_cache
+            registered[name], frame, allowed, seasons, use_cache=True
         ).set_index("game_id")
         parts.append(predictions["probability"].rename(name))
         keys = predictions[list(KEY_COLUMNS)]
@@ -83,12 +82,8 @@ def walk_forward_table(
     return table.merge(frame[context], on="game_id", how="left")
 
 
-def load_walk_forward_table(
-    connection: duckdb.DuckDBPyConnection,
-    names: Sequence[str] = DIAGNOSTIC_MODELS,
-    use_cache: bool = True,
-) -> pd.DataFrame:
+def load_walk_forward_table(connection: duckdb.DuckDBPyConnection) -> pd.DataFrame:
     """:func:`walk_forward_table` on the warehouse's training frame and allowlist."""
     frame = win_model.load_training_frame(connection)
     allowed = win_model.allowed_columns_of(connection)
-    return walk_forward_table(frame, allowed, names, use_cache)
+    return walk_forward_table(frame, allowed)

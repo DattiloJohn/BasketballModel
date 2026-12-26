@@ -40,6 +40,8 @@ class TestArenas(unittest.TestCase):
         self.assertEqual(arenas.home_arena(1610612744, 2018).name, "Oracle Arena")
         self.assertEqual(arenas.home_arena(1610612744, 2019).name, "Chase Center")
         self.assertEqual(arenas.home_arena(1610612746, 2024).name, "Intuit Dome")
+        raptors = [arenas.home_arena(1610612761, season).name for season in (2019, 2020, 2021)]
+        self.assertEqual(raptors, ["Scotiabank Arena", "Amalie Arena", "Scotiabank Arena"])
 
     def test_distances(self) -> None:
         boston, lakers = arenas.home_arena(BOS, 2024), arenas.home_arena(LAL, 2024)
@@ -151,13 +153,13 @@ class TestStandingsAndContext(unittest.TestCase):
         self.assertEqual(second["conference_rank"], 1)
 
     def test_tank_mode_only_from_february(self) -> None:
-        table = standings.table_on(pd.DataFrame({"team_id": [BOS], "won": [False]}), 2024)
-        self.assertEqual(
-            standings.team_values(table, BOS, 2024, date(2024, 12, 1))["tank_mode"], 0.0
-        )
-        self.assertEqual(
-            standings.team_values(table, BOS, 2024, date(2025, 2, 2))["tank_mode"], 1.0
-        )
+        boston = standings.TEAM_INDEX[BOS]
+        wins, games = np.zeros(len(standings.TEAM_IDS)), np.zeros(len(standings.TEAM_IDS))
+        games[boston] = 1  # one loss
+        table = standings.table_from_counts(wins, games, 2024)
+        for day, expected in ((date(2024, 12, 1), 0.0), (date(2025, 2, 2), 1.0)):
+            values = standings.table_values(table, boston, 2024, day)
+            self.assertEqual(values["tank_mode"], expected)
 
 
 def _league() -> duckdb.DuckDBPyConnection:
@@ -233,7 +235,7 @@ class TestRosterDetail(unittest.TestCase):
                 "first_season": [2015, 2024, 2013], "player_id": [1, 2, 3],
             }
         )  # fmt: skip
-        values = roster_detail.team_values(group)
+        values = roster_detail.rotation_values(roster_detail.rotation_arrays(group))
         self.assertEqual(values["star_missing"], 1.0)
         self.assertEqual(values["top2_missing_strength"], 9.0)
         self.assertEqual(values["star_rating"], 12.0)
@@ -254,8 +256,8 @@ class TestRosterDetail(unittest.TestCase):
              "missed_team_games": [0] * 7, "age": [25.0] * 7, "height": [78.0] * 7,
              "draft_year": [2018.0] * 7, "first_season": [2018] * 7, "player_id": list(range(7))}
         )  # fmt: skip
-        forward = roster_detail.team_values(group)
-        backward = roster_detail.team_values(group.iloc[::-1])
+        forward = roster_detail.rotation_values(roster_detail.rotation_arrays(group))
+        backward = roster_detail.rotation_values(roster_detail.rotation_arrays(group.iloc[::-1]))
         self.assertEqual(forward, backward)
         self.assertEqual(forward["starters_strength"], 25.0)
 
@@ -266,13 +268,37 @@ class TestAdvancedLogs(unittest.TestCase):
             {"name": "TeamGameLogs", "headers": headers, "rowSet": rows}
         )
 
+    def test_a_game_being_played_is_left_out_until_it_is_final(self) -> None:
+        chosen = fal.measure("team_misc")
+        headers = ["GAME_ID", "TEAM_ID", "GAME_DATE", "WL", *chosen.columns]
+        request = fal.LogRequest(measure="team_misc", season=2024, season_type="Regular Season")
+
+        def frame(second_result: str | None, value: int) -> pd.DataFrame:
+            rows: list[list[object]] = [
+                [game_id, BOS, "2024-11-01T00:00:00", result, *[points] * len(chosen.columns)]
+                for game_id, result, points in (
+                    ("0022400001", "W", 40),
+                    ("0022400002", second_result, value),
+                )
+            ]
+            return fal.log_frame(request, self._result(headers, rows))
+
+        connection = duckdb.connect()
+        self.assertEqual(fal.load_into(connection, chosen, frame(None, 5)), 1)
+        self.assertEqual(fal.load_into(connection, chosen, frame("L", 50)), 1)
+        stored = connection.execute(
+            f"SELECT pts_paint FROM {chosen.table} ORDER BY game_id"
+        ).fetchall()
+        self.assertEqual(stored, [(40.0,), (50.0,)])
+
     def test_frame_and_idempotent_load(self) -> None:
         chosen = fal.measure("team_misc")
-        headers = ["GAME_ID", "TEAM_ID", "GAME_DATE", *chosen.columns, "EXTRA"]
+        headers = ["GAME_ID", "TEAM_ID", "GAME_DATE", "WL", *chosen.columns, "EXTRA"]
         row: list[object] = [
             "0022400001",
             BOS,
             "2024-11-01T00:00:00",
+            "W",
             *range(len(chosen.columns)),
             9,
         ]

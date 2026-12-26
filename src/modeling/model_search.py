@@ -55,7 +55,7 @@ from sports_core.model_search import ProbabilityEnsemble as ProbabilityEnsemble
 from sports_core.model_search import ShrinkageFit as ShrinkageFit
 from sports_core.model_search import ShrinkageWrapper as ShrinkageWrapper
 
-from src.core.config import PROJECT_ROOT, get_logger, get_settings
+from src.core.config import PROJECT_ROOT, get_settings
 from src.features.feature_sets import build_feature_set, load_allowed_feature_columns
 from src.modeling import win_model
 from src.modeling.model_runs import environment, input_hash
@@ -70,8 +70,6 @@ from src.modeling.run_models import (
     logistic_builder,
 )
 from src.warehouse.warehouse import connect
-
-logger = get_logger(__name__)
 
 N_JOBS: Final[int] = get_settings().runtime.n_jobs
 SEARCH_SETTINGS: Final[SearchSettings] = SearchSettings(seed=SEED, n_jobs=N_JOBS)
@@ -299,7 +297,7 @@ def winner_builder(result: ModelSearchResult) -> EstimatorBuilder:
 # Inputs and references
 # ---------------------------------------------------------------------------
 class SearchInputs(NamedTuple):
-    """The adopted model's inputs for every played game from 2011-12, in game order."""
+    """The inputs of ``win_model.FAMILY_BASELINE`` for every played game from 2011-12, in game order."""
 
     features: Features
     labels: Labels

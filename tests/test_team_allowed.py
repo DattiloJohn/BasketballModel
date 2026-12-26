@@ -21,25 +21,23 @@ def _game(game_id: str, date: str, season: int, opponent_assists: int) -> list[d
     return rows
 
 
-def _table() -> pd.DataFrame:
+def _table(*games: list[dict[str, object]]) -> pd.DataFrame:
     connection = duckdb.connect()
-    load_league(
-        connection,
-        [
-            _game("001", "2024-11-01", 2024, 20),
-            _game("003", "2024-11-03", 2024, 30),
-            _game("005", "2024-11-05", 2024, 10),
-            _game("101", "2025-11-01", 2025, 25),
-        ],
-    )
+    load_league(connection, list(games))
     spine = warehouse.game_spine_sql().split("UNION ALL")[0]
     frame = connection.execute(ta.team_allowed_sql(spine)).df()
-    return frame[frame["team_id"] == A].set_index("game_id")
+    return frame.set_index("game_id")
 
 
 class TestTeamAllowed(unittest.TestCase):
     def setUp(self) -> None:
-        self.table = _table()
+        table = _table(
+            _game("001", "2024-11-01", 2024, 20),
+            _game("003", "2024-11-03", 2024, 30),
+            _game("005", "2024-11-05", 2024, 10),
+            _game("101", "2025-11-01", 2025, 25),
+        )
+        self.table = table[table["team_id"] == A]
 
     def test_the_season_opener_has_no_history(self) -> None:
         self.assertTrue(pd.isna(self.table.loc["001", "opp_ast_per100"]))
@@ -52,16 +50,10 @@ class TestTeamAllowed(unittest.TestCase):
         self.assertGreater(third, second)  # the 30-assist game entered after game 003
 
     def test_tonights_box_score_never_enters(self) -> None:
-        connection = duckdb.connect()
-        load_league(
-            connection,
-            [_game("001", "2024-11-01", 2024, 20), _game("003", "2024-11-03", 2024, 99)],
-        )
-        spine = warehouse.game_spine_sql().split("UNION ALL")[0]
-        frame = connection.execute(ta.team_allowed_sql(spine)).df()
-        quiet = frame[(frame["team_id"] == A) & (frame["game_id"] == "003")]
+        table = _table(_game("001", "2024-11-01", 2024, 20), _game("003", "2024-11-03", 2024, 99))
+        loud = table[table["team_id"] == A].loc[["003"], "opp_ast_per100"]
         base = self.table.loc[["003"], "opp_ast_per100"]
-        self.assertEqual(float(quiet["opp_ast_per100"].iloc[0]), float(base.iloc[0]))
+        self.assertEqual(float(loud.iloc[0]), float(base.iloc[0]))
 
     def test_the_recent_window_matches_the_season_early_in_a_season(self) -> None:
         row = self.table.loc["005"]
@@ -70,10 +62,7 @@ class TestTeamAllowed(unittest.TestCase):
         )
 
     def test_two_rows_per_game(self) -> None:
-        connection = duckdb.connect()
-        load_league(connection, [_game("001", "2024-11-01", 2024, 20)])
-        spine = warehouse.game_spine_sql().split("UNION ALL")[0]
-        self.assertEqual(len(connection.execute(ta.team_allowed_sql(spine)).df()), 2)
+        self.assertEqual(len(_table(_game("001", "2024-11-01", 2024, 20))), 2)
 
 
 if __name__ == "__main__":

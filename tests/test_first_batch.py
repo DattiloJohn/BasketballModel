@@ -90,17 +90,20 @@ class TestWeightedLogistic(unittest.TestCase):
             plain.predict_proba(x)[:, 1], weighted.predict_proba(x)[:, 1], rtol=1e-6
         )
 
-    def test_a_weighted_walk_forward_gives_probabilities(self) -> None:
+    def test_a_half_life_changes_the_walk_forward(self) -> None:
         frame = _frame()
-        predictions = run_models.walk_forward_predictions(
-            frame[["x"]],
-            frame["label"],
-            frame["season"],
-            run_models.WeightedLogisticBuilder(1.0),
-            (2013, 2014),
-            policy=run_models.TrainingPolicy(half_life_seasons=1.0),
-        )
-        self.assertTrue(predictions["probability"].between(0, 1).all())
+
+        def predictions(half_life: float | None) -> pd.Series[float]:
+            return run_models.walk_forward_predictions(
+                frame[["x"]],
+                frame["label"],
+                frame["season"],
+                run_models.WeightedLogisticBuilder(1.0),
+                (2013, 2014),
+                policy=run_models.TrainingPolicy(half_life_seasons=half_life),
+            )["probability"]
+
+        self.assertFalse(np.allclose(predictions(1.0), predictions(None)))
 
 
 class TestMarginRidge(unittest.TestCase):

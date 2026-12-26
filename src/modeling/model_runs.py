@@ -50,9 +50,7 @@ __all__ = [
     "CodeState",
     "ModelRun",
     "code_state",
-    "create_meta_tables",
     "data_versions",
-    "ensure_run_tables",
     "environment",
     "input_hash",
     "insert_frame",
@@ -201,13 +199,6 @@ def season_rows(run_id: str, games: pd.DataFrame) -> pd.DataFrame:
     return pd.DataFrame(rows)
 
 
-def ensure_run_tables(connection: duckdb.DuckDBPyConnection) -> None:
-    """Create the run tables if absent."""
-    connection.execute("CREATE SCHEMA IF NOT EXISTS meta")
-    for statement in _TABLE_DDL:
-        connection.execute(statement)
-
-
 def record_run(
     connection: duckdb.DuckDBPyConnection,
     *,
@@ -250,7 +241,7 @@ def record_run(
         roc_auc=pooled.roc_auc,
         accuracy=pooled.accuracy,
     )
-    ensure_run_tables(connection)
+    create_meta_tables(connection, _TABLE_DDL)
     connection.execute("BEGIN TRANSACTION")
     try:
         insert_frame(connection, RUNS_TABLE, pd.DataFrame([run.model_dump()]))
@@ -265,7 +256,7 @@ def record_run(
 
 def load_runs(connection: duckdb.DuckDBPyConnection) -> pd.DataFrame:
     """Recorded runs, newest first (empty when none were recorded)."""
-    ensure_run_tables(connection)
+    create_meta_tables(connection, _TABLE_DDL)
     return connection.execute(
         f"SELECT run_id, run_at, name, code_version, dirty, games, brier, log_loss, roc_auc, "
         f"accuracy FROM {RUNS_TABLE} ORDER BY run_at DESC"

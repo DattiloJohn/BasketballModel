@@ -23,7 +23,6 @@ from typing import Final
 import numpy as np
 import pandas as pd
 from lightgbm import LGBMClassifier
-from numpy.typing import NDArray
 from scipy.stats import norm
 from sklearn.metrics import roc_auc_score
 from sklearn.model_selection import StratifiedKFold
@@ -31,7 +30,6 @@ from sklearn.model_selection import StratifiedKFold
 from src.analysis.oracles import leave_one_season_out
 from src.modeling.calibration_metrics import PairedBrierComparison
 
-FloatArray = NDArray[np.float64]
 FLOOR: Final[float] = 1e-6
 
 # ---------------------------------------------------------------- 50: prediction ladder

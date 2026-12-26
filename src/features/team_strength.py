@@ -22,7 +22,7 @@ from __future__ import annotations
 import argparse
 import itertools
 import sys
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping, Sequence
 from typing import Final
 
 import duckdb
@@ -30,18 +30,15 @@ import numpy as np
 import pandas as pd
 from pydantic import BaseModel, ConfigDict
 
-from src.core.config import get_logger
 from src.warehouse.warehouse import connect, load_game_spine
 from src.warehouse.warehouse_meta import (
     QualityRule,
     TableBuild,
     atomic_build,
     enforce_quality_rules,
-    materialize_table,
+    materialize_frame,
     range_rule,
 )
-
-logger = get_logger(__name__)
 
 SOURCES: Final[tuple[str, ...]] = (
     "src/features/team_strength.py",
@@ -160,7 +157,6 @@ def build_team_strength(connection: duckdb.DuckDBPyConnection) -> int:
     """Create ``gold.team_strength`` from the game spine, record it and run its quality gates."""
     games = load_game_spine(connection)
     strength = team_strength_frame(games)
-    connection.register("_team_strength", strength)
     has_upcoming = bool((~games["played"]).any())
     build = TableBuild(
         table=TABLE,
@@ -169,14 +165,7 @@ def build_team_strength(connection: duckdb.DuckDBPyConnection) -> int:
         depends_on=("silver.games", *(("silver.upcoming_games",) if has_upcoming else ())),
         builder=BUILDER_COMMAND,
     )
-    try:
-        rows = materialize_table(
-            connection,
-            build,
-            "SELECT game_id, home_elo_pre, away_elo_pre, elo_prob_home FROM _team_strength",
-        )
-    finally:
-        connection.unregister("_team_strength")
+    rows = materialize_frame(connection, build, strength)
     enforce_quality_rules(connection, TABLE, quality_rules(strength, len(games)))
     return rows
 
@@ -207,21 +196,25 @@ def quality_rules(strength: pd.DataFrame, spine_games: int) -> list[QualityRule]
 # ---------------------------------------------------------------------------
 # Tuning
 # ---------------------------------------------------------------------------
-def tuning_brier(games: pd.DataFrame, settings: EloSettings) -> float:
-    """Elo's Brier on played games of seasons ``FIRST_SCORED_SEASON..LAST_TUNING_SEASON``."""
-    probabilities = elo_ratings(games, settings)["elo_prob_home"]
+def tuning_brier(games: pd.DataFrame, probabilities: pd.Series[float]) -> float:
+    """Brier on played games of seasons ``FIRST_SCORED_SEASON..LAST_TUNING_SEASON``."""
     scored = games["played"] & games["season"].between(FIRST_SCORED_SEASON, LAST_TUNING_SEASON)
     outcome = (games.loc[scored, "home_score"] > games.loc[scored, "away_score"]).astype(float)
     return float(((probabilities[scored] - outcome) ** 2).mean())
 
 
-def tune_elo(games: pd.DataFrame) -> pd.DataFrame:
-    """Brier of every :data:`TUNING_GRID` setting on the tuning seasons, best first."""
-    names = list(TUNING_GRID)
+def tune[Settings: BaseModel](
+    games: pd.DataFrame,
+    settings_type: type[Settings],
+    grid: Mapping[str, Sequence[float]],
+    predict: Callable[[pd.DataFrame, Settings], pd.Series[float]],
+) -> pd.DataFrame:
+    """Brier of every setting in ``grid`` on the tuning seasons, best first."""
     results = []
-    for values in itertools.product(*TUNING_GRID.values()):
-        settings = EloSettings(**dict(zip(names, values, strict=True)))
-        results.append({**settings.model_dump(), "brier": tuning_brier(games, settings)})
+    for values in itertools.product(*grid.values()):
+        settings = settings_type(**dict(zip(grid, values, strict=True)))
+        brier = tuning_brier(games, predict(games, settings))
+        results.append({**settings.model_dump(), "brier": brier})
     return pd.DataFrame(results).sort_values("brier").reset_index(drop=True)
 
 
@@ -233,7 +226,10 @@ def main(argv: list[str] | None = None) -> int:
     if arguments.tune:
         with connect(read_only=True) as connection:
             games = load_game_spine(connection)
-        print(tune_elo(games).round(5).to_string())
+        table = tune(
+            games, EloSettings, TUNING_GRID, lambda g, s: elo_ratings(g, s)["elo_prob_home"]
+        )
+        print(table.round(5).to_string())
         return 0
     with connect() as connection:
         rows = build_team_strength(connection)

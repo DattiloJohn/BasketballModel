@@ -37,9 +37,6 @@ from src.warehouse.warehouse import connect
 DEFAULT_INVERSE_REGULARIZATION: Final[float] = 0.01
 """C of the ablation's logistic regressions: the all-columns candidate chosen on 2012-2018."""
 FULL_SET: Final[str] = "all groups"
-COLUMNS: Final[tuple[str, ...]] = (
-    "n_inputs", "brier_choose", "brier_confirm", "change_choose", "change_confirm",
-)  # fmt: skip
 
 
 def input_sets(groups: Mapping[str, Sequence[str]]) -> dict[str, list[str]]:
@@ -93,7 +90,7 @@ def group_ablation(
     brier_choose = [float(np.mean(b.reindex(choose))) for b in briers]
     brier_confirm = [float(np.mean(b.reindex(confirm))) for b in briers]
     full = list(sets).index(FULL_SET)
-    table = pd.DataFrame(
+    return pd.DataFrame(
         {
             "n_inputs": [len(columns) for columns in sets.values()],
             "brier_choose": brier_choose,
@@ -103,7 +100,6 @@ def group_ablation(
         },
         index=pd.Index(list(sets), name="inputs"),
     )
-    return table[list(COLUMNS)]
 
 
 def helping_groups(

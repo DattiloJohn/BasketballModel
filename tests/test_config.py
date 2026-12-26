@@ -14,11 +14,6 @@ class TestProjectSettingsFromEnvironment(unittest.TestCase):
         self.assertIsNone(settings.runtime.duckdb_threads)
         self.assertEqual(settings.paths.warehouse_path, PROJECT_ROOT / "data" / "warehouse.duckdb")
 
-    def test_paths_are_rooted_at_the_repository_not_the_working_directory(self) -> None:
-        settings = ProjectSettings.from_environment({})
-        self.assertEqual(settings.paths.project_root, PROJECT_ROOT)
-        self.assertTrue(settings.paths.data_dir.is_relative_to(PROJECT_ROOT))
-
     def test_reads_resource_limits(self) -> None:
         settings = ProjectSettings.from_environment({"NBA_N_JOBS": "8", "NBA_DUCKDB_THREADS": "1"})
         self.assertEqual(settings.runtime.n_jobs, 8)

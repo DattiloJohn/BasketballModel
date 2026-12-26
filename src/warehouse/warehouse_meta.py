@@ -32,7 +32,7 @@ import pandas as pd
 from pydantic import BaseModel, ConfigDict, field_validator
 
 from src.core.config import PROJECT_ROOT, get_logger
-from src.core.sql_helpers import QualifiedTableName, SqlText, count_rows, fetch_count
+from src.core.sql_helpers import QualifiedTableName, SqlText, count_rows, table_exists
 
 Layer: TypeAlias = Literal["bronze", "silver", "gold", "platinum"]
 FreshnessStatus: TypeAlias = Literal["ok", "stale", "legacy", "untracked"]
@@ -208,18 +208,6 @@ def add_fetched_at(connection: duckdb.DuckDBPyConnection, table: QualifiedTableN
     connection.execute(f"ALTER TABLE {table} ADD COLUMN IF NOT EXISTS {FETCHED_AT} TIMESTAMPTZ")
 
 
-def meta_table_exists(connection: duckdb.DuckDBPyConnection, table: str) -> bool:
-    """Return whether ``meta.<table>`` exists (read-only safe)."""
-    return (
-        fetch_count(
-            connection,
-            "SELECT count(*) FROM information_schema.tables WHERE table_schema = 'meta' AND table_name = ?",
-            [table],
-        )
-        > 0
-    )
-
-
 # ---------------------------------------------------------------------------
 # Provenance
 # ---------------------------------------------------------------------------
@@ -298,36 +286,6 @@ def materialize_frame(
         connection.unregister(view)
 
 
-def adopt_existing_table(connection: duckdb.DuckDBPyConnection, build: TableBuild) -> bool:
-    """Record provenance for a table that was loaded earlier, without re-stamping it.
-
-    Used for raw bronze tables whose landing files are gone: the data is current, and
-    moving its build time forward would wrongly make every downstream table stale.
-
-    Returns:
-        ``True`` if a new record was written, ``False`` if one already existed.
-    """
-    ensure_meta_tables(connection)
-    existing = fetch_count(
-        connection, "SELECT count(*) FROM meta.build_state WHERE table_name = ?", [build.table]
-    )
-    if existing:
-        connection.execute(
-            "UPDATE meta.build_state SET code_sources = ?, depends_on = ?, builder = ?, "
-            "code_fingerprint = ? WHERE table_name = ? AND code_sources IS NULL",
-            [
-                list(build.sources),
-                list(build.depends_on),
-                build.builder,
-                source_fingerprint(build.sources),
-                build.table,
-            ],
-        )
-        return False
-    record_build(connection, build)
-    return True
-
-
 def record_layer_run(
     connection: duckdb.DuckDBPyConnection,
     run_id: int,
@@ -381,7 +339,7 @@ def read_build_state(
     connection: duckdb.DuckDBPyConnection,
 ) -> dict[QualifiedTableName, BuildStateRow]:
     """Return every ``meta.build_state`` row keyed by table name (empty if untracked)."""
-    if not meta_table_exists(connection, "build_state"):
+    if not table_exists(connection, "meta", "build_state"):
         return {}
     columns = {row[0] for row in connection.execute("DESCRIBE meta.build_state").fetchall()}
     has_provenance = {"code_sources", "depends_on", "builder"} <= columns
@@ -521,28 +479,9 @@ def _layer_sort_key(verdict: TableFreshness) -> tuple[int, str]:
     return layer_rank.get(verdict.layer, len(LAYER_ORDER)), verdict.table
 
 
-def table_freshness(
-    connection: duckdb.DuckDBPyConnection, table: QualifiedTableName
-) -> FreshnessStatus | None:
-    """``table``'s freshness verdict (as ``--check`` reports it), or ``None`` if unrecorded."""
-    state = read_build_state(connection)
-    if table not in state:
-        return None
-    return _FreshnessEvaluator(state).verdict(table).status
-
-
 # ---------------------------------------------------------------------------
 # Data quality
 # ---------------------------------------------------------------------------
-def zero_rules(report: BaseModel, check_names: Sequence[str]) -> list[QualityRule]:
-    """Rules requiring each named numeric field of ``report`` to equal zero."""
-    values = report.model_dump()
-    return [
-        QualityRule(check_name=name, passed=values[name] == 0, detail=f"{name} = {values[name]}")
-        for name in check_names
-    ]
-
-
 def range_rule(check_name: str, value: float | None, minimum: float, maximum: float) -> QualityRule:
     """Rule requiring ``minimum <= value <= maximum``."""
     passed = value is not None and minimum <= value <= maximum

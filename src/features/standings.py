@@ -35,7 +35,6 @@ import pandas as pd
 from numpy.typing import NDArray
 
 from src.core.arenas import TEAM_GROUPS
-from src.core.config import get_logger
 from src.core.frames import records
 from src.features.schedule_context import REGULAR_SEASON_GAMES, SEASON_GAMES
 from src.nba.stats_api import FIRST_PLAY_IN_SEASON
@@ -47,8 +46,6 @@ from src.warehouse.warehouse_meta import (
     enforce_quality_rules,
     materialize_frame,
 )
-
-logger = get_logger(__name__)
 
 SOURCES: Final[tuple[str, ...]] = (
     "src/features/standings.py",
@@ -99,32 +96,6 @@ def table_from_counts(wins: NDArray[np.float64], games: NDArray[np.float64], sea
         rank[members] = (pct[members][None, :] > pct[members][:, None]).sum(axis=1) + 1.0
     remaining = np.clip(SEASON_GAMES.get(season, REGULAR_SEASON_GAMES) - games, 0, None)
     return Table(CONFERENCES, wins, games - wins, games, pct, rank, remaining)
-
-
-def table_on(results: pd.DataFrame, season: int) -> pd.DataFrame:
-    """The standings from ``results`` (one row per team-game won or lost): wins, losses, rank."""
-    wins, games = np.zeros(len(TEAM_IDS)), np.zeros(len(TEAM_IDS))
-    record = results.groupby("team_id")["won"].agg(wins="sum", games="size")
-    for team, row in record.iterrows():
-        if team in TEAM_INDEX:
-            wins[TEAM_INDEX[team]], games[TEAM_INDEX[team]] = row["wins"], row["games"]
-    table = table_from_counts(wins, games, season)
-    return pd.DataFrame({"team_id": list(TEAM_IDS), **table._asdict()})
-
-
-def _table_of(frame: pd.DataFrame) -> Table:
-    return Table(
-        *(
-            frame[field].to_numpy(dtype=str if field == "conference" else float)
-            for field in Table._fields
-        )
-    )
-
-
-def team_values(table: pd.DataFrame, team: int, season: int, day: date) -> dict[str, float]:
-    """One team's standings columns from the conference table (:func:`table_on`)."""
-    position = int(np.flatnonzero(table["team_id"].to_numpy() == team)[0])
-    return table_values(_table_of(table), position, season, day)
 
 
 def table_values(table: Table, position: int, season: int, day: date) -> dict[str, float]:

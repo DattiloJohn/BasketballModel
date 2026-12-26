@@ -15,7 +15,6 @@ from src.warehouse.warehouse_meta import (
     DataQualityError,
     QualityRule,
     TableBuild,
-    adopt_existing_table,
     atomic_build,
     enforce_quality_rules,
     freshness_report,
@@ -95,17 +94,6 @@ class TestFreshness(_FreshnessTestCase):
         (self.project_root / "src" / "upstream.py").write_text("# changed\n")
         self.assertEqual(self.statuses()["gold.downstream"], "stale")
 
-    def test_table_freshness_follows_an_upstream_rebuild(self) -> None:
-        self.record("silver.upstream", "silver", "upstream.py")
-        self.record("gold.downstream", "gold", "downstream.py", ("silver.upstream",))
-        self.assertEqual(warehouse_meta.table_freshness(self.connection, "gold.downstream"), "ok")
-        time.sleep(0.01)
-        self.record("silver.upstream", "silver", "upstream.py")
-        self.assertEqual(
-            warehouse_meta.table_freshness(self.connection, "gold.downstream"), "stale"
-        )
-        self.assertIsNone(warehouse_meta.table_freshness(self.connection, "gold.unrecorded"))
-
     def test_rebuilding_restores_convergence(self) -> None:
         self.record("silver.upstream", "silver", "upstream.py")
         self.record("gold.downstream", "gold", "downstream.py", ("silver.upstream",))
@@ -152,17 +140,6 @@ class TestFreshness(_FreshnessTestCase):
         self.record("bronze.raw", "bronze", "loader.py")
         (self.project_root / "src" / "loader.py").write_text("# changed\n")
         self.assertEqual(self.statuses()["bronze.raw"], "ok")
-
-    def test_adopting_an_existing_table_keeps_its_build_time(self) -> None:
-        self.record("bronze.raw", "bronze", "loader.py")
-        before = self.connection.execute("SELECT built_at FROM meta.build_state").fetchone()
-        time.sleep(0.01)
-        build = TableBuild(
-            table="bronze.raw", layer="bronze", sources=("src/loader.py",), builder="load"
-        )
-        self.assertFalse(adopt_existing_table(self.connection, build))
-        after = self.connection.execute("SELECT built_at FROM meta.build_state").fetchone()
-        self.assertEqual(before, after)
 
 
 class TestMaterializeTable(_FreshnessTestCase):

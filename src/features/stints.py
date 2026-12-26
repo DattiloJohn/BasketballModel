@@ -28,7 +28,6 @@ logger = get_logger(__name__)
 PLAYERS_PER_SIDE: Final[int] = 5
 FREE_THROW_WEIGHT: Final[float] = 0.44
 SIDES: Final[tuple[str, str]] = ("home", "away")
-COUNTS: Final[tuple[str, ...]] = ("pts", "fga", "fg3a", "fg3m", "fta", "ftm", "oreb", "tov")
 
 
 _POINTS_TAG: Final[str] = r"\(\d+ PTS\)"
@@ -55,8 +54,6 @@ def snap_rotation(rotation: pd.DataFrame, pbp: pd.DataFrame) -> pd.DataFrame:
         pbp.loc[pbp["action_type"] == "Substitution", "elapsed"].to_numpy(dtype=np.int64),
         np.array([period_start(p) for p in range(1, 20) if period_start(p) <= end], dtype=np.int64),
     ]))  # fmt: skip
-    if anchors.size == 0:
-        return rotation
 
     def snap(times: pd.Series[int]) -> NDArray[np.int64]:
         values = times.to_numpy(dtype=np.int64)
@@ -240,27 +237,3 @@ def starters(rotation: pd.DataFrame) -> pd.DataFrame:
     """Idea 2: the players in at tip-off (``in_time`` 0), one row per game, team and player."""
     first = rotation[rotation["in_time"] == 0]
     return first[["game_id", "team_id", "player_id"]].drop_duplicates().reset_index(drop=True)
-
-
-def boundary_points_share(pbp: pd.DataFrame, rotation: pd.DataFrame) -> float:
-    """Share of the game's points scored at the exact time of a substitution (attribution risk)."""
-    if pbp.empty or rotation.empty:
-        return 0.0
-    points = play_points(pbp).to_numpy(dtype=float)
-    at = np.isin(pbp["elapsed"], np.concatenate([rotation["in_time"], rotation["out_time"]]))
-    total = float(points.sum())
-    return float(points[at].sum()) / total if total else 0.0
-
-
-def player_seconds(stints: pd.DataFrame) -> pd.DataFrame:
-    """Each player's seconds on the floor in each game, from the stints."""
-    parts = [
-        stints[["game_id", f"{side}_{slot}", "seconds"]].rename(columns={f"{side}_{slot}": "player_id"})
-        for side in SIDES for slot in range(1, PLAYERS_PER_SIDE + 1)
-    ]  # fmt: skip
-    long = pd.concat(parts, ignore_index=True)
-    long = long[long["player_id"] != 0]
-    seconds: pd.DataFrame = long.groupby(["game_id", "player_id"], as_index=False)[
-        ["seconds"]
-    ].sum()
-    return seconds

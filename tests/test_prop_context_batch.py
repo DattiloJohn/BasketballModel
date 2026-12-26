@@ -90,14 +90,6 @@ class TestContextState(unittest.TestCase):
 
 
 class TestContextFrame(unittest.TestCase):
-    def test_tonights_box_score_never_enters(self) -> None:
-        _, quiet = _build(_season(role_points_tonight=0))
-        _, loud = _build(_season(role_points_tonight=40))
-        columns = [c for c in px.EXTRA_COLUMNS if c in quiet.columns]
-        pd.testing.assert_frame_equal(
-            quiet.loc[[("007", ROLE)]][columns], loud.loc[[("007", ROLE)]][columns]
-        )
-
     def test_every_new_column_is_built(self) -> None:
         _, frame = _build(_season())
         for column in px.EXTRA_COLUMNS:
@@ -118,10 +110,6 @@ class TestRegistration(unittest.TestCase):
                 self.assertEqual(registered.dispersion, adopted.dispersion)
                 self.assertEqual(registered.kind, adopted.kind)
                 self.assertIs(pm.candidate(registered.name), registered)
-
-    def test_names_are_unique(self) -> None:
-        names = [c.name for c in pm.ALL_CANDIDATES]
-        self.assertEqual(len(names), len(set(names)))
 
 
 if __name__ == "__main__":

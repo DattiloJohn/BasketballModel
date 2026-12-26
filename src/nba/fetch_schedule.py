@@ -29,9 +29,9 @@ from pydantic import BaseModel, ConfigDict, Field
 from pydantic.alias_generators import to_camel
 
 from src.core.config import get_logger
-from src.core.http_client import RetryPolicy, with_retries
+from src.core.http_client import with_retries
 from src.core.sql_helpers import SqlText, count_rows
-from src.nba.stats_api import season_label
+from src.nba.stats_api import RETRY_POLICY, season_label
 from src.warehouse.warehouse import bootstrap, connect
 from src.warehouse.warehouse_meta import (
     FETCHED_AT,
@@ -45,9 +45,6 @@ from src.warehouse.warehouse_meta import (
 logger = get_logger(__name__)
 
 TABLE: Final[str] = "bronze.nba_schedule"
-RETRY_POLICY: Final[RetryPolicy] = RetryPolicy(
-    attempts=4, first_wait_seconds=5.0, growth="exponential", max_wait_seconds=60.0
-)
 REQUEST_TIMEOUT_SECONDS: Final[int] = 60
 DEFAULT_PAUSE_SECONDS: Final[float] = 1.0
 

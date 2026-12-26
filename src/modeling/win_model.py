@@ -234,86 +234,40 @@ CANDIDATES: Final[tuple[Candidate, ...]] = (
     Candidate(name="elo", kind="elo"),
     Candidate(name="elo recalibrated", kind="logistic", feature_set="elo_only"),
     *(
-        Candidate(
-            name=f"{feature_set} C={c}",
-            kind="logistic",
-            feature_set=feature_set,
-            inverse_regularization=c,
-        )
+        _logistic(f"{feature_set} C={c}", feature_set, c)
         for feature_set in ("compact", "four_factors")
         for c in (0.01, 0.1, 1.0)
     ),
     Candidate(name="lightgbm full", kind="lightgbm", feature_set="full"),
     # player availability (gold.team_availability), registered 2026-10-26 before it was scored
-    *(
-        Candidate(
-            name=f"availability C={c}",
-            kind="logistic",
-            feature_set="availability",
-            inverse_regularization=c,
-        )
-        for c in (0.01, 0.1, 1.0)
-    ),
-    Candidate(
-        name="missing_only C=0.1",
-        kind="logistic",
-        feature_set="missing_only",
-        inverse_regularization=0.1,
-    ),
+    *(_logistic(f"availability C={c}", "availability", c) for c in (0.01, 0.1, 1.0)),
+    _logistic("missing_only C=0.1", "missing_only", 0.1),
     # the feature families on top of the adopted availability model, each registered before it
     # was scored: the research report's 12 on 2026-10-26, then lineup14 (2026-10-26)
     # (src.modeling.model_experiments runs them)
     *(
-        Candidate(
-            name=f"availability+{family} C={c}",
-            kind="logistic",
-            feature_set=f"availability+{family}",
-            inverse_regularization=c,
-        )
+        _logistic(f"availability+{family} C={c}", f"availability+{family}", c)
         for family in FAMILY_COLUMNS
         for c in FAMILY_INVERSE_REGULARIZATION
     ),
     # lineup14 in place of the availability inputs (both describe tonight's lineup), registered
     # 2026-10-26 before it was scored
     *(
-        Candidate(
-            name=f"compact+lineup14 C={c}",
-            kind="logistic",
-            feature_set="compact+lineup14",
-            inverse_regularization=c,
-        )
+        _logistic(f"compact+lineup14 C={c}", "compact+lineup14", c)
         for c in FAMILY_INVERSE_REGULARIZATION
     ),
     # every column in the research plan (the adopted inputs and all 13 families), registered
     # 2026-10-26 before it was scored
-    *(
-        Candidate(
-            name=f"all columns C={c}",
-            kind="logistic",
-            feature_set=ALL_COLUMNS_SET,
-            inverse_regularization=c,
-        )
-        for c in FAMILY_INVERSE_REGULARIZATION
-    ),
+    *(_logistic(f"all columns C={c}", ALL_COLUMNS_SET, c) for c in FAMILY_INVERSE_REGULARIZATION),
     # the same with the lineup family over 10 games instead of 14, registered 2026-11-01 before it
     # was scored
     *(
-        Candidate(
-            name=f"all columns lineup10 C={c}",
-            kind="logistic",
-            feature_set=ALL_COLUMNS_LINEUP10_SET,
-            inverse_regularization=c,
-        )
+        _logistic(f"all columns lineup10 C={c}", ALL_COLUMNS_LINEUP10_SET, c)
         for c in FAMILY_INVERSE_REGULARIZATION
     ),
     # finer C grid for the three tracked models, registered 2026-11-04 before it was scored
     *(
-        Candidate(
-            name=f"{label} C={c}",
-            kind="logistic",
-            feature_set=feature_set,
-            inverse_regularization=c,
-        )
+        _logistic(f"{label} C={c}", feature_set, c)
         for label, feature_set in (
             ("availability", "availability"),
             ("availability+lineup14", "availability+lineup14"),
@@ -325,21 +279,11 @@ CANDIDATES: Final[tuple[Candidate, ...]] = (
     # was scored: alone, in place of Elo in the adopted model, and added to it
     Candidate(name="kalman recalibrated", kind="logistic", feature_set="kalman_only"),
     *(
-        Candidate(
-            name=f"availability kalman-for-elo C={c}",
-            kind="logistic",
-            feature_set="availability_kalman",
-            inverse_regularization=c,
-        )
+        _logistic(f"availability kalman-for-elo C={c}", "availability_kalman", c)
         for c in FAMILY_INVERSE_REGULARIZATION
     ),
     *(
-        Candidate(
-            name=f"availability+kalman C={c}",
-            kind="logistic",
-            feature_set="availability+kalman",
-            inverse_regularization=c,
-        )
+        _logistic(f"availability+kalman C={c}", "availability+kalman", c)
         for c in FAMILY_INVERSE_REGULARIZATION
     ),
     # the hierarchical Bayesian logistic regression (src.modeling.win_bayes), registered 2026-11-02
@@ -361,12 +305,7 @@ CANDIDATES: Final[tuple[Candidate, ...]] = (
     # 2026-12-04 before any was scored: added to the family baseline, split into offence and
     # defence, in place of the Game Score availability inputs, and added to the adopted model
     *(
-        Candidate(
-            name=f"{label} C={c}",
-            kind="logistic",
-            feature_set=feature_set,
-            inverse_regularization=c,
-        )
+        _logistic(f"{label} C={c}", feature_set, c)
         for label, feature_set in (
             ("availability+rapm", "availability+rapm"),
             ("availability+rapm_split", "availability+rapm_split"),
@@ -374,44 +313,24 @@ CANDIDATES: Final[tuple[Candidate, ...]] = (
         )
         for c in FAMILY_INVERSE_REGULARIZATION
     ),
-    Candidate(
-        name="all columns+rapm C=0.01",
-        kind="logistic",
-        feature_set=f"{ALL_COLUMNS_SET}+rapm",
-        inverse_regularization=0.01,
-    ),
+    _logistic("all columns+rapm C=0.01", f"{ALL_COLUMNS_SET}+rapm", 0.01),
     # the stint and play-by-play batch (200-ideas 27, 28, 61, 63, 65, 69), registered
     # 2026-12-04 before any was scored, each family added to the family baseline
     *(
-        Candidate(
-            name=f"availability+{family} C={c}",
-            kind="logistic",
-            feature_set=f"availability+{family}",
-            inverse_regularization=c,
-        )
+        _logistic(f"availability+{family} C={c}", f"availability+{family}", c)
         for family in STINT_BATCH_FAMILIES
         for c in FAMILY_INVERSE_REGULARIZATION
     ),
     # 2026-12-04 before either was scored (the availability batch, ideas 34 and 35)
     *(
-        Candidate(
-            name=f"availability+{family} C={c}",
-            kind="logistic",
-            feature_set=f"availability+{family}",
-            inverse_regularization=c,
-        )
+        _logistic(f"availability+{family} C={c}", f"availability+{family}", c)
         for family in AVAILABILITY_BATCH_FAMILIES
         for c in FAMILY_INVERSE_REGULARIZATION
     ),
     # 2026-12-07 before either was scored: the two RAPM variants that met the rule against the
     # family baseline, added to the adopted model's inputs at its C
     *(
-        Candidate(
-            name=f"all columns+{family} C=0.01",
-            kind="logistic",
-            feature_set=f"{ALL_COLUMNS_SET}+{family}",
-            inverse_regularization=0.01,
-        )
+        _logistic(f"all columns+{family} C=0.01", f"{ALL_COLUMNS_SET}+{family}", 0.01)
         for family in ("rapm_box", "rapm_luck")
     ),
 )

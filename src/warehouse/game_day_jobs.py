@@ -57,7 +57,7 @@ LOGGED_MODELS: Final[tuple[str, ...]] = (
     PREVIOUS_COMPARISON,
     ALL_COLUMNS_COMPARISON,
 )
-"""The models logged every hour: the ones the betting dashboard bets by hour, and the every-column
+"""The models logged every half hour: the ones the betting dashboard bets by hour, and the every-column
 model at ``C=0.01`` (adopted until 2026-12-21), kept as a shadow of the adopted one."""
 PREDICTION_HOURS: Final[tuple[int, ...]] = tuple(range(15, 23))
 PREDICTION_MINUTES: Final[tuple[int, ...]] = (15, 45)

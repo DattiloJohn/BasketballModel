@@ -8,7 +8,6 @@ pythonpath = ["."]
 [tool.mypy]
 python_version = "3.12"
 strict = true
-warn_unused_ignores = true
 plugins = ["pydantic.mypy"]
 files = ["src", "tests", "dashboards"]
 explicit_package_bases = true

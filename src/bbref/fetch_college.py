@@ -15,7 +15,6 @@ Run it after :mod:`src.bbref.fetch_bbref` has finished (one Basketball-Reference
 from __future__ import annotations
 
 import argparse
-import gzip
 import re
 import sys
 import time
@@ -33,6 +32,7 @@ from src.bbref.fetch_bbref import (
     Response,
     get_with_requests,
     read_page,
+    save_page,
 )
 from src.bbref.parse_bbref import draft
 from src.core.config import get_logger
@@ -62,12 +62,6 @@ def college_link(html: str) -> str | None:
     return found.group(0) if found else None
 
 
-def _save(path: Path, text: str) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.with_suffix(".part").write_bytes(gzip.compress(text.encode("utf-8")))
-    path.with_suffix(".part").replace(path)
-
-
 def _fetch(get: Callable[[str], Response], url: str, sleep: Callable[[float], None]) -> Response:
     response = get(url)
     sleep(PAUSE_SECONDS)
@@ -89,7 +83,7 @@ def fetch_college_pages(
             response = _fetch(get, f"{BASE_URL}/players/{bbref_id[0]}/{bbref_id}.html", sleep)
             if response.status_code != 200:
                 return saved, f"player page {bbref_id}: status {response.status_code}"
-            _save(player, response.text)
+            save_page(player, response.text)
         link = college_link(read_page(player))
         if link is None:
             college.with_suffix(".missing").parent.mkdir(parents=True, exist_ok=True)
@@ -98,7 +92,7 @@ def fetch_college_pages(
         response = _fetch(get, link, sleep)
         if response.status_code != 200:
             return saved, f"college page {link}: status {response.status_code}"
-        _save(college, response.text)
+        save_page(college, response.text)
         saved += 1
     return saved, ""
 

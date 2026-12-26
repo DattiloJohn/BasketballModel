@@ -10,6 +10,13 @@ from __future__ import annotations
 from datetime import date
 from typing import Final, Literal, TypeAlias
 
+from src.core.http_client import RetryPolicy
+
+RETRY_POLICY: Final[RetryPolicy] = RetryPolicy(
+    attempts=4, first_wait_seconds=5.0, growth="exponential", max_wait_seconds=60.0
+)
+"""Four tries, waiting 5, 10 and 20 seconds: stats.nba.com throttles bursts and times out."""
+
 SeasonType: TypeAlias = Literal["Regular Season", "IST", "PlayIn", "Playoffs"]
 """The API's ``SeasonType`` values for real games (pre-season and All-Star left out). ``IST`` is
 the NBA Cup: only its final (``GAME_ID`` ``006…``) is kept, since the API also repeats the Cup's
@@ -35,9 +42,6 @@ FIRST_CUP_FINAL_SEASON: Final[int] = 2023
 
 TEAM_ID_RANGE: Final[tuple[int, int]] = (1610612737, 1610612766)
 """The 30 current franchises' ``TEAM_ID`` values, inclusive."""
-
-GAME_ID_LENGTH: Final[int] = 10
-"""``GAME_ID`` is ten digits with leading zeros (``0022400062``), so it is kept as text."""
 
 
 SEASON_FIRST_MONTH: Final[int] = 10

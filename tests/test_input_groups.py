@@ -38,7 +38,10 @@ class TestAblation(unittest.TestCase):
             rng.random(len(frame)) < 1 / (1 + np.exp(-2 * frame["signal"]))
         ).astype(int)
         table = ig.group_ablation(frame, {"signal": ["signal"], "noise": ["noise"]}, 1.0, n_jobs=1)
-        self.assertEqual(list(table.columns), list(ig.COLUMNS))
+        self.assertEqual(
+            list(table.columns),
+            ["n_inputs", "brier_choose", "brier_confirm", "change_choose", "change_confirm"],
+        )
         change = table["change_choose"].to_dict()
         self.assertEqual(change[ig.FULL_SET], 0.0)
         self.assertGreater(change["without signal"], 0.02)

@@ -162,7 +162,8 @@ SAVE_PREDICTIONS = False
 RECORD_RUN = False
 """
 
-SECTION_1: Final[str] = """
+SECTIONS: Final[dict[str, str]] = {
+    "1": """
 market = prop_model.MARKETS[MARKET]
 with connect(read_only=True) as connection:
     frame = prop_model.load_prop_frame(connection)
@@ -196,9 +197,8 @@ display(
     .round(2)
     .T
 )
-"""
-
-SECTION_2: Final[str] = """
+""",
+    "2": """
 group_of = {c: g for g, cols in pfs.PLAYER_INPUT_GROUPS.items() for c in cols}
 print(
     f"{len(pfs.PLAYER_ALL_COLUMNS)} inputs in {len(pfs.PLAYER_INPUT_GROUPS)} groups; "
@@ -212,9 +212,8 @@ every_column = feature_table(frame, list(pfs.PLAYER_ALL_COLUMNS), pfs.PLAYER_COL
 every_column.insert(1, "group", every_column["column"].map(group_of))
 with pd.option_context("display.max_colwidth", None, "display.max_rows", None):
     display(every_column.round(3))
-"""
-
-SECTION_3: Final[str] = """
+""",
+    "3": """
 display(prop_reporting.stat_profile(frame, market).round(3))
 frame.loc[scope, market.stat].plot.hist(
     bins=range(0, int(frame.loc[scope, market.stat].quantile(0.999)) + 2),
@@ -235,9 +234,8 @@ display(prop_reporting.blowout_profile(frame, market).round(2))
 print("What the closing-line rules removed (offset-0 price rows), and how names were matched:")
 display(prop_rules)
 display(matches)
-"""
-
-SECTION_4: Final[str] = """
+""",
+    "4": """
 if RUN_CANDIDATE_SEARCH:
     scores = prop_model.choose(frame, market, allowed, use_cache=USE_SAVED_RUNS)
     candidates = prop_reporting.candidate_table(scores, adopted_name)
@@ -245,9 +243,8 @@ if RUN_CANDIDATE_SEARCH:
     prop_reporting.plot_candidates(candidates)
 else:
     print("skipped (RUN_CANDIDATE_SEARCH = False)")
-"""
-
-SECTION_5: Final[str] = """
+""",
+    "5": """
 selection = prop_model.predictions_for(
     frame, market, adopted, prop_model.SELECTION_SEASONS, allowed, USE_SAVED_RUNS
 )
@@ -263,9 +260,8 @@ if market.components:
     )
     print("PRA fitted directly vs the sum of the points, rebounds and assists models:")
     display(prop_reporting.candidate_table(direct_or_sum, adopted_name).round(4))
-"""
-
-SECTION_6: Final[str] = """
+""",
+    "6": """
 if RUN_INPUT_ABLATION:
     ablation = prop_input_groups.group_ablation(frame, market, allowed)
     display(ablation.round(4))
@@ -275,9 +271,8 @@ if RUN_INPUT_ABLATION:
     )
 else:
     print("skipped (RUN_INPUT_ABLATION = False)")
-"""
-
-SECTION_7: Final[str] = """
+""",
+    "7": """
 challenger, versus_baseline = prop_model.confirm(frame, market, allowed, adopted_name)
 verdict = prop_model.compare(frame, market, allowed, adopted_name)
 baseline_run = prop_model.predictions_for(
@@ -301,9 +296,8 @@ prop_reporting.plot_season_losses(
     },
     "Confirmation seasons: CRPS by season",
 );
-"""
-
-SECTION_8: Final[str] = """
+""",
+    "8": """
 display(prop_reporting.coverage_table(challenger).round(3))
 prop_reporting.plot_pit(challenger)
 
@@ -325,9 +319,8 @@ reliability = prop_reporting.reliability_table(
 )
 display(reliability.round(3))
 prop_reporting.plot_reliability({"model at the season-average line": reliability});
-"""
-
-SECTION_9: Final[str] = """
+""",
+    "9": """
 fitted = prop_predict.fit_prop_candidate(frame, market, adopted_name, allowed)
 importance = getattr(fitted.predict_mean, "importance", None)
 if importance is None:
@@ -336,9 +329,8 @@ else:
     weights = importance()
     display(prop_reporting.importance_table(weights).round(4))
     prop_reporting.plot_importance(weights)
-"""
-
-SECTION_10: Final[str] = """
+""",
+    "10": """
 book_predictions = prop_model.predictions_for(
     frame, market, adopted, prop_model.ODDS_SEASONS, allowed, USE_SAVED_RUNS
 )
@@ -357,9 +349,8 @@ print(
     f"closing line {np.abs(joined['actual'] - joined['consensus_line']).mean():.3f}"
 )
 prop_reporting.plot_book_curves(joined);
-"""
-
-SECTION_11: Final[str] = """
+""",
+    "11": """
 for price in ("median", "best"):
     print(f"all three odds seasons, flat one-unit bets at the {price} price across books:")
     display(prop_backtest.value_bet_table(joined, price=price).round(2))
@@ -382,16 +373,14 @@ display(
         ]
     ).round(2)
 )
-"""
-
-SECTION_12: Final[str] = """
+""",
+    "12": """
 current = prop_model.predictions_for(
     frame, market, adopted, (prop_model.CURRENT_SEASON,), allowed, USE_SAVED_RUNS
 )
 display(prop_model.season_report(current, market).round(4))
-"""
-
-SECTION_13: Final[str] = """
+""",
+    "13": """
 with connect(read_only=not SAVE_PREDICTIONS) as connection:
     upcoming = prop_predict.load_upcoming_players(connection, None, PREDICTION_DAYS)
     if upcoming.empty:
@@ -406,9 +395,8 @@ with connect(read_only=not SAVE_PREDICTIONS) as connection:
         print(f"fitted on games through {fitted.fitted_through}; {len(projections)} players")
         with pd.option_context("display.max_rows", 200):
             display(prop_reporting.projection_table(projections, market))
-"""
-
-SECTION_15: Final[str] = """
+""",
+    "15": """
 min20_name = prop_model.ADOPTED_MIN20_MODELS[MARKET]
 if RUN_MIN20_MODEL:
     min20_scores = prop_model.choose(
@@ -439,9 +427,8 @@ if RUN_MIN20_MODEL:
     )
 else:
     print("skipped (RUN_MIN20_MODEL = False)")
-"""
-
-SECTION_16: Final[str] = """
+""",
+    "16": """
 search_set = prop_search.adopted_feature_set(market)
 search_columns = pfs.build_player_feature_set(search_set, allowed).columns
 try:
@@ -465,9 +452,8 @@ if search is not None and RUN_MODEL_SEARCH:
             prop_model.compare(frame, market, allowed, search_name, adopted_name)
         ).round(4)
     )
-"""
-
-SECTION_17: Final[str] = """
+""",
+    "17": """
 if RUN_FEATURE_ENGINEERING:
     fe_challengers = list(prop_model.fe_candidates(market))
     if RUN_HIERARCHICAL:
@@ -485,9 +471,8 @@ if RUN_FEATURE_ENGINEERING:
     )
 else:
     print("skipped (RUN_FEATURE_ENGINEERING = False)")
-"""
-
-SECTION_14: Final[str] = """
+""",
+    "14": """
 if RECORD_RUN:
     run_seasons = (
         *prop_model.SELECTION_SEASONS,
@@ -504,7 +489,14 @@ if RECORD_RUN:
     print(f"recorded run {run_id}")
 else:
     print("skipped (RECORD_RUN = False)")
-"""
+""",
+}
+"""Each numbered section's code cell."""
+CELL_ORDER: Final[tuple[str, ...]] = (
+    "a", "1", "2", "3", "b", "4", "5", "6", "7", "8", "9", "10", "c", "11", "d", "12", "13", "14",
+    "15", "16", "17",
+)  # fmt: skip
+"""The keys of :data:`MARKDOWN` in notebook order; a key in :data:`SECTIONS` has a code cell too."""
 
 
 def intro(flavor: Flavor) -> str:
@@ -670,15 +662,15 @@ players? And how does it do against the books on the lines they price for those 
     "16": """
 ## 16. The model search (BaseballModel's strikeout search)
 
-BaseballModel's strikeout search, unchanged (`src.modeling.prop_search`): eight families (Ridge,
-a Poisson GLM, XGBoost, LightGBM, CatBoost, Random Forest, histogram boosting and an MLP), each
+BaseballModel's strikeout search, unchanged (`src.modeling.prop_search`): eight families (Ridge, a
+Poisson GLM, XGBoost, LightGBM, CatBoost, Random Forest, histogram boosting and an MLP), each
 searched by five-fold time-series cross-validation on squared error, kept as is or corrected by a
-straight line, the three boosters blended, each shrunk toward the training mean when that helps,
-and the winner picked on a selection slice. It is trained on 2011-2018 on the adopted model's
-inputs; the 2019-2025 columns are a holdout that chose nothing. Then its winner, refit each season
-as the search built it, against the adopted model by the paired CRPS on both season sets (its
-settings were tuned on 2011-2018, so only the confirmation seasons test them honestly). Off with
-`RUN_MODEL_SEARCH = False`.
+straight line, the three boosters blended, each shrunk toward the training mean when that helps, and
+the winner picked on a selection slice. It is trained on 2011-2018 on the inputs of the model
+adopted before the engineered columns; the 2019-2025 columns are a holdout that chose nothing. Then
+its winner, refit each season as the search built it, against the adopted model by the paired CRPS
+on both season sets (its settings were tuned on 2011-2018, so only the confirmation seasons test
+them honestly). Off with `RUN_MODEL_SEARCH = False`.
 """,
     "17": """
 ## 17. Feature engineering and the Bayesian models
@@ -706,52 +698,16 @@ and dispersion, the scores and the code version) to `meta.prop_model_runs`.
 
 def cells(flavor: Flavor) -> list[NotebookNode]:
     """The notebook's cells, in order."""
-    md = MARKDOWN
-    sources: list[tuple[str, str]] = [
-        ("code", SETUP),
-        ("md", intro(flavor)),
-        ("code", IMPORTS),
-        ("code", PARAMETERS.replace("__MARKET__", flavor.market)),
-        ("md", md["a"]),
-        ("md", md["1"]),
-        ("code", SECTION_1),
-        ("md", md["2"]),
-        ("code", SECTION_2),
-        ("md", md["3"]),
-        ("code", SECTION_3),
-        ("md", md["b"]),
-        ("md", md["4"]),
-        ("code", SECTION_4),
-        ("md", md["5"]),
-        ("code", SECTION_5),
-        ("md", md["6"]),
-        ("code", SECTION_6),
-        ("md", md["7"]),
-        ("code", SECTION_7),
-        ("md", md["8"]),
-        ("code", SECTION_8),
-        ("md", md["9"]),
-        ("code", SECTION_9),
-        ("md", md["10"]),
-        ("code", SECTION_10),
-        ("md", md["c"]),
-        ("md", md["11"]),
-        ("code", SECTION_11),
-        ("md", md["d"]),
-        ("md", md["12"]),
-        ("code", SECTION_12),
-        ("md", md["13"]),
-        ("code", SECTION_13),
-        ("md", md["14"]),
-        ("code", SECTION_14),
-        ("md", md["15"]),
-        ("code", SECTION_15),
-        ("md", md["16"]),
-        ("code", SECTION_16),
-        ("md", md["17"]),
-        ("code", SECTION_17),
+    built = [
+        _code(SETUP),
+        _markdown(intro(flavor)),
+        _code(IMPORTS),
+        _code(PARAMETERS.replace("__MARKET__", flavor.market)),
     ]
-    built = [(_code if kind == "code" else _markdown)(text) for kind, text in sources]
+    for key in CELL_ORDER:
+        built.append(_markdown(MARKDOWN[key]))
+        if key in SECTIONS:
+            built.append(_code(SECTIONS[key]))
     for position, cell in enumerate(built):
         cell["id"] = f"{flavor.market}-{position:02d}"
     return built

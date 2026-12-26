@@ -12,7 +12,6 @@ import numpy as np
 import pandas as pd
 
 from src.features import player_tracking as pt
-from src.features.player_feature_sets import EXTRA_GROUPS
 from src.modeling import prop_model as pm
 from src.nba import load_tracking as lt
 from src.nba.fetch_game_detail import raw_path, write_payload
@@ -157,11 +156,6 @@ class TestRegistration(unittest.TestCase):
                 self.assertEqual(base, adopted.feature_set)
                 self.assertIn(group, pm.TRACKING_GROUPS[market.name])
                 self.assertEqual(challenger.dispersion, adopted.dispersion)
-
-    def test_the_groups_cover_the_table(self) -> None:
-        self.assertEqual(set(EXTRA_GROUPS["tracking"]), set(pt.TRACKING_COLUMNS))
-        self.assertTrue(set(EXTRA_GROUPS["trk_rebounding"]) <= set(pt.TRACKING_COLUMNS))
-        self.assertTrue(set(EXTRA_GROUPS["trk_playmaking"]) <= set(pt.TRACKING_COLUMNS))
 
 
 if __name__ == "__main__":

@@ -18,7 +18,8 @@ search, which live in the ``sports_core`` package (:func:`sports_core.model_list
 6. the winner is the model with the lowest squared error on the selection slice.
 
 The rows are the walk-forward's training rows (every player-game with an earlier appearance) and
-the inputs are the market's adopted model's (``prop_all`` or ``prop_all_pos``), with missing
+the inputs are those of the model adopted before the engineered columns (``prop_all`` or
+``prop_all_pos``), with missing
 values filled with the training medians. As in the moneyline's search
 (:mod:`src.modeling.model_search`) the search trains on 2011-2018 and scores 2019-2025 as a
 holdout that informs nothing.
@@ -73,7 +74,6 @@ from sports_core.model_search import (
     weighted_booster_mean,
 )
 
-from src.core.config import get_logger
 from src.features.player_feature_sets import build_player_feature_set
 from src.modeling import prop_distributions as dist
 from src.modeling import prop_model
@@ -82,8 +82,6 @@ from src.modeling.model_search import N_JOBS, SEARCH_SETTINGS, SEARCHES_DIR, Mod
 from src.modeling.run_models import SEED, Features
 from src.warehouse.warehouse import connect
 
-logger = get_logger(__name__)
-
 FloatArray = NDArray[np.float64]
 
 SEARCH_SEASONS: Final[tuple[int, int]] = (2011, 2018)
@@ -91,7 +89,7 @@ SEARCH_SEASONS: Final[tuple[int, int]] = (2011, 2018)
 TEST_SEASONS: Final[tuple[int, int]] = (2019, 2025)
 """Scored as a holdout; never used to choose."""
 REFERENCE_NAME: Final[str] = "Adopted settings (LightGBM, fixed)"
-"""The adopted model's fixed booster, fitted on the same slices, for comparison."""
+"""That earlier adopted model's fixed booster, fitted on the same slices, for comparison."""
 SEARCH_PREFIX: Final[str] = "prop_search_"
 THREAD_PARAMETERS: Final[tuple[str, ...]] = ("n_jobs", "thread_count")
 """A refit uses every allowed thread (the search ran one per fit, in parallel)."""
@@ -353,7 +351,7 @@ def run_prop_search(
 # Inputs
 # ---------------------------------------------------------------------------
 def adopted_feature_set(market: prop_model.PropMarket) -> str:
-    """The feature set of the market's adopted model (the search's inputs)."""
+    """The search's inputs: those of the model adopted before the engineered columns."""
     adopted = prop_model.candidate(prop_model.ADOPTED_BEFORE_ENGINEERED[market.name])
     name = adopted.feature_set_name(market)
     if name is None:
@@ -401,7 +399,7 @@ def search_market(
     registry: Mapping[str, ModelSpec] | None = None,
     show_progress: bool = True,
 ) -> PropSearchResult:
-    """Run the search for one market on its adopted model's inputs."""
+    """Run the search for one market on :func:`adopted_feature_set`'s inputs."""
     started = time.time()
     feature_set = adopted_feature_set(market)
     columns = list(build_player_feature_set(feature_set, list(allowed)).columns)

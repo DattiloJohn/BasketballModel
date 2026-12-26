@@ -5,6 +5,7 @@ from __future__ import annotations
 import unittest
 
 import numpy as np
+from scipy import stats
 
 from src.modeling import prop_distributions as dist
 
@@ -13,7 +14,7 @@ class TestDistribution(unittest.TestCase):
     def test_the_moments_follow_mean_and_alpha(self) -> None:
         mean, alpha = 12.0, 0.2
         support = np.arange(0, 400)
-        pmf = dist.pmf(support, mean, alpha)
+        pmf = np.diff(dist.cdf(support, mean, alpha), prepend=0.0)
         self.assertAlmostEqual(float(pmf.sum()), 1.0, places=6)
         average = float((support * pmf).sum())
         variance = float(((support - average) ** 2 * pmf).sum())
@@ -21,11 +22,9 @@ class TestDistribution(unittest.TestCase):
         self.assertAlmostEqual(variance, mean + alpha * mean**2, places=3)
 
     def test_zero_alpha_is_the_poisson(self) -> None:
-        from scipy import stats
-
         support = np.arange(0, 40)
         np.testing.assert_allclose(
-            dist.pmf(support, 6.0, 0.0), stats.poisson.pmf(support, 6.0), atol=1e-4
+            dist.cdf(support, 6.0, 0.0), stats.poisson.cdf(support, 6.0), atol=1e-4
         )
 
     def test_the_dispersion_is_recovered_from_simulated_counts(self) -> None:
@@ -39,7 +38,7 @@ class TestDistribution(unittest.TestCase):
         for line in (9.5, 10.0):
             over = dist.p_over(10.0, 0.1, line)
             under = dist.p_under(10.0, 0.1, line)
-            push = dist.pmf(line, 10.0, 0.1) if line == 10.0 else 0.0
+            push = stats.nbinom.pmf(10, 10, 0.5) if line == 10.0 else 0.0
             self.assertAlmostEqual(float(over + under + push), 1.0, places=9)
 
     def test_p_over_falls_as_the_line_rises(self) -> None:

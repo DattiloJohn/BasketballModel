@@ -84,7 +84,6 @@ def walk_forward_folds(frame: pd.DataFrame, test_seasons: Sequence[int]) -> pd.D
                 else "",
                 "last_train_game": last_train,
                 "first_test_game": first_test,
-                "test_in_train": int((train & test).sum()),
                 "passed": bool(train.any() and last_train < first_test),
             }
         )

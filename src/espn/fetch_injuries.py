@@ -67,6 +67,7 @@ WEEKDAYS: Final[tuple[str, ...]] = (
     "monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday",
 )  # fmt: skip
 WEEKDAY_PATTERN: Final[re.Pattern[str]] = re.compile(r"\b(" + "|".join(WEEKDAYS) + r")\b")
+SENTENCE_END_PATTERN: Final[re.Pattern[str]] = re.compile(r"[.!?]\s")
 ATHLETE_ID_PATTERN: Final[re.Pattern[str]] = re.compile(r"/id/(\d+)/")
 
 COLUMNS: Final[dict[str, str]] = {
@@ -161,29 +162,33 @@ class InjuriesResponse(EspnModel):
 def designation_for(comment: str) -> tuple[Designation | None, str | None]:
     """The designation a comment gives for a named game, and that game's weekday.
 
-    Every designation phrase and weekday is located; the designation closest to a weekday
-    mention wins, so "out Sunday, questionable for Monday's game" gives ``questionable`` for
-    Monday. A comment with a designation but no weekday gives that designation and no weekday;
-    with two designations and no weekday, the strongest. No designation gives ``(None, None)``.
+    Of every designation phrase and weekday, the best pair wins: in the same sentence first, then
+    a weekday after its designation, then the fewest characters between them. So "sat out Sunday,
+    questionable for Monday's game" gives ``questionable`` for Monday. A comment with a
+    designation but no weekday gives that designation and no weekday; with two designations and
+    no weekday, the strongest. No designation gives ``(None, None)``.
     """
     text = comment.lower()
     found = [
-        (match.start(), designation)
+        (match.start(), match.end(), designation)
         for designation, pattern in DESIGNATION_PATTERNS.items()
         for match in re.finditer(pattern, text)
     ]
     if not found:
         return None, None
-    weekdays = [(match.start(), match.group(1)) for match in WEEKDAY_PATTERN.finditer(text)]
+    weekdays = list(WEEKDAY_PATTERN.finditer(text))
     if not weekdays:
         order = list(DESIGNATION_PATTERNS)
-        return min((designation for _, designation in found), key=order.index), None
-    _, designation, weekday = min(
-        (abs(d_pos - w_pos), designation, weekday)
-        for d_pos, designation in found
-        for w_pos, weekday in weekdays
-    )
-    return designation, weekday
+        return min((designation for *_, designation in found), key=order.index), None
+    pairs = []
+    for start, end, designation in found:
+        for weekday in weekdays:
+            before = weekday.start() < start
+            between = text[weekday.end() : start] if before else text[end : weekday.start()]
+            other_sentence = SENTENCE_END_PATTERN.search(between) is not None
+            pairs.append((other_sentence, before, len(between), designation, weekday.group(1)))
+    *_, designation, day = min(pairs)
+    return designation, day
 
 
 def report_rows(response: InjuriesResponse, fetched_at: datetime) -> list[dict[str, Any]]:

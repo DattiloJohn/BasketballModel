@@ -177,10 +177,8 @@ def picks_table(predictions: pd.DataFrame) -> pd.DataFrame:
     table = predictions[
         ["game_date", "away_team", "home_team", "home_win_probability", "elo_prob_home", "pick"]
     ].copy()
-    table["pick_probability"] = np.where(
-        table["home_win_probability"] > 0.5,
-        table["home_win_probability"],
-        1 - table["home_win_probability"],
+    table["pick_probability"] = np.maximum(
+        table["home_win_probability"], 1 - table["home_win_probability"]
     )
     return table.round(3).reset_index(drop=True)
 
@@ -221,7 +219,7 @@ def team_odds_table(
     Empty where ``p - e <= 0`` (no price is long enough).
     """
     rows = []
-    for order, game in enumerate(predictions.to_dict("records")):
+    for game in predictions.to_dict("records"):
         home = float(game["home_win_probability"])
         for venue, team, opponent, chance in (
             ("home", game["home_team"], game["away_team"], home),
@@ -236,10 +234,8 @@ def team_odds_table(
             }
             for edge in edges:
                 row[f"edge_{edge:.2f}"] = _signed(american_odds(chance - edge))
-            row["_order"] = order
             rows.append(row)
-    table = pd.DataFrame(rows).sort_values(["game_date", "_order"], kind="stable")
-    return table.drop(columns="_order").reset_index(drop=True)
+    return pd.DataFrame(rows).sort_values("game_date", kind="stable").reset_index(drop=True)
 
 
 # ---------------------------------------------------------------------------

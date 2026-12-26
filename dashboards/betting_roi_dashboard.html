@@ -67,10 +67,6 @@ section { margin-top: 28px; }
 .field > .label, .field > label { font: 500 11px/1.2 var(--mono); letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted); }
 select, input[type=number] { font: 13px var(--body); color: var(--ink); background: var(--surface); border: 1px solid var(--rule); border-radius: 6px; padding: 6px 9px; min-width: 0; }
 select:focus-visible, input[type=number]:focus-visible, button:focus-visible, .toggle input:focus-visible + span { outline: 2px solid var(--accent); outline-offset: 2px; }
-.segmented { display: inline-flex; border: 1px solid var(--rule); border-radius: 7px; overflow: hidden; background: var(--surface); }
-.segmented button { all: unset; cursor: pointer; padding: 6px 14px; font: 500 13px var(--body); color: var(--ink-2); }
-.segmented button[aria-pressed="true"] { background: var(--ink); color: var(--bg); }
-.segmented button:focus-visible { outline: 2px solid var(--accent); outline-offset: -3px; }
 .toggles { display: flex; flex-wrap: wrap; gap: 6px; }
 .toggle { position: relative; display: inline-flex; }
 .toggle input { position: absolute; opacity: 0; inset: 0; margin: 0; cursor: pointer; }
@@ -243,7 +239,7 @@ label.toggle[data-def] span { cursor: help; }
       <h3><span class="def" data-def="clv" tabindex="0">Price beat the close by</span></h3>
       <div class="legend" id="legend-clv"></div>
       <div class="chart-box short"><canvas id="chart-clv" aria-label="Closing-line value by hour" role="img"></canvas></div>
-      <p class="note" id="clv-note"></p>
+      <p class="note">Against the median no-vig price of all books at the close. Compare with the dotted no-skill line, not with 0.</p>
     </div>
   </div>
 </section>
@@ -287,7 +283,7 @@ label.toggle[data-def] span { cursor: help; }
     <p><strong>Model's expected return</strong> is what the model itself expects from its bets (its chance times the price, minus 1). When it is far above the actual return, the model is overconfident against the market.</p>
     <p><strong>Calibrated expected return</strong> corrects the model's expected return for the winner's curse: picking the games with the largest edge picks the games where the model is most wrong. Each bet is rescored with the chance sigmoid(L(market) + c × (L(model) − L(market))), where L is the log-odds, the market chance is the median no-vig price of every book at that hour (at least 3 books), and c is a one-number logistic regression of the results on the model's disagreement with that market chance, fitted on every earlier season and kept between 0 and 1. A negative fit (the disagreement pointing the wrong way) stops at 0, the market itself. The first season has no earlier one, so its bets have no calibrated value, and the tile compares the calibrated return with the actual return on the same bets. The references are scored at the market chance.</p>
     <p><strong>Models.</strong> Adopted model: <code id="adopted-name"></code>, the Elo-anchored logistic regression on all 135 planned columns that makes the project's predictions (C=0.001, adopted 2026-12-21; it meets the adoption rule against the C=0.01 model used before it, not against availability C=0.1 on 2012-2018). Its logged 2026-27 predictions start on that date. Previous model: <code>all columns C=0.01</code>, the same 135 inputs with ten times less shrinkage, adopted 2026-11-04 to 2026-12-21. Earlier model: <code>availability C=0.1</code>, the 12-input model adopted before that. Availability + lineup-14: the earlier model with 16 lineup columns; not adopted. Every column, 10-game lineup: the every-column model at C=0.01 with the 16 lineup columns over each player's and team's last 10 games instead of 14, no better than the 14-game version. Availability + RAPM: the earlier model with the rotation's stint RAPM (ridge-adjusted plus-minus), available and missing; not adopted. Every column + RAPM: the every-column model at C=0.01 with the same two columns; not adopted. Search winner: <code id="winner-name"></code>, the model search's pick, refit for each season on the earlier seasons. Elo alone: the Elo rating before each game. Each season's predictions come from models fitted on earlier seasons only. Market consensus: the median no-vig price of all books at that hour, as a no-model reference that bets only where one book's price beats the others (almost always an underdog, which tends to lose more often than its price implies). No skill: one unit on both sides of every game at the best price; the edge settings do not apply to it. Probabilities are stored to 4 decimals, which moves a few bets of the references, whose edges sit near 0.</p>
-    <p><strong>Limits.</strong> The availability inputs use who actually appeared in the game, known at tip-off but not hours before it; the market prices injuries as they are reported. So the early hours are an optimistic test for the models. These are backtests of quoted prices, at one unit, with no account limits. Off-market prices can be gone within minutes. The odds cover three seasons, and the two models that were not adopted were looked at on seasons that include them. With many hours, books, sides and edges to pick from, some setting will look profitable by chance: the 95% label holds for one setting chosen in advance. A return whose interval crosses 0 is consistent with no edge.</p>
+    <p><strong>Limits.</strong> The availability inputs use who actually appeared in the game, known at tip-off but not hours before it; the market prices injuries as they are reported. So the early hours are an optimistic test for the models. These are backtests of quoted prices, at one unit, with no account limits. Off-market prices can be gone within minutes. The odds cover three seasons, and the models that were not adopted were looked at on seasons that include them. With many hours, books, sides and edges to pick from, some setting will look profitable by chance: the 95% label holds for one setting chosen in advance. A return whose interval crosses 0 is consistent with no edge.</p>
   </div>
 </section>
 </main>
@@ -706,9 +702,8 @@ const DATA = {"built":"2026-12-21T16:29:21-05:00","winner":"Ensemble (XGB+LGBM+C
     },
   };
   const charts = {};
-  function axisColors() { return { grid: css("--grid"), ticks: css("--muted"), ink: css("--ink-2") }; }
   function baseOptions(yTitle, yFormat) {
-    const c = axisColors();
+    const c = { grid: css("--grid"), ticks: css("--muted") };
     return {
       responsive: true, maintainAspectRatio: false,
       interaction: { mode: "index", intersect: false },
@@ -834,7 +829,6 @@ const DATA = {"built":"2026-12-21T16:29:21-05:00","winner":"Ensemble (XGB+LGBM+C
     draw("chart-clv", { type: "line", data: { labels, datasets: models.map(m => ({ label: m.name,
       data: results.get(m.key).map(r => isFinite(r.summary.clv) ? r.summary.clv * 100 : null), ...lineStyle(m) })) }, options: clvOpts, plugins: [zeroLine] });
     legend("legend-clv", models);
-    $("clv-note").textContent = "Against the median no-vig price of all books at the close. Compare with the dotted no-skill line, not with 0.";
 
     // detail hour: ROI by minimum edge, cumulative units
     const li = LEADS.indexOf(state.lead);
@@ -872,7 +866,6 @@ const DATA = {"built":"2026-12-21T16:29:21-05:00","winner":"Ensemble (XGB+LGBM+C
   }
   function hexAlpha(hex, a) {
     const h = hex.replace("#", "");
-    if (h.length !== 6) return hex;
     return `rgba(${parseInt(h.slice(0, 2), 16)}, ${parseInt(h.slice(2, 4), 16)}, ${parseInt(h.slice(4, 6), 16)}, ${a})`;
   }
 

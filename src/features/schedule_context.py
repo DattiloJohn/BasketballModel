@@ -43,7 +43,6 @@ import numpy as np
 import pandas as pd
 
 from src.core.arenas import NEUTRAL_VENUES, ORLANDO_BUBBLE, Venue, home_arena, miles_between
-from src.core.config import get_logger
 from src.core.frames import records
 from src.core.sql_helpers import table_exists
 from src.warehouse.warehouse import (
@@ -59,8 +58,6 @@ from src.warehouse.warehouse_meta import (
     enforce_quality_rules,
     materialize_frame,
 )
-
-logger = get_logger(__name__)
 
 SOURCES: Final[tuple[str, ...]] = (
     "src/features/schedule_context.py",
@@ -255,9 +252,6 @@ def home_edges(rows: pd.DataFrame) -> pd.Series[float]:
         earlier = [
             (team, season - back) for back in (1, 2) if (team, season - back) in by_season.index
         ]
-        if not earlier:
-            edges[(team, season)] = 0.0
-            continue
         totals = by_season.loc[earlier].sum()
         home_n, road_n = totals.get(("count", "home"), 0), totals.get(("count", "road"), 0)
         if not home_n or not road_n:

@@ -36,7 +36,6 @@ from typing import Final
 
 import duckdb
 
-from src.core.config import get_logger
 from src.core.sql_helpers import SqlText, count_rows, fetch_count
 from src.warehouse.warehouse import connect, game_spine_sql
 from src.warehouse.warehouse_meta import (
@@ -46,8 +45,6 @@ from src.warehouse.warehouse_meta import (
     enforce_quality_rules,
     materialize_table,
 )
-
-logger = get_logger(__name__)
 
 SOURCES: Final[tuple[str, ...]] = ("src/features/team_form.py", "src/warehouse/warehouse.py")
 BUILDER_COMMAND: Final[str] = "python -m src.features.team_form"

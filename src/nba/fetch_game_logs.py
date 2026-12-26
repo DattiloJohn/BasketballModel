@@ -31,9 +31,10 @@ import requests
 from pydantic import BaseModel, ConfigDict, Field
 
 from src.core.config import get_logger
-from src.core.http_client import RetryPolicy, with_retries
+from src.core.http_client import with_retries
 from src.core.sql_helpers import SqlText, count_rows
 from src.nba.stats_api import (
+    RETRY_POLICY,
     SEASON_TYPES,
     SeasonType,
     is_season_type_game,
@@ -56,10 +57,6 @@ LogKind: TypeAlias = Literal["team", "player"]
 """Which game log: one row per team per game, or one row per player per game."""
 LOG_KINDS: Final[tuple[LogKind, ...]] = ("team", "player")
 
-RETRY_POLICY: Final[RetryPolicy] = RetryPolicy(
-    attempts=4, first_wait_seconds=5.0, growth="exponential", max_wait_seconds=60.0
-)
-"""Four tries, waiting 5, 10 and 20 seconds: stats.nba.com throttles bursts and times out."""
 REQUEST_TIMEOUT_SECONDS: Final[int] = 60
 DEFAULT_PAUSE_SECONDS: Final[float] = 1.0
 """Pause between requests, to stay under stats.nba.com's rate limit."""

@@ -29,6 +29,7 @@ import pandas as pd
 from pydantic import BaseModel, ConfigDict
 
 from src.modeling.calibration_metrics import calendar_day_codes
+from src.odds.odds_api_close import american_to_decimal
 
 Side = Literal["over", "under", "both"]
 Price = Literal["median", "best"]
@@ -39,13 +40,6 @@ EDGES: Final[tuple[float, ...]] = tuple(round(0.01 * step, 2) for step in range(
 SIDES: Final[tuple[Side, ...]] = ("over", "under", "both")
 MIN_BETS: Final[int] = 200
 N_RESAMPLES: Final[int] = 1000
-
-
-def american_to_decimal(price: pd.Series[float]) -> pd.Series[float]:
-    """American odds to decimal odds."""
-    positive = 1.0 + price / 100.0
-    negative = 1.0 + 100.0 / price.abs()
-    return pd.Series(np.where(price > 0, positive, negative), index=price.index)
 
 
 def with_prices(games: pd.DataFrame, price: Price = "median") -> pd.DataFrame:
@@ -103,16 +97,14 @@ class BetResult(BaseModel):
     """95% interval of the ROI, resampling calendar days."""
 
 
-def roi_interval(
-    bets: pd.DataFrame, n_resamples: int = N_RESAMPLES, seed: int = 0
-) -> tuple[float, float]:
+def roi_interval(bets: pd.DataFrame) -> tuple[float, float]:
     """The 95% bootstrap interval of the ROI (percent), resampling whole calendar days."""
     if bets.empty:
         return float("nan"), float("nan")
     codes = calendar_day_codes(bets["game_date"])
     sums = np.bincount(codes, weights=bets["profit"].to_numpy(dtype=float))
     counts = np.bincount(codes).astype(float)
-    draws = np.random.default_rng(seed).integers(0, len(sums), size=(n_resamples, len(sums)))
+    draws = np.random.default_rng(0).integers(0, len(sums), size=(N_RESAMPLES, len(sums)))
     resampled = 100.0 * sums[draws].sum(axis=1) / counts[draws].sum(axis=1)
     return float(np.quantile(resampled, 0.025)), float(np.quantile(resampled, 0.975))
 
@@ -164,8 +156,6 @@ class ChosenThenBet(BaseModel):
 def choose_then_bet(
     bettable: dict[int, pd.DataFrame],
     bet_seasons: Sequence[int] = BET_SEASONS,
-    edges: Sequence[float] = EDGES,
-    price: Price = "median",
     min_bets: int = MIN_BETS,
 ) -> list[ChosenThenBet]:
     """Choose the best setting on season N-1 (at least ``min_bets`` bets, positive ROI) and bet N.
@@ -174,7 +164,7 @@ def choose_then_bet(
     """
     results = []
     for season in bet_seasons:
-        earlier = value_bet_table(bettable[season - 1], edges, price)
+        earlier = value_bet_table(bettable[season - 1])
         eligible = earlier[(earlier["bets"] >= min_bets) & (earlier["roi_pct"] > 0)]
         if eligible.empty:
             results.append(
@@ -188,7 +178,7 @@ def choose_then_bet(
             )
             continue
         best = eligible.sort_values(["roi_pct", "bets"], ascending=False).iloc[0]
-        bets = value_bets(bettable[season], float(best["edge"]), str(best["side"]), price)  # type: ignore[arg-type]
+        bets = value_bets(bettable[season], float(best["edge"]), str(best["side"]))  # type: ignore[arg-type]
         results.append(
             ChosenThenBet(
                 season=season,

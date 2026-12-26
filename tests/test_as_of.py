@@ -231,7 +231,7 @@ class TestDashboardChances(unittest.TestCase):
         model = {"p": [5000, 6000, 7000], "logged": [[[1, 5500]], []]}
         self.assertEqual(rd.chances_at(model, 0), [5000, 5500, 7000])
         self.assertEqual(rd.chances_at(model, 1), [5000, 6000, 7000])
-        self.assertEqual(rd.chances_at({"p": [1]}, 0), [1])  # data saved before the log
+        self.assertEqual(rd.chances_at({"p": [1], "logged": []}, 0), [1])  # not a logged model
 
 
 if __name__ == "__main__":

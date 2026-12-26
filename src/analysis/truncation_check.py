@@ -118,7 +118,7 @@ DEFAULT_CUTOFFS: Final[tuple[str, ...]] = (
 )  # fmt: skip
 COPIED: Final[tuple[str, ...]] = (
     "silver.games", "silver.team_game", "silver.upcoming_games", "bronze.nba_player_game_log",
-    "bronze.nba_team_game_log", "bronze.nba_schedule", "bronze.nba_team_advanced",
+    "bronze.nba_schedule", "bronze.nba_team_advanced",
     "bronze.nba_team_misc", "bronze.nba_team_scoring", "bronze.nba_player_advanced",
     "bronze.nba_player_bio", "silver.stints", "bronze.nba_officials", "bronze.nba_pbp",
     "bronze.nba_player_tracking",
@@ -161,8 +161,7 @@ def differing_cells(live: pd.DataFrame, rebuilt: pd.DataFrame, through: date) ->
         column for column in ("game_id", "team_id", "player_id", "bucket") if column in live.columns
     ]
     if "game_date" not in live.columns:
-        dates = live[["game_id"]].assign(game_date=live["game_id"].map(_GAME_DATES))
-        live = live.assign(game_date=dates["game_date"])
+        live = live.assign(game_date=live["game_id"].map(_GAME_DATES))
     live = live[pd.to_datetime(live["game_date"]).dt.date <= through]
     merged = live.merge(rebuilt, on=keys, how="left", suffixes=("", "__cut"))
     bad = 0
@@ -253,20 +252,9 @@ def check(
 ) -> list[TruncationResult]:
     """Rebuild the gold tables with later results hidden and count the cells that moved."""
     live = duckdb.connect(str(get_settings().paths.warehouse_path), read_only=True)
-    _GAME_DATES.update(
-        {
-            str(g): d
-            for g, d in live.execute("SELECT game_id, game_date FROM silver.games").fetchall()
-        }
-    )
-    _GAME_DATES.update(
-        {
-            str(g): d
-            for g, d in live.execute(
-                "SELECT game_id, game_date FROM silver.upcoming_games"
-            ).fetchall()
-        }
-    )
+    for table in ("silver.games", "silver.upcoming_games"):
+        rows = live.execute(f"SELECT game_id, game_date FROM {table}").fetchall()
+        _GAME_DATES.update({str(game): day for game, day in rows})
     state = read_build_state(live)
     compare, build = build_plan(
         tables,
