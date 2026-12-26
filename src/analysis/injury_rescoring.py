@@ -104,7 +104,6 @@ TEAM_COLUMNS: Final[tuple[str, ...]] = (
     "rapm_available",
     "rapm_missing",
 )
-SWAPPED: Final[tuple[str, ...]] = tuple(f"{column}_diff" for column in TEAM_COLUMNS)
 VARIANTS: Final[tuple[str, ...]] = ("appeared", "expected", "binary")
 IDENTITY_TOLERANCE: Final[float] = 1e-9
 CONTEXT_SEASON: Final[int] = 2018
@@ -278,11 +277,7 @@ def rescore_season(
 def brier_table(scored: pd.DataFrame) -> pd.DataFrame:
     """Brier per model and season on covered games, and each variant's change from original."""
     errors = scored.assign(
-        **{
-            name: (scored[name] - scored["label"]) ** 2
-            for name in ("original", *SCORED)
-            if name in scored
-        }
+        **{name: (scored[name] - scored["label"]) ** 2 for name in ("original", *SCORED)}
     )
     covered = errors[errors["covered"]]
     table = covered.groupby(["model", "season"])[["original", *SCORED]].mean()

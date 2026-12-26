@@ -12,7 +12,7 @@ the rule's power at that gain. Results: report §M1.
 from __future__ import annotations
 
 import argparse
-from collections.abc import Mapping, Sequence
+from collections.abc import Sequence
 from pathlib import Path
 from typing import Final
 
@@ -93,15 +93,14 @@ def power_curve(
     games: pd.DataFrame,
     baseline: str,
     challenger: str,
+    rng: np.random.Generator,
     gains: Sequence[float] = GAINS,
     replicates: int = REPLICATES,
-    rng: np.random.Generator | None = None,
 ) -> pd.DataFrame:
     """The rule's power at each true gain for one model pair on one set of games.
 
     ``games`` holds ``label``, ``game_date``, ``season`` and both models' probabilities.
     """
-    rng = rng if rng is not None else np.random.default_rng(0)
     label = games["label"].astype(float)
     difference = (games[challenger] - label) ** 2 - (games[baseline] - label) ** 2
     real = paired_brier_difference(
@@ -120,20 +119,16 @@ def power_curve(
     )
 
 
-def power_table(
-    table: pd.DataFrame,
-    pairs: Mapping[str, str] = PAIRS,
-    season_sets: Mapping[str, Sequence[int]] = SEASON_SETS,
-    baseline: str = win_model.FAMILY_BASELINE,
-    replicates: int = REPLICATES,
-) -> pd.DataFrame:
+def power_table(table: pd.DataFrame, replicates: int = REPLICATES) -> pd.DataFrame:
     """:func:`power_curve` for every pair and season set, drawing from one generator (seed 0)."""
     rows = []
     rng = np.random.default_rng(0)
-    for pair, challenger in pairs.items():
-        for set_name, seasons in season_sets.items():
+    for pair, challenger in PAIRS.items():
+        for set_name, seasons in SEASON_SETS.items():
             games = table[table["season"].isin(seasons)]
-            curve = power_curve(games, baseline, challenger, replicates=replicates, rng=rng)
+            curve = power_curve(
+                games, win_model.FAMILY_BASELINE, challenger, rng, replicates=replicates
+            )
             rows.append(curve.assign(pair=pair, set=set_name))
     return pd.concat(rows, ignore_index=True)[
         ["pair", "set", "gain", "power", "se", "real_difference"]

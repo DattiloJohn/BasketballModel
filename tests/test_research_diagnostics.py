@@ -18,6 +18,8 @@ from src.analysis import odds_diagnostics as od
 from src.analysis import oracles
 from src.modeling import win_model
 
+DEVIG_METHODS = ("multiplicative", "additive", "power", "shin")
+
 
 def _season_games(
     seasons: int = 7, days: int = 80, per_day: int = 5, seed: int = 0
@@ -44,7 +46,7 @@ class TestDevig(unittest.TestCase):
         home = np.array([0.55, 0.30, 0.80, 0.52])
         away = np.array([0.50, 0.74, 0.25, 0.52])
         forward, backward = od.devig(home, away), od.devig(away, home)
-        for method in od.DEVIG_METHODS:
+        for method in DEVIG_METHODS:
             np.testing.assert_allclose(forward[method] + backward[method], 1.0, atol=1e-9)
 
     def test_without_an_overround_every_method_returns_the_prices(self) -> None:
@@ -63,8 +65,8 @@ class TestDevig(unittest.TestCase):
              "y": [1, 1, 0, 0]}
         )  # fmt: skip
         scores = od.devig_scores(prices, "qh", "qa", "y", group="g")
-        self.assertEqual(list(scores["method"]), list(od.DEVIG_METHODS))
-        self.assertTrue(set(od.DEVIG_METHODS) <= set(prices.columns))
+        self.assertEqual(list(scores["method"]), list(DEVIG_METHODS))
+        self.assertTrue(set(DEVIG_METHODS) <= set(prices.columns))
         self.assertTrue((scores["consensus_brier"] < 0.25).all())
 
 
@@ -134,7 +136,7 @@ class TestLineValue(unittest.TestCase):
 class TestAdoptionPower(unittest.TestCase):
     def test_no_gain_rarely_passes_and_a_large_gain_nearly_always(self) -> None:
         curve = ap.power_curve(
-            _season_games(), "base", "challenger", gains=(0.0, -0.01), replicates=300
+            _season_games(), "base", "challenger", np.random.default_rng(0), (0.0, -0.01), 300
         )
         power = curve.set_index("gain")["power"]
         self.assertLess(float(power[0.0]), 0.1)

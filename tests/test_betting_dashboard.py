@@ -13,6 +13,7 @@ from typing import Any
 
 import numpy as np
 import pandas as pd
+from numpy.typing import NDArray
 
 from dashboards import build_betting_roi_dashboard as rd
 from dashboards import page_builder
@@ -122,9 +123,9 @@ class TestBets(unittest.TestCase):
         only_a = rd.moneyline_bets(data, chances, rd.Filters(lead_index=0, books=(0,)))
         self.assertTrue(all(bet.book == 0 for bet in only_a))
         seasons = rd.moneyline_bets(data, chances, rd.Filters(lead_index=0, seasons=(2024,)))
-        self.assertEqual({bet.game for bet in seasons} - {2}, set())
+        self.assertEqual({bet.game for bet in seasons}, {2})
         playoffs = rd.moneyline_bets(data, chances, rd.Filters(lead_index=0, kind="playoffs"))
-        self.assertEqual({bet.game for bet in playoffs} - {2}, set())
+        self.assertEqual({bet.game for bet in playoffs}, {2})
         regular = rd.moneyline_bets(data, chances, rd.Filters(lead_index=0, kind="regular"))
         self.assertNotIn(2, {bet.game for bet in regular})
         no_books = rd.moneyline_bets(data, chances, rd.Filters(lead_index=0, books=()))
@@ -160,7 +161,8 @@ class TestBets(unittest.TestCase):
         dogs = rd.moneyline_bets(data, chances, rd.Filters(lead_index=0, side="dog"))
         everything = rd.moneyline_bets(data, chances, rd.Filters(lead_index=0))
         self.assertEqual(len(favourites) + len(dogs), len(everything))
-        self.assertTrue(all(bet.decimal < 2.0 for bet in favourites) or len(favourites) == 0)
+        self.assertTrue(favourites)
+        self.assertTrue(all(bet.decimal < 2.0 for bet in favourites))
 
     def test_no_skill_bets_both_sides_at_the_best_price(self) -> None:
         data = page_data()
@@ -180,32 +182,24 @@ class TestBets(unittest.TestCase):
         no_close = next(bet for bet in bets if bet.game == 2)
         self.assertTrue(math.isnan(no_close.clv))
 
-    def test_neutral_flag_and_ties_do_not_exist_in_the_settlement(self) -> None:
-        data = page_data()
-        data["games"]["home_score"][3] = 101
-        data["games"]["away_score"][3] = 100
-        bets = rd.moneyline_bets(data, [0, 0, 0, 6000], rd.Filters(lead_index=0))
-        self.assertEqual(len(bets), 1)
-        self.assertGreater(bets[0].profit, 0)  # home wins by one
-
 
 class TestCalibration(unittest.TestCase):
-    def test_calibrated_chance_runs_from_the_market_to_the_model(self) -> None:
-        market, model = 0.5, 0.7
-        np.testing.assert_allclose(rd.calibrated_chance(market, model, 0.0), market)
-        np.testing.assert_allclose(rd.calibrated_chance(market, model, 1.0), model)
-
     def test_fit_recovers_the_weight_and_stops_at_0_and_1(self) -> None:
         rng = np.random.default_rng(1)
         market = rng.uniform(0.3, 0.7, 20_000)
         model = np.clip(market + rng.normal(0, 0.08, 20_000), 0.05, 0.95)
-        truth = rd.calibrated_chance(market, model, 0.4)
-        outcome = (rng.random(20_000) < truth).astype(float)
+        market_logit, model_logit = rd._logit(market), rd._logit(model)
+
+        def outcomes(weight: float) -> NDArray[np.float64]:
+            truth = 1 / (1 + np.exp(-(market_logit + weight * (model_logit - market_logit))))
+            return (rng.random(20_000) < truth).astype(float)
+
+        outcome = outcomes(0.4)
         self.assertAlmostEqual(rd.fit_market_weight(market, model, outcome), 0.4, delta=0.08)
         pure_market = (rng.random(20_000) < market).astype(float)
         weight = rd.fit_market_weight(market, model, pure_market)
         self.assertLess(weight, 0.15)
-        anti = (rng.random(20_000) < rd.calibrated_chance(market, model, -1.0)).astype(float)
+        anti = outcomes(-1.0)
         self.assertEqual(rd.fit_market_weight(market, model, anti), 0.0)
 
     def test_weights_use_earlier_seasons_only(self) -> None:
@@ -223,28 +217,6 @@ class TestCalibration(unittest.TestCase):
         changed[seasons == 2025] = 1 - changed[seasons == 2025]
         again = rd._season_weights((market, model, changed), seasons, [2023, 2024, 2025])
         self.assertEqual(weights[2], again[2])  # the bet season's results never change its weight
-
-    def test_calibrated_returns_follow_the_fitted_weight(self) -> None:
-        data = page_data()
-        data["calibration"] = {
-            "seasons": [2023, 2024, 2025],
-            "moneyline": {"m": [[None, 0.0, 1.0], [None, 0.0, 1.0]]},
-        }
-        chances = [6000, 3000, 5500, 5000]
-        bets = rd.moneyline_bets(data, chances, rd.Filters(lead_index=0))
-        returns = rd.calibrated_returns(data, bets, chances, "m", 0)
-        for bet, value in zip(bets, returns, strict=True):
-            season = data["games"]["season"][bet.game]
-            if season == 2023:
-                self.assertTrue(math.isnan(value))  # no fitted weight in the first season
-            elif season == 2024:  # weight 0: the market's chance
-                market = data["market"]["consensus"][0][bet.game] / 10_000
-                side = market if bet.side == "home" else 1 - market
-                self.assertAlmostEqual(value, side * bet.decimal - 1)
-            else:  # weight 1: the model's own chance
-                chance = chances[bet.game] / 10_000
-                side = chance if bet.side == "home" else 1 - chance
-                self.assertAlmostEqual(value, side * bet.decimal - 1)
 
 
 class TestPage(unittest.TestCase):

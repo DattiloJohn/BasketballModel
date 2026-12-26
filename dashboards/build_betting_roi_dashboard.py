@@ -51,7 +51,6 @@ with it, kept between 0 and 1) is fitted on the seasons before the bet's season 
 
 from __future__ import annotations
 
-import warnings
 from collections.abc import Sequence
 from typing import Any, Final, Literal, NamedTuple
 
@@ -179,25 +178,19 @@ def model_predictions(
     """``game_id`` and one out-of-sample home-win chance column per model of :data:`MODEL_NAMES`."""
     adopted = backtest.out_of_sample_predictions(connection)
     merged = adopted[["game_id", "p_home"]].rename(columns={"p_home": "adopted"})
-    others = {
-        "lineup14": backtest.out_of_sample_predictions(
-            connection, candidate=backtest.LINEUP_COMPARISON
-        ),
-        "previous": backtest.out_of_sample_predictions(
-            connection, candidate=backtest.PREVIOUS_COMPARISON
-        ),
-        "all_columns10": backtest.out_of_sample_predictions(
-            connection, candidate=backtest.ALL_COLUMNS_LINEUP10_COMPARISON
-        ),
-        "rapm": backtest.out_of_sample_predictions(connection, candidate=backtest.RAPM_COMPARISON),
-        "all_columns_rapm": backtest.out_of_sample_predictions(
-            connection, candidate=backtest.ALL_COLUMNS_RAPM_COMPARISON
-        ),
-        "winner": backtest.search_winner_predictions(connection, search),
-        "all_columns": backtest.out_of_sample_predictions(
-            connection, candidate=backtest.ALL_COLUMNS_COMPARISON
-        ),
+    candidates = {
+        "lineup14": backtest.LINEUP_COMPARISON,
+        "previous": backtest.PREVIOUS_COMPARISON,
+        "all_columns10": backtest.ALL_COLUMNS_LINEUP10_COMPARISON,
+        "rapm": backtest.RAPM_COMPARISON,
+        "all_columns_rapm": backtest.ALL_COLUMNS_RAPM_COMPARISON,
+        "all_columns": backtest.ALL_COLUMNS_COMPARISON,
     }
+    others = {
+        key: backtest.out_of_sample_predictions(connection, candidate=candidate)
+        for key, candidate in candidates.items()
+    }
+    others["winner"] = backtest.search_winner_predictions(connection, search)
     for key, predictions in others.items():
         merged = merged.merge(
             predictions[["game_id", "p_home"]].rename(columns={"p_home": key}),
@@ -239,8 +232,7 @@ def logged_predictions(
 def chances_at(model: dict[str, Any], lead_index: int) -> list[int]:
     """A page model's chance per game at a lead: the logged prediction where there is one."""
     chances = list(model["p"])
-    logged = model.get("logged") or []
-    for position, chance in logged[lead_index] if lead_index < len(logged) else []:
+    for position, chance in model["logged"][lead_index] if model["logged"] else []:
         chances[position] = chance
     return chances
 
@@ -286,7 +278,6 @@ def grid(
 
 def compute() -> DashboardData:
     """Every number the page needs, from the warehouse (read-only)."""
-    warnings.filterwarnings("ignore")
     inputs = model_search.load_search_inputs()
     search = model_search.load_search(inputs.features, inputs.labels)
     with connect(read_only=True) as connection:
@@ -579,14 +570,6 @@ def _logit(probability: ArrayLike) -> NDArray[np.float64]:
     return log_odds
 
 
-def calibrated_chance(market: ArrayLike, model: ArrayLike, weight: float) -> NDArray[np.float64]:
-    """``sigmoid(L(market) + weight * (L(model) - L(market)))``: the model pulled toward the market."""
-    market_logit = _logit(market)
-    shifted = market_logit + weight * (_logit(model) - market_logit)
-    chance: NDArray[np.float64] = 1 / (1 + np.exp(-shifted))
-    return chance
-
-
 def fit_market_weight(market: ArrayLike, model: ArrayLike, outcome: ArrayLike) -> float:
     """Weight ``c`` in ``logit P(outcome) = L(market) + c * (L(model) - L(market))``, kept in [0, 1].
 
@@ -666,38 +649,6 @@ def calibration_weights(page_data: DashboardData) -> dict[str, Any]:
     return weights
 
 
-def calibrated_returns(
-    page_data: DashboardData,
-    bets: Sequence[Bet],
-    probability: Sequence[int] | None,
-    key: str | None,
-    lead_index: int,
-) -> NDArray[np.float64]:
-    """Calibrated expected return of each bet (NaN without a market chance or a fitted weight).
-
-    ``key`` is the model's key in ``page_data["calibration"]``; ``None`` (with ``probability`` None
-    for the no-skill baseline) scores the bet at the market chance itself.
-    """
-    consensus = page_data["market"]["consensus"][lead_index]
-    market = np.asarray(consensus, dtype=np.float64) / PROBABILITY_SCALE
-    calibration = page_data["calibration"]
-    returns = np.full(len(bets), np.nan)
-    for number, bet in enumerate(bets):
-        weight: float | None = 0.0
-        if key is not None:
-            season = int(page_data["games"]["season"][bet.game])
-            weight = calibration["moneyline"][key][lead_index][calibration["seasons"].index(season)]
-        if weight is None or not market[bet.game] > 0:
-            continue
-        model = (
-            market[bet.game] if probability is None else probability[bet.game] / PROBABILITY_SCALE
-        )
-        home_chance = float(calibrated_chance(market[bet.game], model, weight))
-        side_chance = home_chance if bet.side == "home" else 1 - home_chance
-        returns[number] = side_chance * bet.decimal - 1
-    return returns
-
-
 # ---------------------------------------------------------------------------
 # Summaries
 # ---------------------------------------------------------------------------
@@ -715,11 +666,6 @@ class Summary(NamedTuple):
     """Mean closing-line value over the bets that have a close (NaN without any)."""
     expected: float
     """Mean of the model's own expected return (NaN for the no-skill baseline)."""
-
-    @property
-    def roi(self) -> float:
-        """Profit per unit staked (NaN with nothing staked)."""
-        return self.profit / self.staked if self.staked else float("nan")
 
 
 def summarize(bets: Sequence[Bet]) -> Summary:
@@ -756,13 +702,6 @@ def default_report(page_data: DashboardData) -> pd.DataFrame:
     return report
 
 
-def compute_with_calibration() -> DashboardData:
-    """The page's data from the warehouse, with each model's calibration weights."""
-    page_data = compute()
-    page_data["calibration"] = calibration_weights(page_data)
-    return page_data
-
-
 def main() -> None:
     """Command-line entry point: compute (or reuse) the data, optionally report, write the page."""
     parser = reuse_argument_parser(__doc__)
@@ -770,9 +709,8 @@ def main() -> None:
         "--report", action="store_true", help="print the returns at the page's defaults"
     )
     arguments = parser.parse_args()
-    page_data = compute_or_reuse(FILES, arguments.reuse, compute_with_calibration)
-    if arguments.reuse:
-        page_data["calibration"] = calibration_weights(page_data)
+    page_data = compute_or_reuse(FILES, arguments.reuse, compute)
+    page_data["calibration"] = calibration_weights(page_data)
     if arguments.report:
         report = default_report(page_data)
         print(report.to_string(index=False, float_format=lambda value: f"{value:.4f}"))

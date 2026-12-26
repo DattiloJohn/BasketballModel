@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import unittest
 from datetime import date
+from unittest import mock
 
 import pandas as pd
 
@@ -24,13 +25,8 @@ def _frame(available: list[float], missing: list[float]) -> pd.DataFrame:
 
 class TestNextDayTotals(unittest.TestCase):
     def setUp(self) -> None:
-        self.saved = dict(tc._GAME_DATES)
-        tc._GAME_DATES.clear()
-        tc._GAME_DATES.update({"g1": CUTOFF, "g2": NEXT})
-
-    def tearDown(self) -> None:
-        tc._GAME_DATES.clear()
-        tc._GAME_DATES.update(self.saved)
+        dates = {"g1": CUTOFF, "g2": NEXT}
+        self.enterContext(mock.patch.dict(tc._GAME_DATES, dates, clear=True))
 
     def test_the_next_game_day_skips_days_without_games(self) -> None:
         self.assertEqual(tc.next_game_day(CUTOFF), NEXT)

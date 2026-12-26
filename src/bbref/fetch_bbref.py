@@ -10,7 +10,7 @@
 The site allows these paths (``robots.txt``) with a crawl delay of 3 s and blocks an address
 that goes faster than about 20 requests a minute, so this waits :data:`PAUSE_SECONDS` between
 requests and stops at the first 429. A page the site does not have (404) is marked ``.missing``,
-except with ``--refresh-current``, which fetches the current season's pages again.
+except the current season's; ``--refresh-current`` fetches that season's saved pages again.
 Files go to ``data/raw/bbref/<season>/<name>.html.gz``; a saved page is never fetched again.
 
     python -m src.bbref.fetch_bbref --seasons 2010 2011 ... 2026
@@ -132,6 +132,13 @@ class Tally:
     stopped: str = ""
 
 
+def save_page(path: Path, text: str) -> None:
+    """Write ``text`` gzipped to ``path``, whole or not at all."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.with_suffix(".part").write_bytes(gzip.compress(text.encode("utf-8")))
+    path.with_suffix(".part").replace(path)
+
+
 def current_season(today: date) -> int:
     """The season under way (or next) on ``today``: it starts in October."""
     return today.year if today.month >= 8 else today.year - 1
@@ -175,9 +182,7 @@ def fetch_pages(
             marker.touch()
             tally.missing += 1
         elif status == 200 and response is not None:
-            path.parent.mkdir(parents=True, exist_ok=True)
-            path.with_suffix(".part").write_bytes(gzip.compress(response.text.encode("utf-8")))
-            path.with_suffix(".part").replace(path)
+            save_page(path, response.text)
             tally.saved, in_a_row = tally.saved + 1, 0
             continue
         else:
