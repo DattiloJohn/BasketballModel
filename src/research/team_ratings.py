@@ -104,11 +104,11 @@ def circadian_index(games: pd.DataFrame) -> pd.Series[float]:
     late, plays away from its rhythm; the index is the home side's edge in that.
     """
 
-    def cost(side: str) -> pd.Series[float]:
+    def edge(side: str) -> pd.Series[float]:
         hour = games[f"{side}_body_clock_tip_hour"] - BODY_CLOCK_NORMAL
-        return -(games[f"{side}_tz_shift"] * hour).abs() / 3
+        return games[f"{side}_tz_shift"] * hour / 3
 
-    return cost("home") - cost("away")
+    return edge("home") - edge("away")
 
 
 # ---------------------------------------------------------------- 75: one component per family

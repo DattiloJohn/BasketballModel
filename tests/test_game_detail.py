@@ -16,6 +16,7 @@ from src.features import stints as st
 from src.nba import fetch_game_detail as fd
 from src.nba import game_detail_parse as gp
 from src.nba import load_game_detail as ld
+from src.warehouse.warehouse_meta import read_build_state
 
 HOME, AWAY = 1610612737, 1610612738
 
@@ -298,9 +299,37 @@ class TestLoad(unittest.TestCase):
             self.assertEqual(counts["silver.stints"], (2,))
             self.assertEqual(counts["bronze.nba_rotation"], (11,))
             self.assertEqual(counts["bronze.nba_officials"], (1,))
-            ld.record_builds(connection)
+            ld.record_builds(connection, [2012])
             built = connection.execute("SELECT count(*) FROM meta.build_state").fetchone()
             self.assertEqual(built, (6,))
+
+    def test_a_partial_load_is_recorded_only_if_the_other_seasons_have_todays_code(self) -> None:
+        connection = duckdb.connect()
+        connection.execute("CREATE SCHEMA silver; CREATE SCHEMA bronze")
+        connection.execute(
+            "CREATE TABLE silver.games AS SELECT * FROM (VALUES ('a', 2024), ('b', 2025)) "
+            "t(game_id, season)"
+        )
+        for table in (*ld.BRONZE_TABLES, ld.STINTS_TABLE):
+            connection.execute(f"CREATE TABLE {table} AS SELECT game_id FROM silver.games")
+
+        def stamp() -> str | None:
+            return read_build_state(connection)[ld.STINTS_TABLE].code_fingerprint
+
+        ld.record_builds(connection, [2024, 2025])
+        current = stamp()
+        connection.execute("UPDATE meta.build_state SET code_fingerprint = 'old'")
+        ld.record_builds(connection, [])  # every season refused
+        officials = read_build_state(connection)["bronze.nba_officials"].built_at
+        ld.record_builds(connection, [2025])  # 2024 still has the old code's rows
+        self.assertEqual(stamp(), "old")
+        # its new rows still make the tables built from it stale
+        self.assertGreater(read_build_state(connection)["bronze.nba_officials"].built_at, officials)
+        ld.record_builds(connection, [2024, 2025])
+        self.assertEqual(stamp(), current)
+        built = read_build_state(connection)[ld.STINTS_TABLE].built_at
+        ld.record_builds(connection, [2025])  # a routine load of the newest season
+        self.assertGreater(read_build_state(connection)[ld.STINTS_TABLE].built_at, built)
 
     def test_an_empty_response_counts_against_the_season(self) -> None:
         with tempfile.TemporaryDirectory() as folder:

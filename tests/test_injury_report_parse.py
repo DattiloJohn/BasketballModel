@@ -223,5 +223,11 @@ class TestLoad(unittest.TestCase):
         self.assertEqual(rows[0][2] - rows[0][3], timedelta(minutes=30))
 
 
+class TestBuildRecord(unittest.TestCase):
+    def test_the_record_names_every_table_and_module_the_load_reads(self) -> None:
+        self.assertIn("bronze.nba_schedule", li.BUILD.depends_on)
+        self.assertIn("src/espn/injury_report.py", li.BUILD.sources)
+
+
 if __name__ == "__main__":
     unittest.main()

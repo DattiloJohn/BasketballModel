@@ -136,6 +136,14 @@ class TestLuckAndIndices(unittest.TestCase):
         self.assertAlmostEqual(float(tr.schedule_spot_index(games).iloc[0]), 1 + 0.5 + 0.5)
         self.assertAlmostEqual(float(tr.circadian_index(games).iloc[0]), 3.0)
 
+    def test_the_circadian_index_charges_only_the_team_off_its_rhythm(self) -> None:
+        # the home side: flew east and tips early, or west and late (bad); east-late, west-early
+        games = pd.DataFrame(
+            {"home_tz_shift": [3.0, -3.0, 3.0, -3.0], "away_tz_shift": 0.0,
+             "home_body_clock_tip_hour": [16.5, 22.5, 22.5, 16.5], "away_body_clock_tip_hour": 19.5}
+        )  # fmt: skip
+        self.assertEqual(tr.circadian_index(games).tolist(), [-3.0, -3.0, 3.0, 3.0])
+
 
 class TestFamilyComponents(unittest.TestCase):
     def test_a_test_row_never_changes_the_transform(self) -> None:

@@ -20,7 +20,7 @@ from __future__ import annotations
 
 import argparse
 import sys
-from collections.abc import Callable
+from collections.abc import Callable, Collection
 from pathlib import Path
 from typing import Final
 
@@ -32,7 +32,14 @@ from src.features.stints import game_stints
 from src.nba.fetch_game_detail import RAW_ROOT, raw_path, read_payload
 from src.nba.game_detail_parse import pbp_frame, rotation_frame, summary_frames
 from src.warehouse.warehouse import connect
-from src.warehouse.warehouse_meta import TableBuild, atomic_build, record_build, record_ingest
+from src.warehouse.warehouse_meta import (
+    TableBuild,
+    atomic_build,
+    read_build_state,
+    record_build,
+    record_ingest,
+    source_fingerprint,
+)
 
 logger = get_logger(__name__)
 
@@ -162,12 +169,36 @@ def load_season(connection: duckdb.DuckDBPyConnection, root: Path, season: int) 
     return loaded
 
 
-def record_builds(connection: duckdb.DuckDBPyConnection) -> None:
-    """Record every table's build once the seasons are loaded."""
+def _all_rows_are_current(connection: duckdb.DuckDBPyConnection, loaded: Collection[int]) -> bool:
+    """Whether every stored season's stints come from the current code.
+
+    True if this run loaded them all, or if the recorded build already has today's code.
+    """
+    stored = connection.execute(
+        f"SELECT DISTINCT games.season FROM {STINTS_TABLE} JOIN silver.games USING (game_id)"
+    ).fetchall()
+    recorded = read_build_state(connection).get(STINTS_TABLE)
+    return {season for (season,) in stored} <= set(loaded) or (
+        recorded is not None and recorded.code_fingerprint == source_fingerprint(SOURCES)
+    )
+
+
+def record_builds(connection: duckdb.DuckDBPyConnection, loaded: Collection[int]) -> None:
+    """Record every table's build, given the seasons this run loaded.
+
+    If another season's stints were made by older code, their old record stays, so the freshness
+    check keeps asking for a full load. The bronze records are always renewed: their build time
+    is what marks the tables built from them stale.
+    """
+    if not loaded:
+        return
     for table in BRONZE_TABLES:
         record_build(
             connection, TableBuild(table=table, layer="bronze", sources=SOURCES, builder=BUILDER)
         )
+    if not _all_rows_are_current(connection, loaded):
+        logger.warning("other seasons were loaded by older code; run %s for them all", BUILDER)
+        return
     record_build(
         connection,
         TableBuild(table=STINTS_TABLE, layer="silver", sources=SOURCES,
@@ -190,15 +221,18 @@ def main(
     parser.add_argument("--root", type=Path, default=RAW_ROOT)
     args = parser.parse_args(argv)
     connection = opener()
-    failed = []
+    loaded, failed = [], []
     try:
         for season in args.seasons or saved_seasons(args.root):
             try:
-                print(f"{season}: {load_season(connection, args.root, season)} games")
+                games = load_season(connection, args.root, season)
+                print(f"{season}: {games} games")
+                if games:
+                    loaded.append(season)
             except ReconciliationError as error:
                 print(f"{season}: not loaded ({error})")
                 failed.append(season)
-        record_builds(connection)
+        record_builds(connection, loaded)
     finally:
         connection.close()
     return 1 if failed else 0

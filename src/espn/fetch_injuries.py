@@ -67,7 +67,24 @@ WEEKDAYS: Final[tuple[str, ...]] = (
     "monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday",
 )  # fmt: skip
 WEEKDAY_PATTERN: Final[re.Pattern[str]] = re.compile(r"\b(" + "|".join(WEEKDAYS) + r")\b")
-SENTENCE_END_PATTERN: Final[re.Pattern[str]] = re.compile(r"[.!?]\s")
+SENTENCE_END_PATTERN: Final[re.Pattern[str]] = re.compile(
+    r"(?<!\b\w)(?<!\bvs)(?<!\bst)(?<!\bjr)[.!?]\s"
+)
+"""The end of a sentence, not of an abbreviation ("vs.", "p.m.", "K.C.", "St.", "Jr.")."""
+PAST_DAY_BEFORE: Final[re.Pattern[str]] = re.compile(
+    r"\b(?:(?:said|stated|announced)"
+    r"|(?:after|since|following|during|missed|missing|sat out|sitting out|held out|practiced"
+    r"|did not play|didn't play)(?:\s+(?!(?:for|and|but|is)\b)[\w'-]+){0,5})\s+$"
+)
+PAST_DAY_AFTER: Final[re.Pattern[str]] = re.compile(
+    r"\s+for\b|'s (?:[\d-]+ )?(?:win|loss|practice|shootaround)\b"
+)
+"""The words around a weekday already past: "after sitting out Saturday", "said Monday",
+"Wednesday's win", "ruled out Thursday for Friday's game"."""
+COMING_DAY_BEFORE: Final[re.Pattern[str]] = re.compile(
+    r"\b(?:for|in|ahead of|before|ruled out)\s+$"
+)
+"""The words before the weekday of the game a comment is about."""
 ATHLETE_ID_PATTERN: Final[re.Pattern[str]] = re.compile(r"/id/(\d+)/")
 
 COLUMNS: Final[dict[str, str]] = {
@@ -159,12 +176,21 @@ class InjuriesResponse(EspnModel):
 # ---------------------------------------------------------------------------
 # Parsing
 # ---------------------------------------------------------------------------
+def _day_rank(text: str, weekday: re.Match[str]) -> int:
+    """0 for the weekday of the coming game, 2 for one already past, 1 if the words do not say."""
+    before = text[: weekday.start()]
+    if PAST_DAY_BEFORE.search(before) or PAST_DAY_AFTER.match(text, weekday.end()):
+        return 2
+    return 0 if COMING_DAY_BEFORE.search(before) else 1
+
+
 def designation_for(comment: str) -> tuple[Designation | None, str | None]:
     """The designation a comment gives for a named game, and that game's weekday.
 
     Of every designation phrase and weekday, the best pair wins: in the same sentence first, then
-    a weekday after its designation, then the fewest characters between them. So "sat out Sunday,
-    questionable for Monday's game" gives ``questionable`` for Monday. A comment with a
+    the coming game's weekday over a past one (:func:`_day_rank`), then a weekday after its
+    designation, then the fewest characters between them, then the first named. So "sat out
+    Sunday, questionable for Monday's game" gives ``questionable`` for Monday. A comment with a
     designation but no weekday gives that designation and no weekday; with two designations and
     no weekday, the strongest. No designation gives ``(None, None)``.
     """
@@ -186,8 +212,9 @@ def designation_for(comment: str) -> tuple[Designation | None, str | None]:
             before = weekday.start() < start
             between = text[weekday.end() : start] if before else text[end : weekday.start()]
             other_sentence = SENTENCE_END_PATTERN.search(between) is not None
-            pairs.append((other_sentence, before, len(between), designation, weekday.group(1)))
-    *_, designation, day = min(pairs)
+            rank = (other_sentence, _day_rank(text, weekday), before, len(between), start)
+            pairs.append((rank, designation, weekday.group(1)))
+    _, designation, day = min(pairs)
     return designation, day
 
 

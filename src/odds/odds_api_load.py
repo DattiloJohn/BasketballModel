@@ -42,7 +42,7 @@ from src.core.duckdb_queries import query_row
 from src.core.sql_helpers import fetch_count
 from src.odds.odds_api_pull import OUTPUT_NAME
 from src.warehouse.warehouse import bootstrap, connect
-from src.warehouse.warehouse_meta import TableBuild, materialize_table
+from src.warehouse.warehouse_meta import TableBuild, atomic_build, materialize_table
 
 logger = get_logger(__name__, timestamped=True)
 
@@ -308,6 +308,14 @@ def check_staging(connection: duckdb.DuckDBPyConnection) -> None:
         raise StagingError(f"staging checks failed: {failed}")
 
 
+@atomic_build
+def _publish(connection: duckdb.DuckDBPyConnection) -> None:
+    """Replace the three tables with the staged rows, all or none."""
+    materialize_table(connection, BRONZE_BUILD, "SELECT * FROM _stage_bronze")
+    materialize_table(connection, EVENTS_BUILD, "SELECT * FROM _stage_events")
+    materialize_table(connection, PRICES_BUILD, "SELECT * FROM _stage_prices")
+
+
 def load_file(path: Path, connection: duckdb.DuckDBPyConnection) -> LoadSummary:
     """Read the pull file and rebuild the three tables from it.
 
@@ -330,9 +338,7 @@ def load_file(path: Path, connection: duckdb.DuckDBPyConnection) -> LoadSummary:
     if not instants:
         raise RuntimeError(f"no records in {path}")
     check_staging(connection)
-    materialize_table(connection, BRONZE_BUILD, "SELECT * FROM _stage_bronze")
-    materialize_table(connection, EVENTS_BUILD, "SELECT * FROM _stage_events")
-    materialize_table(connection, PRICES_BUILD, "SELECT * FROM _stage_prices")
+    _publish(connection)
     for stage in STAGES:
         connection.execute(f"DROP TABLE {stage}")
     listings = fetch_count(connection, f"SELECT count(*) FROM {EVENTS_TABLE}")

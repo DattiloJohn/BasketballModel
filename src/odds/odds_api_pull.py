@@ -164,8 +164,20 @@ def completed_instants(path: Path) -> set[str]:
     return done
 
 
+def _is_json(text: bytes) -> bool:
+    """Whether the bytes are one whole JSON value."""
+    try:
+        json.loads(text)
+    except ValueError:
+        return False
+    return True
+
+
 def drop_partial_last_line(path: Path) -> int:
-    """Cut the unfinished last line a killed run can leave behind. Returns the bytes removed."""
+    """Cut the unfinished last line a killed run can leave behind. Returns the bytes removed.
+
+    A whole record that only lacks its newline is kept and given one.
+    """
     if not path.exists():
         return 0
     with path.open("rb+") as handle:
@@ -185,6 +197,10 @@ def drop_partial_last_line(path: Path) -> int:
                 cut = start + index + 1
                 break
             end = start
+        handle.seek(cut)
+        if _is_json(handle.read()):
+            handle.write(b"\n")
+            return 0
         handle.truncate(cut)
     return size - cut
 
@@ -322,6 +338,9 @@ def run_pull(
     *, dates: Sequence[dt.date], out: Path, settings: PullSettings, max_requests: int
 ) -> int:
     """Fetch every pending instant and append it to ``out``. Returns a process exit code."""
+    cut = drop_partial_last_line(out)
+    if cut:
+        logger.warning("removed %d bytes of an unfinished record from %s", cut, out)
     plan = request_plan(dates)
     done = completed_instants(out)
     pending = [instant for instant in plan if iso_utc(instant) not in done]
@@ -342,9 +361,6 @@ def run_pull(
         return 0
 
     out.parent.mkdir(parents=True, exist_ok=True)
-    cut = drop_partial_last_line(out)
-    if cut:
-        logger.warning("removed %d bytes of an unfinished record from %s", cut, out)
     progress = _drain(pending, out, settings)
     if progress.below(settings.reserve) and progress.fetched < len(pending):
         logger.error(

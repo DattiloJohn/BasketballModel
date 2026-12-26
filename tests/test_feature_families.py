@@ -322,6 +322,19 @@ class TestAdvancedLogs(unittest.TestCase):
         self.assertTrue(np.isnan(frame["draft_year"].iloc[0]))
 
 
+class TestPlayerBio(unittest.TestCase):
+    def test_a_failed_insert_keeps_the_stored_bios(self) -> None:
+        connection = duckdb.connect()
+        connection.execute("CREATE SCHEMA bronze")
+        row = dict.fromkeys(fal.BIO_COLUMNS, 1) | {"season": 2025, "player_name": "A"}
+        good = pd.DataFrame([row]).drop(columns="fetched_at")
+        self.assertEqual(fal.load_bio(connection, good), 1)
+        with self.assertRaises(duckdb.ConversionException):
+            fal.load_bio(connection, good.assign(age="not a number"))
+        stored = connection.execute(f"SELECT player_name, age FROM {fal.BIO_TABLE}").fetchall()
+        self.assertEqual(stored, [("A", 1.0)])
+
+
 class TestFamilies(unittest.TestCase):
     def test_family_sets_and_guards(self) -> None:
         allowed = [

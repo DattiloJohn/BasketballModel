@@ -5,8 +5,11 @@ Synthetic bronze team-log rows in an in-memory warehouse: no network, no warehou
 
 from __future__ import annotations
 
+import contextlib
+import io
 import unittest
 from datetime import datetime
+from unittest import mock
 
 import duckdb
 import pandas as pd
@@ -274,6 +277,29 @@ class TestOwnedLayersToRebuild(unittest.TestCase):
             ),
         ]
         self.assertEqual(warehouse.owned_layers_to_rebuild(report), ["silver"])
+
+    def test_auto_names_a_stale_table_of_another_builder_in_a_rebuilt_layer(self) -> None:
+        games = self._verdict(
+            "silver.games", "silver", "python -m src.warehouse.warehouse --layers silver"
+        )
+        stints = self._verdict("silver.stints", "silver", "python -m src.nba.load_game_detail")
+        # rebuilt from a gold table that is itself stale, so still stale after the rebuild
+        features = self._verdict(
+            "platinum.game_features", "platinum",
+            "python -m src.warehouse.warehouse --layers platinum",
+        )  # fmt: skip
+        reports = [[games, stints, features], [stints, features]]
+        with (
+            mock.patch.object(warehouse, "connect"),
+            mock.patch.object(warehouse, "freshness_report", side_effect=reports),
+            mock.patch.object(warehouse, "build_layers") as build,
+            contextlib.redirect_stdout(io.StringIO()) as printed,
+        ):
+            self.assertEqual(warehouse.run_auto_rebuild(), 0)
+        build.assert_called_once_with(["silver", "platinum"])
+        self.assertIn("still stale: silver.stints", printed.getvalue())
+        self.assertIn("still stale: platinum.game_features", printed.getvalue())
+        self.assertNotIn("silver.games", printed.getvalue())
 
 
 if __name__ == "__main__":

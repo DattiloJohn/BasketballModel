@@ -205,6 +205,23 @@ class TestRunPull(unittest.TestCase):
         self.assertEqual(len(getter.calls), 24)
         self.assertEqual(len(self.out.read_text().splitlines()), 24)
 
+    def test_a_whole_last_record_without_its_newline_is_kept(self) -> None:
+        getter = RecordingGetter([ok() for _ in range(24)])
+        oap.run_pull(dates=self.DAY, out=self.out, settings=settings(getter), max_requests=0)
+        whole = self.out.read_text()
+        self.out.write_text(whole.rstrip("\n"))
+        again = RecordingGetter([])
+        oap.run_pull(dates=self.DAY, out=self.out, settings=settings(again), max_requests=0)
+        self.assertEqual(len(again.calls), 0)
+        self.assertEqual(self.out.read_text(), whole)
+
+    def test_a_cut_record_that_ends_in_a_brace_is_refetched_in_the_same_run(self) -> None:
+        self.out.write_text('{"requested": "2024-01-15T05:00:00Z", "snapshot": {"data": [{}')
+        getter = RecordingGetter([ok() for _ in range(24)])
+        oap.run_pull(dates=self.DAY, out=self.out, settings=settings(getter), max_requests=0)
+        self.assertEqual(len(getter.calls), 24)
+        self.assertEqual(len(self.out.read_text().splitlines()), 24)
+
     def test_stops_below_the_reserve(self) -> None:
         getter = RecordingGetter([ok(remaining=900) for _ in range(24)])
         code = oap.run_pull(
