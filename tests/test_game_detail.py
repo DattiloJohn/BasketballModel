@@ -320,8 +320,11 @@ class TestLoad(unittest.TestCase):
         current = stamp()
         connection.execute("UPDATE meta.build_state SET code_fingerprint = 'old'")
         ld.record_builds(connection, [])  # every season refused
+        officials = read_build_state(connection)["bronze.nba_officials"].built_at
         ld.record_builds(connection, [2025])  # 2024 still has the old code's rows
         self.assertEqual(stamp(), "old")
+        # its new rows still make the tables built from it stale
+        self.assertGreater(read_build_state(connection)["bronze.nba_officials"].built_at, officials)
         ld.record_builds(connection, [2024, 2025])
         self.assertEqual(stamp(), current)
         built = read_build_state(connection)[ld.STINTS_TABLE].built_at

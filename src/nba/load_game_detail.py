@@ -170,7 +170,7 @@ def load_season(connection: duckdb.DuckDBPyConnection, root: Path, season: int) 
 
 
 def _all_rows_are_current(connection: duckdb.DuckDBPyConnection, loaded: Collection[int]) -> bool:
-    """Whether every stored season comes from the current code.
+    """Whether every stored season's stints come from the current code.
 
     True if this run loaded them all, or if the recorded build already has today's code.
     """
@@ -186,18 +186,19 @@ def _all_rows_are_current(connection: duckdb.DuckDBPyConnection, loaded: Collect
 def record_builds(connection: duckdb.DuckDBPyConnection, loaded: Collection[int]) -> None:
     """Record every table's build, given the seasons this run loaded.
 
-    If another season's rows were made by older code, the old record stays, so the freshness
-    check keeps asking for a full load.
+    If another season's stints were made by older code, their old record stays, so the freshness
+    check keeps asking for a full load. The bronze records are always renewed: their build time
+    is what marks the tables built from them stale.
     """
     if not loaded:
-        return
-    if not _all_rows_are_current(connection, loaded):
-        logger.warning("other seasons were loaded by older code; run %s for them all", BUILDER)
         return
     for table in BRONZE_TABLES:
         record_build(
             connection, TableBuild(table=table, layer="bronze", sources=SOURCES, builder=BUILDER)
         )
+    if not _all_rows_are_current(connection, loaded):
+        logger.warning("other seasons were loaded by older code; run %s for them all", BUILDER)
+        return
     record_build(
         connection,
         TableBuild(table=STINTS_TABLE, layer="silver", sources=SOURCES,
