@@ -155,9 +155,11 @@ class TestPairedComparison(unittest.TestCase):
 
 
 class TestRecordedRuns(unittest.TestCase):
-    def test_a_saved_run_scores_the_same_when_read_back(self) -> None:
-        market, name = pm.MARKETS["points"], pm.ADOPTED_PROP_MODELS["points"]
-        plain = pd.DataFrame(
+    market, name = pm.MARKETS["points"], pm.ADOPTED_PROP_MODELS["points"]
+
+    @staticmethod
+    def _predictions() -> pd.DataFrame:
+        return pd.DataFrame(
             {
                 "game_id": ["001", "002"],
                 "player_id": 1,
@@ -168,10 +170,39 @@ class TestRecordedRuns(unittest.TestCase):
                 "in_scope": True,
             }
         )
+
+    def test_a_run_is_added_to_a_table_made_before_the_zero_share(self) -> None:
+        predictions = self._predictions().assign(zero=0.2)
+        with duckdb.connect() as connection:
+            connection.execute("CREATE SCHEMA meta")
+            prop_runs.record_prop_run(connection, self.market, self.name, predictions, [2023])
+            connection.execute(f"ALTER TABLE {prop_runs.PREDICTIONS_TABLE} DROP COLUMN zero")
+            run_id = prop_runs.record_prop_run(
+                connection, self.market, self.name, predictions, [2024]
+            )
+            saved = connection.execute(
+                f"SELECT run_id = ?, zero FROM {prop_runs.PREDICTIONS_TABLE} ORDER BY 1", [run_id]
+            ).fetchall()
+        self.assertEqual(saved, [(False, None)] * 2 + [(True, 0.2)] * 2)
+
+    def test_a_failed_save_leaves_no_run_without_predictions(self) -> None:
+        repeated = pd.concat([self._predictions()] * 2)  # breaks the predictions' key
+        with duckdb.connect() as connection:
+            connection.execute("CREATE SCHEMA meta")
+            prop_runs.ensure_prop_run_tables(connection)
+            with self.assertRaises(duckdb.ConstraintException):
+                prop_runs.record_prop_run(connection, self.market, self.name, repeated, [2024])
+            runs = connection.execute(f"SELECT count(*) FROM {prop_runs.RUNS_TABLE}").fetchone()
+        self.assertEqual(runs, (0,))
+
+    def test_a_saved_run_scores_the_same_when_read_back(self) -> None:
+        market, plain = self.market, self._predictions()
         with duckdb.connect() as connection:
             connection.execute("CREATE SCHEMA meta")
             for predictions in (plain, plain.assign(zero=np.array([0.2, 0.1]))):
-                run_id = prop_runs.record_prop_run(connection, market, name, predictions, [2024])
+                run_id = prop_runs.record_prop_run(
+                    connection, market, self.name, predictions, [2024]
+                )
                 saved = connection.execute(
                     f"SELECT * FROM {prop_runs.PREDICTIONS_TABLE} WHERE run_id = ? ORDER BY game_id",
                     [run_id],

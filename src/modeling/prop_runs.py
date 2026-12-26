@@ -22,7 +22,7 @@ import pandas as pd
 
 from src.modeling.model_runs import code_state, insert_frame, run_environment, to_json
 from src.modeling.prop_model import MODEL_VERSION, PropMarket, candidate, score_predictions
-from src.warehouse.warehouse_meta import utc_now
+from src.warehouse.warehouse_meta import atomic_build, utc_now
 
 RUNS_TABLE: Final[str] = "meta.prop_model_runs"
 PREDICTIONS_TABLE: Final[str] = "meta.prop_model_run_predictions"
@@ -41,8 +41,11 @@ def ensure_prop_run_tables(connection: duckdb.DuckDBPyConnection) -> None:
             run_id VARCHAR, game_id VARCHAR, player_id BIGINT, season INTEGER, mean DOUBLE,
             alpha DOUBLE, zero DOUBLE, actual DOUBLE, in_scope BOOLEAN,
             PRIMARY KEY (run_id, game_id, player_id))""")
+    # a table made before the share was saved: its rows keep NULL, since theirs is unknown
+    connection.execute(f"ALTER TABLE {PREDICTIONS_TABLE} ADD COLUMN IF NOT EXISTS zero DOUBLE")
 
 
+@atomic_build
 def record_prop_run(
     connection: duckdb.DuckDBPyConnection,
     market: PropMarket,

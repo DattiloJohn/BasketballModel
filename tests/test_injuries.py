@@ -106,6 +106,35 @@ class TestDesignation(unittest.TestCase):
             with self.subTest(comment):
                 self.assertEqual(fi.designation_for(comment), designation)
 
+    def test_a_past_day_never_beats_the_coming_game(self) -> None:
+        expected = {
+            "For Monday's game, Smith is questionable after sitting out Saturday.": (
+                "questionable", "monday"),
+            "In Monday's game Smith is doubtful, and he could return Wednesday.": (
+                "doubtful", "monday"),
+            "Ahead of Friday's game, Smith is probable after practicing Thursday.": (
+                "probable", "friday"),
+            "Smith did not play Sunday and is questionable vs. Boston on Monday.": (
+                "questionable", "monday"),
+            "Smith (knee) did not play Sunday at 7 p.m. and is doubtful for Monday.": (
+                "doubtful", "monday"),
+            "Smith was held out Sunday and is questionable for Monday.": (
+                "questionable", "monday"),
+            "Smith has been ruled out Thursday for Friday's game.": ("out", "friday"),
+            "Coach Lee said Saturday that Smith is probable for Sunday's game.": (
+                "probable", "sunday"),
+            "Smith did not play in Sunday's game and is questionable to play Monday.": (
+                "questionable", "monday"),
+            "Smith is questionable after missing practice for Monday's game.": (
+                "questionable", "monday"),
+            "Smith was held out Sunday.": ("out", "sunday"),
+            "Smith is ruled out for Tuesday's game and is doubtful for Thursday.": (
+                "out", "tuesday"),
+        }  # fmt: skip
+        for comment, designation in expected.items():
+            with self.subTest(comment):
+                self.assertEqual(fi.designation_for(comment), designation)
+
     def test_report_rows_and_types(self) -> None:
         frame = fi.fetch_report(lambda: PAYLOAD, now=datetime(2026, 10, 26, 18, tzinfo=UTC))
         self.assertEqual(len(frame), 5)
