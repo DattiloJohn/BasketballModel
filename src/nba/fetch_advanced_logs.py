@@ -47,6 +47,7 @@ from src.warehouse.warehouse_meta import (
     FETCHED_AT,
     TableBuild,
     add_fetched_at,
+    atomic_build,
     record_build,
     record_ingest,
     utc_now,
@@ -336,6 +337,7 @@ def bio_frame(result: ResultSet, season: int) -> pd.DataFrame:
     return out
 
 
+@atomic_build
 def load_bio(
     connection: duckdb.DuckDBPyConnection, frame: pd.DataFrame, fetched_at: datetime | None = None
 ) -> int:

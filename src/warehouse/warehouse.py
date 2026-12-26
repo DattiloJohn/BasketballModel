@@ -992,13 +992,15 @@ def log_layer_summary(connection: duckdb.DuckDBPyConnection) -> None:
     logger.info("layers: %s", ", ".join(f"{schema}={count}" for schema, count in rows))
 
 
+def _built_here(verdict: TableFreshness) -> bool:
+    """Whether ``warehouse.py`` itself builds the table."""
+    return (verdict.builder or "").startswith("python -m src.warehouse.warehouse")
+
+
 def owned_layers_to_rebuild(report: Sequence[TableFreshness]) -> list[Layer]:
     """Layers containing a stale table that ``warehouse.py`` itself rebuilds."""
     stale_layers = {
-        verdict.layer
-        for verdict in report
-        if verdict.status == "stale"
-        and (verdict.builder or "").startswith("python -m src.warehouse.warehouse")
+        verdict.layer for verdict in report if verdict.status == "stale" and _built_here(verdict)
     }
     return [layer for layer in LAYER_ORDER if layer in stale_layers and layer in LAYER_BUILDERS]
 
@@ -1077,7 +1079,8 @@ def run_auto_rebuild() -> int:
     if layers_to_rebuild:
         build_layers(layers_to_rebuild)
     for verdict in report:
-        if verdict.status == "stale" and verdict.layer not in layers_to_rebuild:
+        rebuilt = _built_here(verdict) and verdict.layer in layers_to_rebuild
+        if verdict.status == "stale" and not rebuilt:
             print(f"  still stale: {verdict.table} — run: {verdict.builder}")
     return 0
 
