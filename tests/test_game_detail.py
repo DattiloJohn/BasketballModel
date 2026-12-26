@@ -143,10 +143,7 @@ class TestStints(unittest.TestCase):
     def test_starters_and_seconds(self) -> None:
         self.assertEqual(sorted(st.starters(self.rotation)["player_id"]),
                          [1, 2, 3, 4, 5, 11, 12, 13, 14, 15])  # fmt: skip
-        seconds = st.player_seconds(self.stints).set_index("player_id")["seconds"]
-        self.assertEqual(float(seconds[5]), 360.0)
-        self.assertEqual(float(seconds[1]), 720.0)
-        self.assertGreater(st.boundary_points_share(self.pbp, self.rotation), 0.0)
+        self.assertEqual(self.stints["seconds"].tolist(), [360.0, 360.0])
 
 
 class TestFeedQuirks(unittest.TestCase):
@@ -253,7 +250,6 @@ class TestFetch(unittest.TestCase):
         self.assertEqual(len(sample), 10)
         self.assertEqual(sample[1], (2012, f"{20:010d}"))
         self.assertTrue(np.all([s in games for s in sample]))
-        self.assertIsInstance(pd.DataFrame(sample), pd.DataFrame)
 
 
 class TestLoad(unittest.TestCase):

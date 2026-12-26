@@ -32,13 +32,8 @@ import duckdb
 from pydantic import BaseModel, ConfigDict
 
 FeatureSetName: TypeAlias = str
-"""A base set (:data:`BASE_SETS`), optionally followed by ``+family`` for each family added, e.g.
-``availability+schedule+travel``."""
-BASE_SETS: Final[tuple[str, ...]] = (
-    "elo_only", "compact", "four_factors", "availability", "missing_only", "full",
-    "kalman_only", "availability_kalman",
-)  # fmt: skip
-
+"""A base set (:data:`BASE_SETS` or ``full``), optionally followed by ``+family`` for each family
+added, e.g. ``availability+schedule+travel``."""
 COMPACT_COLUMNS: Final[tuple[str, ...]] = (
     "elo_logit",
     "net_rating_shrunk_diff",
@@ -712,13 +707,23 @@ for _column in FAMILY_COLUMNS["lineup14"]:
     COLUMN_DESCRIPTIONS[_column.replace("14", "10")] = ColumnDescription(
         _described.description.replace("14", "10"), "gold.team_lineup10_metrics"
     )
+BASE_SETS: Final[dict[str, tuple[str, ...]]] = {
+    "elo_only": ("elo_logit",),
+    "compact": COMPACT_COLUMNS,
+    "four_factors": (*COMPACT_COLUMNS, *FOUR_FACTOR_COLUMNS),
+    "availability": (*COMPACT_COLUMNS, *AVAILABILITY_COLUMNS),
+    "missing_only": (*COMPACT_COLUMNS, "missing_strength_diff"),
+    "kalman_only": ("kalman_logit",),
+    "availability_kalman": ("kalman_logit", *COMPACT_COLUMNS[1:], *AVAILABILITY_COLUMNS),
+}
+"""The fixed base sets; ``full``, every allowlisted column, depends on the allowlist."""
 RESEARCH_FAMILIES: Final[tuple[str, ...]] = (
     "schedule", "travel", "strength", "form", "style", "luck", "roster", "fatigue", "matchup",
     "standings", "splits", "environment",
 )  # fmt: skip
 """The research report's 12 families (the LightGBM candidate registered with them uses these)."""
 ALL_COLUMNS_SET: Final[FeatureSetName] = "availability+" + "+".join(FAMILY_COLUMNS)
-"""Every column in the research plan: the adopted model's 12 inputs and all 13 families."""
+"""Every column in the research plan: the ``availability`` set's 12 inputs and all 13 families."""
 ALL_COLUMNS_LINEUP10_SET: Final[FeatureSetName] = "availability+" + "+".join(
     "lineup10" if family == "lineup14" else family for family in FAMILY_COLUMNS
 )
@@ -736,8 +741,8 @@ INPUT_GROUPS: Final[dict[str, tuple[str, ...]]] = {
     "availability": AVAILABILITY_COLUMNS,
     **FAMILY_COLUMNS,
 }
-"""The all-columns model's inputs in groups, for "which inputs help": the adopted model's inputs
-split by kind, then the families in the research report's order."""
+"""The all-columns model's inputs in groups, for "which inputs help": the ``availability``
+set's inputs split by kind, then the families in the research report's order."""
 
 IDENTIFIER_COLUMNS: Final[frozenset[str]] = frozenset(
     {
@@ -813,32 +818,15 @@ def build_feature_set(name: FeatureSetName, allowed_columns: Sequence[str]) -> F
     """
     base, *families = name.split("+")
     known = {**FAMILY_COLUMNS, **VARIANT_FAMILIES}
-    if base not in BASE_SETS or any(family not in known for family in families):
+    base_sets = {
+        **BASE_SETS,
+        "full": tuple(c for c in allowed_columns if c not in IDENTIFIER_COLUMNS),
+    }
+    if base not in base_sets or any(family not in known for family in families):
         raise UnknownFeatureSetError(f"unknown feature set {name!r}")
-    base_columns = _base_columns(base, allowed_columns)
     columns = tuple(
-        dict.fromkeys([*base_columns, *(c for family in families for c in known[family])])
+        dict.fromkeys([*base_sets[base], *(c for family in families for c in known[family])])
     )
     feature_set = FeatureSet(name=name, columns=columns)
     require_pre_game_features(feature_set, allowed_columns)
     return feature_set
-
-
-def _base_columns(name: str, allowed_columns: Sequence[str]) -> tuple[str, ...]:
-    if name == "elo_only":
-        columns: tuple[str, ...] = ("elo_logit",)
-    elif name == "compact":
-        columns = COMPACT_COLUMNS
-    elif name == "four_factors":
-        columns = (*COMPACT_COLUMNS, *FOUR_FACTOR_COLUMNS)
-    elif name == "availability":
-        columns = (*COMPACT_COLUMNS, *AVAILABILITY_COLUMNS)
-    elif name == "kalman_only":
-        columns = ("kalman_logit",)
-    elif name == "availability_kalman":
-        columns = ("kalman_logit", *COMPACT_COLUMNS[1:], *AVAILABILITY_COLUMNS)
-    elif name == "missing_only":
-        columns = (*COMPACT_COLUMNS, "missing_strength_diff")
-    else:
-        columns = tuple(column for column in allowed_columns if column not in IDENTIFIER_COLUMNS)
-    return columns

@@ -39,7 +39,6 @@ from typing import Final
 import duckdb
 import pandas as pd
 
-from src.core.config import get_logger
 from src.core.sql_helpers import SqlText, count_rows
 from src.features.player_availability import ROTATION_MINUTES
 from src.warehouse.warehouse import connect
@@ -51,8 +50,6 @@ from src.warehouse.warehouse_meta import (
     materialize_frame,
     range_rule,
 )
-
-logger = get_logger(__name__)
 
 TABLE: Final[str] = "gold.player_tracking_features"
 SOURCE_TABLE: Final[str] = "gold.player_game_features"

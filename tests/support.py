@@ -94,3 +94,14 @@ def load_league(
     warehouse.bootstrap(connection)
     fgl.load_into(connection, "team", pd.DataFrame([row for game in games for row in game]))
     warehouse.build_silver(connection, run_id=1)
+
+
+def spine_rows(*rows: tuple[int, int, int, float | None, float | None, bool, bool]) -> pd.DataFrame:
+    """Rows of (season, home, away, home score, away score, neutral, played)."""
+    return pd.DataFrame(
+        rows,
+        columns=[
+            "season", "home_team_id", "away_team_id", "home_score", "away_score",
+            "neutral_site", "played",
+        ],
+    )  # fmt: skip

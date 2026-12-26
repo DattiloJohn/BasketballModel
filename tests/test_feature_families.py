@@ -153,13 +153,13 @@ class TestStandingsAndContext(unittest.TestCase):
         self.assertEqual(second["conference_rank"], 1)
 
     def test_tank_mode_only_from_february(self) -> None:
-        table = standings.table_on(pd.DataFrame({"team_id": [BOS], "won": [False]}), 2024)
-        self.assertEqual(
-            standings.team_values(table, BOS, 2024, date(2024, 12, 1))["tank_mode"], 0.0
-        )
-        self.assertEqual(
-            standings.team_values(table, BOS, 2024, date(2025, 2, 2))["tank_mode"], 1.0
-        )
+        boston = standings.TEAM_INDEX[BOS]
+        wins, games = np.zeros(len(standings.TEAM_IDS)), np.zeros(len(standings.TEAM_IDS))
+        games[boston] = 1  # one loss
+        table = standings.table_from_counts(wins, games, 2024)
+        for day, expected in ((date(2024, 12, 1), 0.0), (date(2025, 2, 2), 1.0)):
+            values = standings.table_values(table, boston, 2024, day)
+            self.assertEqual(values["tank_mode"], expected)
 
 
 def _league() -> duckdb.DuckDBPyConnection:
@@ -235,7 +235,7 @@ class TestRosterDetail(unittest.TestCase):
                 "first_season": [2015, 2024, 2013], "player_id": [1, 2, 3],
             }
         )  # fmt: skip
-        values = roster_detail.team_values(group)
+        values = roster_detail.rotation_values(roster_detail.rotation_arrays(group))
         self.assertEqual(values["star_missing"], 1.0)
         self.assertEqual(values["top2_missing_strength"], 9.0)
         self.assertEqual(values["star_rating"], 12.0)
@@ -256,8 +256,8 @@ class TestRosterDetail(unittest.TestCase):
              "missed_team_games": [0] * 7, "age": [25.0] * 7, "height": [78.0] * 7,
              "draft_year": [2018.0] * 7, "first_season": [2018] * 7, "player_id": list(range(7))}
         )  # fmt: skip
-        forward = roster_detail.team_values(group)
-        backward = roster_detail.team_values(group.iloc[::-1])
+        forward = roster_detail.rotation_values(roster_detail.rotation_arrays(group))
+        backward = roster_detail.rotation_values(roster_detail.rotation_arrays(group.iloc[::-1]))
         self.assertEqual(forward, backward)
         self.assertEqual(forward["starters_strength"], 25.0)
 

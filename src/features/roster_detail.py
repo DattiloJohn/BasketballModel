@@ -48,7 +48,6 @@ import numpy as np
 import pandas as pd
 from numpy.typing import NDArray
 
-from src.core.config import get_logger
 from src.core.sql_helpers import SqlText, table_exists
 from src.features.player_availability import ABSENCES, rotation_ctes
 from src.features.player_sources import player_bio_sql
@@ -60,8 +59,6 @@ from src.warehouse.warehouse_meta import (
     enforce_quality_rules,
     materialize_frame,
 )
-
-logger = get_logger(__name__)
 
 SOURCES: Final[tuple[str, ...]] = (
     "src/features/roster_detail.py",
@@ -294,11 +291,6 @@ def rotation_values(group: Rotation) -> dict[str, float]:
     """The columns for one team-game from its rotation players' arrays."""
     available = _rows(group, np.flatnonzero(group.available))
     return {**_roster_values(group, available), **_fatigue_values(group, available)}
-
-
-def team_values(group: pd.DataFrame) -> dict[str, float]:
-    """The columns for one team-game from its rotation players."""
-    return rotation_values(rotation_arrays(group))
 
 
 def roster_detail_frame(players: pd.DataFrame, team_games: pd.DataFrame) -> pd.DataFrame:

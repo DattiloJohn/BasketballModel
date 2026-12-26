@@ -395,8 +395,6 @@ POSITION_COLUMNS: Final[tuple[str, ...]] = (
 """The opponent-vs-position columns (``gold.team_allowed_by_position``), added 2026-11-02 after
 ``prop_all`` was scored, so they form their own set ``prop_all_pos`` rather than changing it."""
 
-PLAYER_STATS: Final[tuple[str, ...]] = ("pts", "reb", "ast", "pra")
-
 ENGINEERED_COLUMNS: Final[tuple[str, ...]] = (
     "eng_pts_proj", "eng_reb_proj", "eng_ast_proj", "eng_pra_proj", "eng_pace_avg",
     "eng_blowout_min", "eng_pts_share", "eng_reb_share", "eng_ast_share", "eng_min_share",
@@ -487,7 +485,7 @@ def core_columns(stat: str) -> tuple[str, ...]:
 
 
 def build_player_feature_set(name: str, allowed_columns: Sequence[str]) -> FeatureSet:
-    """``prop_core_<stat>``, ``prop_all``, ``prop_all_pos`` or ``minutes_only``.
+    """``prop_core_<stat>``, ``prop_pruned_[pos_]<stat>``, ``prop_all`` or ``prop_all_pos``.
 
     Refuses a column off the allowlist.
 
@@ -503,8 +501,6 @@ def build_player_feature_set(name: str, allowed_columns: Sequence[str]) -> Featu
         columns = PLAYER_ALL_COLUMNS
     elif name == "prop_all_pos":
         columns = (*PLAYER_ALL_COLUMNS, *POSITION_COLUMNS)
-    elif name == "minutes_only":
-        columns = PLAYER_INPUT_GROUPS["minutes"]
     elif name.startswith("prop_pruned_pos_"):
         columns = (*pruned_columns(name.removeprefix("prop_pruned_pos_")), *POSITION_COLUMNS)
     elif name.startswith("prop_pruned_"):
@@ -527,7 +523,6 @@ __all__ = [
     "PLAYER_COLUMN_DESCRIPTIONS",
     "PLAYER_IDENTIFIER_COLUMNS",
     "PLAYER_INPUT_GROUPS",
-    "PLAYER_STATS",
     "POSITION_COLUMNS",
     "PROP_CORE_COLUMNS",
     "PRUNED_GROUPS",

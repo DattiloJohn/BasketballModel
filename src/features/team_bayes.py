@@ -29,7 +29,6 @@ CLI
 from __future__ import annotations
 
 import argparse
-import itertools
 import math
 import sys
 from collections.abc import Sequence
@@ -41,7 +40,7 @@ import numpy.typing as npt
 import pandas as pd
 from pydantic import BaseModel, ConfigDict
 
-from src.core.config import get_logger
+from src.features.team_strength import tune
 from src.warehouse.warehouse import connect, load_game_spine
 from src.warehouse.warehouse_meta import (
     QualityRule,
@@ -52,8 +51,6 @@ from src.warehouse.warehouse_meta import (
     range_rule,
 )
 
-logger = get_logger(__name__)
-
 FloatArray = npt.NDArray[np.float64]
 
 SOURCES: Final[tuple[str, ...]] = (
@@ -63,10 +60,6 @@ SOURCES: Final[tuple[str, ...]] = (
 BUILDER_COMMAND: Final[str] = "python -m src.features.team_bayes"
 TABLE: Final[str] = "gold.game_kalman"
 
-FIRST_SCORED_SEASON: Final[int] = 2011
-"""2010-11 starts every team at the mean, so it is a burn-in season and never scored."""
-LAST_TUNING_SEASON: Final[int] = 2018
-"""Parameters are tuned on seasons up to here; later seasons stay out of every choice."""
 LOGIT_LIMIT: Final[float] = 8.0
 OUTPUT_COLUMNS: Final[tuple[str, ...]] = (
     "home_strength",
@@ -284,27 +277,6 @@ def quality_rules(frame: pd.DataFrame, spine_games: int) -> list[QualityRule]:
     ]
 
 
-# ---------------------------------------------------------------------------
-# Tuning
-# ---------------------------------------------------------------------------
-def tuning_brier(games: pd.DataFrame, settings: KalmanSettings) -> float:
-    """The filter's Brier on played games of seasons ``FIRST_SCORED_SEASON..LAST_TUNING_SEASON``."""
-    probabilities = kalman_ratings(games, settings)["prob_home"]
-    scored = games["played"] & games["season"].between(FIRST_SCORED_SEASON, LAST_TUNING_SEASON)
-    outcome = (games.loc[scored, "home_score"] > games.loc[scored, "away_score"]).astype(float)
-    return float(((probabilities[scored] - outcome) ** 2).mean())
-
-
-def tune_kalman(games: pd.DataFrame) -> pd.DataFrame:
-    """Brier of every :data:`TUNING_GRID` setting on the tuning seasons, best first."""
-    names = list(TUNING_GRID)
-    results = []
-    for values in itertools.product(*TUNING_GRID.values()):
-        settings = KalmanSettings(**dict(zip(names, values, strict=True)))
-        results.append({**settings.model_dump(), "brier": tuning_brier(games, settings)})
-    return pd.DataFrame(results).sort_values("brier").reset_index(drop=True)
-
-
 def main(argv: list[str] | None = None) -> int:
     """Build ``gold.game_kalman``, or ``--tune`` the filter's settings (read-only)."""
     parser = argparse.ArgumentParser(description="Build or tune gold.game_kalman (Kalman strength)")
@@ -313,7 +285,10 @@ def main(argv: list[str] | None = None) -> int:
     if arguments.tune:
         with connect(read_only=True) as connection:
             games = load_game_spine(connection)
-        print(tune_kalman(games).round(5).head(15).to_string())
+        table = tune(
+            games, KalmanSettings, TUNING_GRID, lambda g, s: kalman_ratings(g, s)["prob_home"]
+        )
+        print(table.round(5).head(15).to_string())
         return 0
     with connect() as connection:
         rows = build_game_kalman(connection)

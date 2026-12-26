@@ -41,7 +41,6 @@ import numpy as np
 import pandas as pd
 from numpy.typing import NDArray
 
-from src.core.config import get_logger
 from src.core.frames import records
 from src.warehouse.warehouse import connect, load_game_spine
 from src.warehouse.warehouse_meta import (
@@ -51,8 +50,6 @@ from src.warehouse.warehouse_meta import (
     enforce_quality_rules,
     materialize_frame,
 )
-
-logger = get_logger(__name__)
 
 SOURCES: Final[tuple[str, ...]] = (
     "src/features/strength_variants.py",

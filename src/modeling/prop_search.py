@@ -73,7 +73,6 @@ from sports_core.model_search import (
     weighted_booster_mean,
 )
 
-from src.core.config import get_logger
 from src.features.player_feature_sets import build_player_feature_set
 from src.modeling import prop_distributions as dist
 from src.modeling import prop_model
@@ -81,8 +80,6 @@ from src.modeling.model_runs import environment, input_hash
 from src.modeling.model_search import N_JOBS, SEARCH_SETTINGS, SEARCHES_DIR, ModelLoadError
 from src.modeling.run_models import SEED, Features
 from src.warehouse.warehouse import connect
-
-logger = get_logger(__name__)
 
 FloatArray = NDArray[np.float64]
 

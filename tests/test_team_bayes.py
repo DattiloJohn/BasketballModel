@@ -8,9 +8,9 @@ import unittest
 import duckdb
 import pandas as pd
 
-from src.features import team_bayes
+from src.features import team_bayes, team_strength
 from src.features.team_bayes import KalmanSettings, kalman_ratings
-from tests.support import game_rows, load_league, query_int
+from tests.support import game_rows, load_league, query_int, spine_rows
 
 A, B, C = 1610612737, 1610612738, 1610612739
 SETTINGS = KalmanSettings(
@@ -25,21 +25,10 @@ SETTINGS = KalmanSettings(
 )
 
 
-def _games(*rows: tuple[int, int, int, float | None, float | None, bool, bool]) -> pd.DataFrame:
-    """Rows of (season, home, away, home score, away score, neutral, played)."""
-    return pd.DataFrame(
-        rows,
-        columns=[
-            "season", "home_team_id", "away_team_id", "home_score", "away_score",
-            "neutral_site", "played",
-        ],
-    )  # fmt: skip
-
-
 class TestSameDay(unittest.TestCase):
     def _day(self, second_margin: float) -> pd.DataFrame:
         """Two games on one day between disjoint teams, then a next-day game."""
-        games = _games(
+        games = spine_rows(
             (2024, A, B, 110, 100, False, True),
             (2024, C, 4, 100 + second_margin, 100, False, True),
             (2024, A, C, 105, 100, False, True),
@@ -61,7 +50,7 @@ class TestSameDay(unittest.TestCase):
 
 class TestFilter(unittest.TestCase):
     def test_first_game_prediction_is_the_prior(self) -> None:
-        rated = kalman_ratings(_games((2024, A, B, 110, 100, False, True)), SETTINGS)
+        rated = kalman_ratings(spine_rows((2024, A, B, 110, 100, False, True)), SETTINGS)
         self.assertEqual(rated["strength_diff"].iloc[0], 0.0)
         self.assertEqual(rated["margin"].iloc[0], 2.5)
         total = 25 + 25 + 1 + 2 * 0.1 + 144
@@ -72,7 +61,7 @@ class TestFilter(unittest.TestCase):
 
     def test_update_matches_the_closed_form(self) -> None:
         rated = kalman_ratings(
-            _games((2024, A, B, 110, 100, False, True), (2024, A, B, None, None, False, False)),
+            spine_rows((2024, A, B, 110, 100, False, True), (2024, A, B, None, None, False, False)),
             SETTINGS,
         )
         total = 25 + 25 + 1 + 2 * 0.1 + 144
@@ -84,17 +73,19 @@ class TestFilter(unittest.TestCase):
 
     def test_a_game_never_sees_its_own_result(self) -> None:
         win = kalman_ratings(
-            _games((2024, A, B, 130, 100, False, True), (2024, A, B, 0, 0, False, False)), SETTINGS
+            spine_rows((2024, A, B, 130, 100, False, True), (2024, A, B, 0, 0, False, False)),
+            SETTINGS,
         )
         loss = kalman_ratings(
-            _games((2024, A, B, 90, 100, False, True), (2024, A, B, 0, 0, False, False)), SETTINGS
+            spine_rows((2024, A, B, 90, 100, False, True), (2024, A, B, 0, 0, False, False)),
+            SETTINGS,
         )
         self.assertEqual(win["prob_home"].iloc[0], loss["prob_home"].iloc[0])
         self.assertGreater(win["home_strength"].iloc[1], loss["home_strength"].iloc[1])
 
     def test_unplayed_games_update_nothing(self) -> None:
         rated = kalman_ratings(
-            _games(
+            spine_rows(
                 (2024, A, B, None, None, False, False),
                 (2024, A, B, None, None, False, False),
             ),
@@ -105,7 +96,7 @@ class TestFilter(unittest.TestCase):
 
     def test_a_game_moves_the_opponents_of_its_opponents(self) -> None:
         rated = kalman_ratings(
-            _games(
+            spine_rows(
                 (2024, A, B, 120, 100, False, True),
                 (2024, B, C, 100, 100, True, True),
                 (2024, A, C, 0, 0, False, False),
@@ -117,13 +108,16 @@ class TestFilter(unittest.TestCase):
 
     def test_neutral_sites_have_no_home_advantage_and_do_not_move_it(self) -> None:
         rated = kalman_ratings(
-            _games((2024, A, B, 120, 100, True, True), (2024, A, B, 0, 0, False, False)), SETTINGS
+            spine_rows((2024, A, B, 120, 100, True, True), (2024, A, B, 0, 0, False, False)),
+            SETTINGS,
         )
         self.assertEqual(rated["margin"].iloc[0], 0.0)
         self.assertEqual(rated["home_advantage"].iloc[1], 2.5)
 
     def test_strengths_shrink_between_seasons_and_season_variance_adds_uncertainty(self) -> None:
-        games = _games((2023, A, B, 130, 90, False, True), (2024, A, B, None, None, False, False))
+        games = spine_rows(
+            (2023, A, B, 130, 90, False, True), (2024, A, B, None, None, False, False)
+        )
         rated = kalman_ratings(games, SETTINGS)
         same_season = kalman_ratings(games.assign(season=2023), SETTINGS)
         self.assertAlmostEqual(
@@ -134,23 +128,13 @@ class TestFilter(unittest.TestCase):
 
     def test_an_unseen_team_starts_at_the_prior_when_it_first_plays(self) -> None:
         rated = kalman_ratings(
-            _games(
+            spine_rows(
                 (2023, A, B, 110, 100, False, True),
                 (2024, A, C, None, None, False, False),
             ),
             SETTINGS,
         )
         self.assertEqual(rated["away_strength"].iloc[1], 0.0)
-
-    def test_output_is_deterministic(self) -> None:
-        games = _games(
-            (2023, A, B, 110, 100, False, True),
-            (2023, B, C, 98, 101, False, True),
-            (2024, C, A, 105, 99, False, True),
-        )
-        pd.testing.assert_frame_equal(
-            kalman_ratings(games, SETTINGS), kalman_ratings(games, SETTINGS)
-        )
 
 
 class TestBuild(unittest.TestCase):
@@ -167,7 +151,7 @@ class TestBuild(unittest.TestCase):
         self.assertEqual(query_int(connection, "SELECT count(*) FROM gold.game_kalman"), 2)
 
     def test_frame_columns(self) -> None:
-        games = _games((2024, A, B, 110, 100, False, True)).assign(game_id="001")
+        games = spine_rows((2024, A, B, 110, 100, False, True)).assign(game_id="001")
         frame = team_bayes.game_kalman_frame(games, SETTINGS)
         self.assertEqual(
             frame.columns.tolist(),
@@ -178,11 +162,14 @@ class TestBuild(unittest.TestCase):
         )  # fmt: skip
 
     def test_tuning_brier_uses_only_the_tuning_seasons(self) -> None:
-        early = _games((2012, A, B, 110, 100, False, True), (2012, B, A, 90, 100, False, True))
-        late = _games((2024, A, B, 0, 120, False, True))
+        early = spine_rows((2012, A, B, 110, 100, False, True), (2012, B, A, 90, 100, False, True))
+        late = spine_rows((2024, A, B, 0, 120, False, True))
         both = pd.concat([early, late], ignore_index=True)
         self.assertEqual(
-            team_bayes.tuning_brier(early, SETTINGS), team_bayes.tuning_brier(both, SETTINGS)
+            *(
+                team_strength.tuning_brier(games, kalman_ratings(games, SETTINGS)["prob_home"])
+                for games in (early, both)
+            )
         )
 
 
