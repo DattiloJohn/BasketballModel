@@ -11,8 +11,10 @@ walk-forward validation: chosen on 2012-2018, confirmed on 2019-2025. The adopte
 the upcoming games, with ESPN's injury report standing in for who appears (run
 `src.espn.fetch_injuries` and `src.espn.injury_report` before predicting).
 
-**Full documentation is in `docs/markdown/README.md`.** Read the relevant section before working
-on a module: §1 data flow and build order, §2 modules, §3 warehouse inventory, §4 leakage rules,
+**Full documentation is in `docs/markdown/README.md`** (210 KB: never open it whole). Read the
+relevant part before working on a module, with the `project-ops` skill's `docs NBA show 4` (or
+`9.8`), `toc` and `find`; without that skill, use `rg` and read line ranges. §1 data flow and
+build order, §2 modules, §3 warehouse inventory, §4 leakage rules,
 §6 conventions, §8 commands, §9 known gaps.
 
 ## Environment
@@ -107,6 +109,10 @@ on a module: §1 data flow and build order, §2 modules, §3 warehouse inventory
   `inputs_as_of`, and never uses an input stamped after it (`warehouse --validate` checks both).
 
 ## Common commands
+
+Prefer the `project-ops` skill where it has a command, since it prints only what matters:
+`check NBA` for the tests, types and lint, `warehouse NBA stale` for freshness, and
+`warehouse NBA clone`, `verify` and `swap` to rebuild in a copy and replace the live file.
 
 ```bash
 $PY -m src.nba.fetch_game_logs --seasons 2026   # top up the current season (idempotent)
