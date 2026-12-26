@@ -99,7 +99,7 @@ class OddsApiError(RuntimeError):
     """A request the pull cannot recover from. Messages never contain the API key."""
 
 
-class TransientRequestError(Exception):
+class _TransientRequestError(Exception):
     """A failure worth another try: a network error, a 429 (rate limit) or a 5xx."""
 
 
@@ -151,14 +151,14 @@ def credits_per_request(books: Sequence[str]) -> int:
     return CREDITS_PER_MARKET_REGION * len(MARKETS) * books_regions(books)
 
 
-def completed_instants(path: Path, record_start: re.Pattern[str] = RECORD_START) -> set[str]:
-    """Requests already written: what ``record_start`` captures from each complete record."""
+def completed_instants(path: Path) -> set[str]:
+    """Requested instants already written. A line counts only if it is a complete record."""
     if not path.exists():
         return set()
     done: set[str] = set()
     with path.open() as handle:
         for line in handle:
-            match = record_start.match(line)
+            match = RECORD_START.match(line)
             if match and line.rstrip().endswith("}"):
                 done.add(match.group(1))
     return done
@@ -225,7 +225,7 @@ def fetch_snapshot(
             response = get(url, params=params, timeout=REQUEST_TIMEOUT_SECONDS)
         except requests.RequestException as error:
             # the error text can carry the request URL, and the URL carries the key
-            raise TransientRequestError(
+            raise _TransientRequestError(
                 redact(f"{type(error).__name__}: {error}", api_key)
             ) from None
         if response.status_code == 200:
@@ -233,16 +233,16 @@ def fetch_snapshot(
         if response.status_code != 429 and response.status_code < 500:
             detail = redact(response.text[:200], api_key)
             raise OddsApiError(f"HTTP {response.status_code} at {iso_utc(instant)}: {detail}")
-        raise TransientRequestError(f"HTTP {response.status_code}")
+        raise _TransientRequestError(f"HTTP {response.status_code}")
 
     def log_retry(_attempt: int, failure: Exception, wait_seconds: float) -> None:
         logger.warning("%s at %s; retrying in %ds", failure, iso_utc(instant), wait_seconds)
 
     try:
         return with_retries(
-            request_snapshot, RETRY_POLICY, (TransientRequestError,), on_retry=log_retry
+            request_snapshot, RETRY_POLICY, (_TransientRequestError,), on_retry=log_retry
         )
-    except TransientRequestError as failure:
+    except _TransientRequestError as failure:
         raise OddsApiError(
             f"no success after {MAX_ATTEMPTS} attempts at {iso_utc(instant)}: {failure}"
         ) from None
