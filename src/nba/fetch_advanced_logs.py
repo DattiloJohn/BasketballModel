@@ -12,7 +12,8 @@ measure (not one per game). Loaded, one table per measure:
                                 ``LeagueDashPlayerBioStats`` sums the whole season, which would leak)
 
 Every declared column is cast on load (a missing one fails the load; extra API columns are
-dropped). Loading is idempotent: rows whose key is stored are skipped.
+dropped). Loading is idempotent: rows whose key is stored are skipped, and a game still being
+played is not stored.
 
     python -m src.nba.fetch_advanced_logs --seasons 2010 2011 … 2026
 """
@@ -232,16 +233,20 @@ def _with_retries(fetch: Callable[[], object], where: str) -> object:
 def log_frame(request: LogRequest, result: ResultSet) -> pd.DataFrame:
     """Stored columns (lower case) of one response, with ``season`` and ``season_type`` added.
 
+    A game without a result (``WL``) is still being played and is left out: a stored row is never
+    replaced, so its partial figures would stay. A later fetch stores the final ones.
+
     Raises:
         ShapeError: If a needed column is missing.
     """
     chosen = measure(request.measure)
     ids = ["GAME_ID", "TEAM_ID", "GAME_DATE", *(["PLAYER_ID"] if chosen.entity == "player" else [])]
     needed = [*ids, *chosen.columns]
-    missing = [column for column in needed if column not in result.headers]
+    missing = [column for column in (*needed, "WL") if column not in result.headers]
     if missing:
         raise ShapeError(f"{request.describe()}: missing columns {missing}")
-    frame = pd.DataFrame(result.row_set, columns=result.headers)[needed]
+    fetched = pd.DataFrame(result.row_set, columns=result.headers)
+    frame = fetched.loc[fetched["WL"].notna(), needed]
     frame.columns = [column.lower() for column in needed]
     frame["game_date"] = pd.to_datetime(frame["game_date"]).dt.date
     frame["season"] = request.season

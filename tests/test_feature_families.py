@@ -266,13 +266,37 @@ class TestAdvancedLogs(unittest.TestCase):
             {"name": "TeamGameLogs", "headers": headers, "rowSet": rows}
         )
 
+    def test_a_game_being_played_is_left_out_until_it_is_final(self) -> None:
+        chosen = fal.measure("team_misc")
+        headers = ["GAME_ID", "TEAM_ID", "GAME_DATE", "WL", *chosen.columns]
+        request = fal.LogRequest(measure="team_misc", season=2024, season_type="Regular Season")
+
+        def frame(second_result: str | None, value: int) -> pd.DataFrame:
+            rows: list[list[object]] = [
+                [game_id, BOS, "2024-11-01T00:00:00", result, *[points] * len(chosen.columns)]
+                for game_id, result, points in (
+                    ("0022400001", "W", 40),
+                    ("0022400002", second_result, value),
+                )
+            ]
+            return fal.log_frame(request, self._result(headers, rows))
+
+        connection = duckdb.connect()
+        self.assertEqual(fal.load_into(connection, chosen, frame(None, 5)), 1)
+        self.assertEqual(fal.load_into(connection, chosen, frame("L", 50)), 1)
+        stored = connection.execute(
+            f"SELECT pts_paint FROM {chosen.table} ORDER BY game_id"
+        ).fetchall()
+        self.assertEqual(stored, [(40.0,), (50.0,)])
+
     def test_frame_and_idempotent_load(self) -> None:
         chosen = fal.measure("team_misc")
-        headers = ["GAME_ID", "TEAM_ID", "GAME_DATE", *chosen.columns, "EXTRA"]
+        headers = ["GAME_ID", "TEAM_ID", "GAME_DATE", "WL", *chosen.columns, "EXTRA"]
         row: list[object] = [
             "0022400001",
             BOS,
             "2024-11-01T00:00:00",
+            "W",
             *range(len(chosen.columns)),
             9,
         ]

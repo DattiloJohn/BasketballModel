@@ -124,7 +124,8 @@ written to `meta.dq_results`. Build into a copy first when changing a builder:
 
 Steps 1 (`--seasons 2026`), 2, 3, 4, 5, 5a, 5b, 6 and 6a in order, then
 `$PY -m src.modeling.predict`. The game logs only add new games, except a game stored mid-game
-(no result), whose rows are replaced by its final box score; the schedule is replaced, so
+(no result), whose rows are replaced by its final box score, and the advanced logs leave a game out
+until it has a result; the schedule is replaced, so
 results, postponements and playoff games appear as they happen. `--check` names anything stale
 with the command that rebuilds it, and lists each game-day source's latest update time (UTC).
 
@@ -229,7 +230,7 @@ downstream fresh.
 
 | Module | Role |
 |---|---|
-| `fetch_injuries.py` | Fetches ESPN's public NBA injuries feed (the NBA's official report refuses plain requests) into `bronze.espn_injury_reports`, one snapshot per fetch (`fetched_at`; a snapshot is stored once). Per player: ESPN's status (`Out` or `Day-To-Day`), note date, expected return date, the comment, and the designation parsed from the comment for a named game (`designation_for`: out / doubtful / questionable / probable, the one nearest a weekday mention; "did not return" and "will not return", about a game already played, give none). |
+| `fetch_injuries.py` | Fetches ESPN's public NBA injuries feed (the NBA's official report refuses plain requests) into `bronze.espn_injury_reports`, one snapshot per fetch (`fetched_at`; a snapshot is stored once). Per player: ESPN's status (`Out` or `Day-To-Day`), note date, expected return date, the comment, and the designation parsed from the comment for a named game (`designation_for`: out / doubtful / questionable / probable, with the weekday it is about: same sentence first, then a weekday after it, then the nearest; "did not return" and "will not return", about a game already played, give none). |
 | `injury_report.py` | Matches the latest snapshot to NBA players (`normalize_name`: no accents, punctuation or suffixes; first among players whose latest appearance was for that team, then a unique name league-wide) and decides the upcoming games each entry rules a player out of: `Out` — every game before the return date (all if none); out or doubtful for a named weekday — the team's game on that weekday's occurrence nearest the note's New York date (3 days either side: the note date is ESPN's last update, so a Monday update saying "out for Sunday's game" means yesterday), if not yet played; out or doubtful with no weekday — the next game if within a day. Questionable and probable count as playing. Writes `silver.injury_report` and `silver.injury_absences`. |
 
 ### Features (`src/features/`)

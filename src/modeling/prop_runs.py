@@ -5,8 +5,9 @@ it has its own tables:
 
 * ``meta.prop_model_runs`` - one row per run: market, model, seasons, rows, the scores, the code
   version (:func:`src.modeling.model_runs.code_state`) and the environment;
-* ``meta.prop_model_run_predictions`` - the run's predicted mean and dispersion of every
-  player-game (key ``run_id, game_id, player_id``), so any run can be re-scored later.
+* ``meta.prop_model_run_predictions`` - the run's predicted mean, dispersion and share
+  of extra zeros (``zero``, 0 for a model without one) of every player-game (key ``run_id,
+  game_id, player_id``), so any run can be re-scored later.
 """
 
 from __future__ import annotations
@@ -38,7 +39,7 @@ def ensure_prop_run_tables(connection: duckdb.DuckDBPyConnection) -> None:
     connection.execute(f"""
         CREATE TABLE IF NOT EXISTS {PREDICTIONS_TABLE} (
             run_id VARCHAR, game_id VARCHAR, player_id BIGINT, season INTEGER, mean DOUBLE,
-            alpha DOUBLE, actual DOUBLE, in_scope BOOLEAN,
+            alpha DOUBLE, zero DOUBLE, actual DOUBLE, in_scope BOOLEAN,
             PRIMARY KEY (run_id, game_id, player_id))""")
 
 
@@ -83,14 +84,9 @@ def record_prop_run(
         ]
     )
     insert_frame(connection, RUNS_TABLE, row)
-    saved = predictions[
-        ["game_id", "player_id", "season", "mean", "alpha", "actual", "in_scope"]
-    ].assign(run_id=run_id)
-    insert_frame(
-        connection,
-        PREDICTIONS_TABLE,
-        saved[["run_id", "game_id", "player_id", "season", "mean", "alpha", "actual", "in_scope"]],
-    )
+    saved = predictions.assign(run_id=run_id, zero=predictions.get("zero", 0.0))
+    columns = ["run_id", "game_id", "player_id", "season", "mean", "alpha", "zero", "actual"]
+    insert_frame(connection, PREDICTIONS_TABLE, saved[[*columns, "in_scope"]])
     return run_id
 
 

@@ -7,11 +7,13 @@ from __future__ import annotations
 
 import unittest
 
+import duckdb
 import numpy as np
 import pandas as pd
 
 from src.modeling import prop_distributions as dist
 from src.modeling import prop_model as pm
+from src.modeling import prop_runs
 
 
 class TestZeroInflatedDistribution(unittest.TestCase):
@@ -150,6 +152,33 @@ class TestPairedComparison(unittest.TestCase):
         self.assertNotAlmostEqual(paired.mean_difference, 0.0)
         reverse = pm.paired_crps(inflated, base, market)
         self.assertAlmostEqual(reverse.mean_difference, -expected, places=9)
+
+
+class TestRecordedRuns(unittest.TestCase):
+    def test_a_saved_run_scores_the_same_when_read_back(self) -> None:
+        market, name = pm.MARKETS["points"], pm.ADOPTED_PROP_MODELS["points"]
+        plain = pd.DataFrame(
+            {
+                "game_id": ["001", "002"],
+                "player_id": 1,
+                "season": 2024,
+                "actual": [0.0, 5.0],
+                "mean": [5.0, 6.0],
+                "alpha": [0.2, 0.3],
+                "in_scope": True,
+            }
+        )
+        with duckdb.connect() as connection:
+            connection.execute("CREATE SCHEMA meta")
+            for predictions in (plain, plain.assign(zero=np.array([0.2, 0.1]))):
+                run_id = prop_runs.record_prop_run(connection, market, name, predictions, [2024])
+                saved = connection.execute(
+                    f"SELECT * FROM {prop_runs.PREDICTIONS_TABLE} WHERE run_id = ? ORDER BY game_id",
+                    [run_id],
+                ).df()
+                np.testing.assert_allclose(
+                    pm.row_crps(saved, market), pm.row_crps(predictions, market)
+                )
 
 
 class TestAdoption(unittest.TestCase):
