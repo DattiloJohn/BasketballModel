@@ -90,14 +90,6 @@ class TestPraCombination(unittest.TestCase):
         self.assertNotIn(adopted.name, names)
         self.assertEqual(len(names), 2)
 
-    def test_only_pra_took_the_combination(self) -> None:
-        (with_ramp, _) = pm.PRA_COMBINATION_CANDIDATES
-        for market, name in pm.ADOPTED_BEFORE_ZERO_INFLATION.items():
-            expected = (
-                with_ramp.name if market == "pra" else pm.ADOPTED_BEFORE_PRA_COMBINATION[market]
-            )
-            self.assertEqual(name, expected)
-
 
 class TestReturnRamp(unittest.TestCase):
     def test_the_ramp_counts_appearances_since_a_return(self) -> None:

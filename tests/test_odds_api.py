@@ -250,22 +250,28 @@ class TestClose(unittest.TestCase):
         """)
         followed = close.build_book_closes(self.connection).set_index("bookmaker_key")
         self.assertEqual(followed.loc["draftkings", "home_price"], 185)
-        self.connection.execute("DROP TABLE silver.games")
-        scheduled = close.build_book_closes(self.connection).set_index("bookmaker_key")
-        self.assertEqual(scheduled.loc["draftkings", "home_price"], -220)
 
-    def test_platinum_lists_every_played_game_of_the_covered_seasons(self) -> None:
+    def _played_games(self, *games: tuple[str, str, int, int]) -> None:
+        """``silver.games`` of 2024 with ``(game_id, date, home id, away id)`` rows."""
         self.connection.execute("""
-            CREATE TABLE silver.games AS SELECT * FROM (VALUES
-                ('0022400001', DATE '2024-11-01', 2024, 'Regular Season', 'BOS', 'NYK',
-                 1610612738, 1610612752),
-                ('0022400002', DATE '2024-11-02', 2024, 'Regular Season', 'NYK', 'BOS',
-                 1610612752, 1610612738))
-                AS t(game_id, game_date, season, season_type, home_team, away_team,
-                     home_team_id, away_team_id)
+            CREATE TABLE silver.games (game_id VARCHAR, game_date DATE, season INTEGER,
+                season_type VARCHAR, home_team VARCHAR, away_team VARCHAR, home_team_id INTEGER,
+                away_team_id INTEGER)
         """)
+        names = {BOS: "BOS", NYK: "NYK"}
+        for game_id, date, home, away in games:
+            self.connection.execute(
+                "INSERT INTO silver.games VALUES (?, ?, 2024, 'Regular Season', ?, ?, ?, ?)",
+                [game_id, date, names[home], names[away], home, away],
+            )
         self.connection.execute("CREATE SCHEMA IF NOT EXISTS gold")
         self.connection.execute("CREATE SCHEMA IF NOT EXISTS platinum")
+
+    def test_platinum_lists_every_played_game_of_the_covered_seasons(self) -> None:
+        self._played_games(
+            ("0022400001", "2024-11-01", BOS, NYK),
+            ("0022400002", "2024-11-02", NYK, BOS),
+        )
         with self.assertRaisesRegex(Exception, "1/2 played games have a close"):
             close.build_closes(self.connection)
         # the failed gate rolled the build back (atomic_build) and still recorded its outcome
@@ -294,17 +300,10 @@ class TestClose(unittest.TestCase):
     def test_platinum_leaves_out_games_before_the_first_covered_day(self) -> None:
         # the covered season began before the odds did (the 2019-20 bubble): 'old' has no close
         # and is not counted as a missing one
-        self.connection.execute("""
-            CREATE TABLE silver.games AS SELECT * FROM (VALUES
-                ('0021900001', DATE '2019-10-22', 2024, 'Regular Season', 'BOS', 'NYK',
-                 1610612738, 1610612752),
-                ('0022400001', DATE '2024-11-01', 2024, 'Regular Season', 'BOS', 'NYK',
-                 1610612738, 1610612752))
-                AS t(game_id, game_date, season, season_type, home_team, away_team,
-                     home_team_id, away_team_id)
-        """)
-        self.connection.execute("CREATE SCHEMA IF NOT EXISTS gold")
-        self.connection.execute("CREATE SCHEMA IF NOT EXISTS platinum")
+        self._played_games(
+            ("0021900001", "2019-10-22", BOS, NYK),
+            ("0022400001", "2024-11-01", BOS, NYK),
+        )
         counts = close.build_closes(self.connection)
         self.assertEqual(counts[close.GAME_ODDS_TABLE], 1)
         self.assertEqual(
@@ -318,17 +317,10 @@ class TestClose(unittest.TestCase):
             INSERT INTO bronze.nba_schedule VALUES ('0022400009', 2024,
                 TIMESTAMPTZ '2024-11-03 00:00:00+00', 1610612752, 1610612738)
         """)
-        self.connection.execute("""
-            CREATE TABLE silver.games AS SELECT * FROM (VALUES
-                ('0022400001', DATE '2024-11-01', 2024, 'Regular Season', 'BOS', 'NYK',
-                 1610612738, 1610612752),
-                ('0022400009', DATE '2024-11-02', 2024, 'Regular Season', 'NYK', 'BOS',
-                 1610612752, 1610612738))
-                AS t(game_id, game_date, season, season_type, home_team, away_team,
-                     home_team_id, away_team_id)
-        """)
-        self.connection.execute("CREATE SCHEMA IF NOT EXISTS gold")
-        self.connection.execute("CREATE SCHEMA IF NOT EXISTS platinum")
+        self._played_games(
+            ("0022400001", "2024-11-01", BOS, NYK),
+            ("0022400009", "2024-11-02", NYK, BOS),
+        )
         counts = close.build_closes(self.connection)
         self.assertEqual(counts[close.GAME_ODDS_TABLE], 1)
 

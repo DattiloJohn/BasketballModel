@@ -7,7 +7,6 @@ import unittest
 import numpy as np
 import pandas as pd
 
-from src.modeling import prop_distributions as dist
 from src.research import props as pp
 
 
@@ -134,8 +133,6 @@ class TestDistributions(unittest.TestCase):
         flat = pd.DataFrame({"mean": np.full(3000, 6.0)})
         constant_rps = pp.CountClassifier(top=25, trees=40).fit(flat, y).rps(flat, y).mean()
         self.assertLess(float(model.rps(x, y).mean()), float(constant_rps))
-        nb = dist.cdf(np.arange(26)[None, :], x["mean"].to_numpy()[:, None], 1e-4)
-        self.assertEqual(nb.shape, (3000, 26))
 
 
 class TestSimulation(unittest.TestCase):

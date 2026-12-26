@@ -155,10 +155,7 @@ class TestSilverGames(_SilverTestCase):
             _game("002", home=NYK, away=BOS, home_points=90, away_points=95),
         )
         self.place("001", IND, "Indianapolis")
-        self.connection.execute(
-            "INSERT INTO bronze.nba_schedule (game_id, season, home_team_id, arena_city) "
-            f"VALUES ('002', 2024, {NYK}, 'Indianapolis')"
-        )
+        self.place("002", NYK, "Indianapolis")
         self.build()
         self.assertIs(self.game("neutral_site", "001"), False)
         self.assertIs(self.game("neutral_site", "002"), True)

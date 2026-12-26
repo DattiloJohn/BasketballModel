@@ -19,7 +19,7 @@ from src.features.player_availability import rotation_rows_sql
 from src.research import stint_ratings
 from src.research.game_detail_features import ZONES
 from src.warehouse import warehouse
-from tests.test_player_availability import BENCH, STAR, A, _league, _regulars
+from tests.test_player_game_features import BENCH, STAR, A, _league, _regulars
 from tests.test_research_stint_ratings import _at, _synthetic
 
 DAY = pd.Timestamp("2021-01-05")

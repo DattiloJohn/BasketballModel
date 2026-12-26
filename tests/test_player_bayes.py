@@ -263,12 +263,11 @@ class TestNoLeak(unittest.TestCase):
 
 
 class TestTuning(unittest.TestCase):
-    def test_score_is_finite_and_a_constant_prior_scores_near_one(self) -> None:
+    def test_a_model_that_stays_at_the_prior_scores_one(self) -> None:
         rows = _league_rows()
-        score = player_bayes.tuning_score(
-            rows.assign(season=2011 + rows["season"] - 2010), SETTINGS
-        )
-        self.assertTrue(np.isfinite(score))
+        fixed = BayesSettings(prior_minutes=1e12, retention=0.9, season_carry=0.0)
+        score = player_bayes.tuning_score(rows.assign(season=rows["season"] + 1), fixed)
+        self.assertAlmostEqual(score, 1.0, places=6)
 
 
 class TestBuild(unittest.TestCase):
