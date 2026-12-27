@@ -35,7 +35,7 @@ from typing import Final, Literal, TypeAlias, get_args
 import duckdb
 import requests
 
-from src.core.config import get_logger
+from src.core.config import get_logger, get_settings
 from src.core.http_client import with_retries
 from src.nba.stats_api import RETRY_POLICY
 
@@ -254,7 +254,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--endpoints", nargs="+", choices=ENDPOINTS, default=list(FIRST_PASS))
     parser.add_argument("--sample", type=int, default=0, help="only N games per season")
     parser.add_argument("--root", type=Path, default=RAW_ROOT)
-    parser.add_argument("--warehouse", type=Path, default=Path("data/warehouse.duckdb"))
+    parser.add_argument("--warehouse", type=Path, default=get_settings().paths.warehouse_path)
     parser.add_argument("--pause", type=float, default=PAUSE_SECONDS)
     parser.add_argument("--max-minutes", type=float, default=math.inf, help="then stop")
     parser.add_argument("--list-empty", action="store_true", help="list saved empty responses")

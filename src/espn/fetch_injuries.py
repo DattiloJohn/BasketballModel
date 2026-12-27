@@ -81,6 +81,10 @@ PAST_DAY_AFTER: Final[re.Pattern[str]] = re.compile(
 )
 """The words around a weekday already past: "after sitting out Saturday", "said Monday",
 "Wednesday's win", "ruled out Thursday for Friday's game"."""
+PAST_DESIGNATION_BEFORE: Final[re.Pattern[str]] = re.compile(r"\b(?:was|were|had been)\s+$")
+"""The words before a designation for an earlier game: "He was questionable Thursday"."""
+PRESENT_WHEN_PAST: Final[frozenset[Designation]] = frozenset({"out"})
+"""Still true when put in the past tense: "was ruled out for Friday's game"."""
 COMING_DAY_BEFORE: Final[re.Pattern[str]] = re.compile(
     r"\b(?:for|in|ahead of|before|ruled out)\s+$"
 )
@@ -187,12 +191,13 @@ def _day_rank(text: str, weekday: re.Match[str]) -> int:
 def designation_for(comment: str) -> tuple[Designation | None, str | None]:
     """The designation a comment gives for a named game, and that game's weekday.
 
-    Of every designation phrase and weekday, the best pair wins: in the same sentence first, then
-    the coming game's weekday over a past one (:func:`_day_rank`), then a weekday after its
-    designation, then the fewest characters between them, then the first named. So "sat out
-    Sunday, questionable for Monday's game" gives ``questionable`` for Monday. A comment with a
-    designation but no weekday gives that designation and no weekday; with two designations and
-    no weekday, the strongest. No designation gives ``(None, None)``.
+    Of every designation phrase and weekday, the best pair wins: a current designation before an
+    earlier one ("was questionable"), then in the same sentence first, then the coming game's
+    weekday over a past one (:func:`_day_rank`), then a weekday after its designation, then the
+    fewest characters between them, then the first named. So "sat out Sunday, questionable for
+    Monday's game" gives ``questionable`` for Monday. A comment with a designation but no weekday
+    gives that designation and no weekday; with two designations and no weekday, the strongest. No
+    designation gives ``(None, None)``.
     """
     text = comment.lower()
     found = [
@@ -208,11 +213,16 @@ def designation_for(comment: str) -> tuple[Designation | None, str | None]:
         return min((designation for *_, designation in found), key=order.index), None
     pairs = []
     for start, end, designation in found:
+        earlier = designation not in PRESENT_WHEN_PAST and bool(
+            PAST_DESIGNATION_BEFORE.search(text[:start])
+        )
         for weekday in weekdays:
             before = weekday.start() < start
             between = text[weekday.end() : start] if before else text[end : weekday.start()]
             other_sentence = SENTENCE_END_PATTERN.search(between) is not None
-            rank = (other_sentence, _day_rank(text, weekday), before, len(between), start)
+            rank = (
+                earlier, other_sentence, _day_rank(text, weekday), before, len(between), start
+            )  # fmt: skip
             pairs.append((rank, designation, weekday.group(1)))
     _, designation, day = min(pairs)
     return designation, day

@@ -232,7 +232,7 @@ class Puller:
             if form >= 0 or form == -2 or tally.stopped:
                 break
         if form == -1:
-            if day < self.today:
+            if day < self.today and not tally.stopped:  # stopped: not every hour was probed
                 no_report.touch()
             return
         if form < 0:

@@ -143,6 +143,19 @@ class TestPull(unittest.TestCase):
             self.assertTrue(tally.stopped)
             self.assertLess(tally.saved, 6)
 
+    def test_a_day_the_time_limit_cut_short_is_asked_for_again(self) -> None:
+        day = date(2026, 12, 20)
+        published = {fi.file_names(day, hour)[1] for hour in (13, 14)}  # nothing at 5 PM
+        with tempfile.TemporaryDirectory() as folder:
+            archive = _Archive(published)
+            for deadline, saved in ((2.0, 0), (float("inf"), 2)):
+                tally = fi.Tally()
+                fi.Puller(
+                    Path(folder), get=archive, sleep=lambda _s: None, today=date(2026, 12, 22),
+                    deadline=deadline, clock=lambda: float(archive.calls),
+                ).day(2026, day, tally)  # fmt: skip
+                self.assertEqual(tally.saved, saved)
+
     def test_today_gets_no_markers(self) -> None:
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)
