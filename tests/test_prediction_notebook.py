@@ -296,6 +296,16 @@ class DailyUpdateTest(unittest.TestCase):
         for name in ("team_rapm_variants", "team_pbp_strength", "player_tracking"):
             self.assertIn(name, refreshed)
 
+    def test_the_research_steps_run_after_their_inputs(self) -> None:
+        names = [step.name for step in daily_update.steps(2026)]
+        for first, then in (
+            ("silver", "game detail"), ("game detail", "team_rapm"),
+            ("team_strength", "game_officials"), ("game_officials", "platinum"),
+            ("team_rapm_variants", "platinum"), ("team_pbp_strength", "platinum"),
+            ("player_extra", "player_tracking"), ("player_tracking", "player platinum"),
+        ):  # fmt: skip
+            self.assertLess(names.index(first), names.index(then), (first, then))
+
     def test_only_a_required_steps_stale_table_fails_the_check(self) -> None:
         with (
             mock.patch("src.warehouse.warehouse.main"),

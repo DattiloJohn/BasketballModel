@@ -2,13 +2,10 @@
 
 from __future__ import annotations
 
-import contextlib
-import io
 import tempfile
 import unittest
 from pathlib import Path
 from typing import Any
-from unittest import mock
 
 import duckdb
 import numpy as np
@@ -333,19 +330,6 @@ class TestLoad(unittest.TestCase):
         built = read_build_state(connection)[ld.STINTS_TABLE].built_at
         ld.record_builds(connection, [2025])  # a routine load of the newest season
         self.assertGreater(read_build_state(connection)[ld.STINTS_TABLE].built_at, built)
-
-    def test_latest_loads_only_the_newest_saved_season(self) -> None:
-        with tempfile.TemporaryDirectory() as folder:
-            for season in (2011, 2012):
-                (Path(folder) / str(season)).mkdir()
-            with (
-                mock.patch.object(ld, "load_season", return_value=0) as load,
-                contextlib.redirect_stdout(io.StringIO()),
-            ):
-                ld.main(["--root", folder, "--latest"], opener=duckdb.connect)
-                self.assertEqual([call.args[2] for call in load.call_args_list], [2012])
-                ld.main(["--root", folder], opener=duckdb.connect)
-        self.assertEqual([call.args[2] for call in load.call_args_list], [2012, 2011, 2012])
 
     def test_an_empty_response_counts_against_the_season(self) -> None:
         with tempfile.TemporaryDirectory() as folder:

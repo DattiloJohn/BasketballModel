@@ -218,13 +218,12 @@ def main(
     """Load the saved seasons into the warehouse (run outside the game-day window)."""
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--seasons", type=int, nargs="+")
-    parser.add_argument("--latest", action="store_true", help="only the newest saved season")
     parser.add_argument("--root", type=Path, default=RAW_ROOT)
     args = parser.parse_args(argv)
     connection = opener()
     loaded, failed = [], []
     try:
-        for season in args.seasons or saved_seasons(args.root)[-1 if args.latest else 0 :]:
+        for season in args.seasons or saved_seasons(args.root):
             try:
                 games = load_season(connection, args.root, season)
                 print(f"{season}: {games} games")
