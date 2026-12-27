@@ -53,10 +53,13 @@ from src.features import (
 from src.modeling.win_model import CURRENT_SEASON
 from src.nba import (
     fetch_advanced_logs,
+    fetch_game_detail,
     fetch_game_logs,
+    fetch_injury_reports,
     fetch_schedule,
     load_game_detail,
     load_injury_reports,
+    load_tracking,
 )
 from src.odds import odds_api_close, odds_api_match, odds_api_props_close, odds_api_props_players
 from src.warehouse import player_platinum, warehouse
@@ -87,6 +90,11 @@ INJURY_REFRESH_STEPS: Final[tuple[str, ...]] = (
 FULL_UPDATE_SOURCE: Final[str] = "daily_update"
 """``meta.ingest_log`` source of the whole update's records: ``started``, then ``finished`` only
 if it fetched and every step succeeded."""
+DETAIL_ENDPOINTS: Final[tuple[str, ...]] = (*fetch_game_detail.FIRST_PASS, "tracking")
+"""The per-game responses fetched every day: the ones a table is built from."""
+MAX_MINUTES: Final[str] = "8"
+"""Each detail download stops after this long and resumes the next day, so that a blocked or slow
+site cannot hold the update up into the 15:15 predictions. A normal day takes about a minute."""
 EASTERN: Final[ZoneInfo] = ZoneInfo("America/New_York")
 
 
@@ -99,7 +107,8 @@ class Step(NamedTuple):
     fetches: bool = False
     """The step reads the network (skipped by ``--skip-fetch``)."""
     writes: tuple[str, ...] = ()
-    """Bronze tables a fetch writes: each must be a timed game-day source (``as_of``)."""
+    """Bronze tables a fetch writes: each must be a timed game-day source (``as_of``). Empty for a
+    fetch that only saves files (game detail, the injury archive), which a later step loads."""
     required: bool = True
     """Whether a failure stops the update. The research tables are not required: no adopted model
     reads them, so a failure leaves them stale and the predictions still run."""
@@ -110,7 +119,7 @@ class StepResult(NamedTuple):
 
     name: str
     status: str
-    """``ok``, ``failed`` (the update stopped here), ``not rebuilt`` (an optional step failed) or
+    """``ok``, ``failed`` (the update stopped here), ``incomplete`` (an optional step failed) or
     ``skipped``."""
     seconds: float
 
@@ -144,7 +153,28 @@ def steps(season: int) -> tuple[Step, ...]:
             ),
         ),
         Step("silver", warehouse.main, ("--layers", "silver")),
-        Step("game detail", load_game_detail.main, ("--seasons", str(season)), required=False),
+        Step(
+            "fetch game detail",  # after silver: it asks for the games silver says were played
+            fetch_game_detail.main,
+            ("--seasons", year, "--endpoints", *DETAIL_ENDPOINTS, "--max-minutes", MAX_MINUTES),
+            fetches=True,
+            required=False,
+        ),
+        Step(
+            "fetch injury archive",
+            fetch_injury_reports.main,
+            ("--seasons", year, "--max-minutes", MAX_MINUTES),
+            fetches=True,
+            required=False,
+        ),
+        Step("game detail", load_game_detail.main, ("--seasons", year), required=False),
+        Step("tracking box scores", load_tracking.main, required=False),
+        Step(
+            "parse injury archive",
+            load_injury_reports.main,
+            ("--parse", "--new-only", "--seasons", year),
+            required=False,
+        ),
         Step("injury archive", load_injury_reports.main, required=False),
         Step("team_strength", team_strength.main),
         Step("game_officials", officials.main, required=False),
@@ -232,7 +262,7 @@ def run_daily_update(
             logger.exception("%s raised", step.name)
             code = 1
         failed = code != 0 and step.required
-        status = "ok" if code == 0 else "failed" if failed else "not rebuilt"
+        status = "ok" if code == 0 else "failed" if failed else "incomplete"
         logger.info("%s: exit %s", step.name, code)
         results.append(StepResult(step.name, status, time.perf_counter() - started))
     if plan is None and not skip_fetch and not failed:

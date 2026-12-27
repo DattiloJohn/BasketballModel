@@ -26,13 +26,15 @@ is a CDN, not stats.nba.com, so it may run beside :mod:`src.nba.fetch_game_detai
 from __future__ import annotations
 
 import argparse
+import math
 import sys
 import time
 from collections.abc import Callable, Iterator, Sequence
 from dataclasses import dataclass, field
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 from pathlib import Path
 from typing import Final, Protocol
+from zoneinfo import ZoneInfo
 
 import requests
 
@@ -41,6 +43,7 @@ from src.core.http_client import RetryPolicy, with_retries
 
 logger = get_logger(__name__)
 
+EASTERN: Final[ZoneInfo] = ZoneInfo("America/New_York")
 BASE_URL: Final[str] = "https://ak-static.cms.nba.com/referee/injury/"
 RAW_ROOT: Final[Path] = Path("data/raw/injury_reports")
 HOURS: Final[tuple[int, ...]] = tuple(range(10, 22))
@@ -152,6 +155,11 @@ class Puller:
     pause: float = PAUSE_SECONDS
     today: date = field(default_factory=date.today)
     """Days from this one on get no markers: their reports may still be published."""
+    latest_slot: tuple[int, int] = (23, 59)
+    """The Eastern (hour, minute) after which today's reports are not asked for yet."""
+    deadline: float = math.inf
+    """The ``clock`` time at which the run stops."""
+    clock: Callable[[], float] = time.monotonic
 
     def _attempt(self, url: str) -> Callable[[int], bytes | None]:
         def attempt(_attempt: int) -> bytes | None:
@@ -171,6 +179,7 @@ class Puller:
             return error
         finally:
             self.sleep(self.pause)
+            tally.stopped = tally.stopped or self.clock() >= self.deadline
         tally.in_a_row = 0
         return content
 
@@ -230,7 +239,7 @@ class Puller:
             return
         slots = QUARTER_SLOTS if form == 1 else tuple((hour, 0) for hour in HOURS)
         for slot in slots:
-            if tally.stopped:
+            if tally.stopped or (day >= self.today and slot > self.latest_slot):
                 return
             self.report(season, day, slot, (form,), tally)
 
@@ -253,9 +262,14 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--seasons", type=int, nargs="+", default=list(range(FIRST_SEASON, 2027)))
     parser.add_argument("--root", type=Path, default=RAW_ROOT)
+    parser.add_argument("--max-minutes", type=float, default=math.inf, help="then stop")
     args = parser.parse_args(argv)
-    today = date.today()
-    tally = fetch_seasons(Puller(args.root, today=today), args.seasons, today)
+    now = datetime.now(EASTERN)
+    puller = Puller(
+        args.root, today=now.date(), latest_slot=(now.hour, now.minute),
+        deadline=time.monotonic() + 60.0 * args.max_minutes,
+    )  # fmt: skip
+    tally = fetch_seasons(puller, args.seasons, now.date())
     print(f"saved {tally.saved}, missing {tally.missing}, failed {tally.failed}, "
           f"stopped early: {tally.stopped}")  # fmt: skip
     return 1 if tally.stopped else 0

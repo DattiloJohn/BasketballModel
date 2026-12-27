@@ -223,6 +223,35 @@ class TestLoad(unittest.TestCase):
         self.assertEqual(rows[0][2] - rows[0][3], timedelta(minutes=30))
 
 
+class TestParseNewOnly(unittest.TestCase):
+    def test_only_new_and_failed_files_are_read_and_the_result_equals_a_full_parse(self) -> None:
+        read: list[str] = []
+
+        def reader(path: Path) -> list[str]:
+            read.append(path.name)
+            if path.stat().st_size == 0:
+                raise ValueError("cut")
+            return REPORT_2025
+
+        with tempfile.TemporaryDirectory() as folder:
+            season = Path(folder)
+            (season / "2025-01-15_16.pdf").write_bytes(b"x")
+            (season / "2025-01-15_17.pdf").touch()
+            self.assertEqual(li.parse_season(season, reader, new_only=True), 1)
+            self.assertIn("2025-01-15_17.pdf", (season / li.FAILURES).read_text())
+            read.clear()
+            (season / "2025-01-15_17.pdf").write_bytes(b"x")
+            (season / "2025-01-15_18.pdf").write_bytes(b"x")
+            self.assertEqual(li.parse_season(season, reader, new_only=True), 2)
+            self.assertEqual(read, ["2025-01-15_17.pdf", "2025-01-15_18.pdf"])
+            self.assertEqual((season / li.FAILURES).read_text(), "")
+            added = pd.read_parquet(season / li.PARSED)
+            self.assertEqual(li.parse_season(season, reader, new_only=True), 0)
+            pd.testing.assert_frame_equal(pd.read_parquet(season / li.PARSED), added)
+            self.assertEqual(li.parse_season(season, reader), 3)
+            pd.testing.assert_frame_equal(pd.read_parquet(season / li.PARSED), added)
+
+
 class TestBuildRecord(unittest.TestCase):
     def test_the_record_names_every_table_and_module_the_load_reads(self) -> None:
         self.assertIn("bronze.nba_schedule", li.BUILD.depends_on)

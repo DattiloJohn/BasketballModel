@@ -122,6 +122,27 @@ class TestPull(unittest.TestCase):
             self.assertTrue(broken.stopped)
             self.assertEqual(broken.failed, fi.MAX_CONSECUTIVE_FAILURES)
 
+    def test_todays_later_reports_are_not_asked_for_and_the_time_limit_stops(self) -> None:
+        day = date(2026, 12, 26)
+        names = {fi.file_names(day, hour, minute)[1] for hour, minute in fi.QUARTER_SLOTS}
+        early = [s for s in fi.QUARTER_SLOTS if s <= (14, 30)]
+        published = {fi.file_names(day, *slot)[1] for slot in early}
+        with tempfile.TemporaryDirectory() as folder:
+            archive = _Archive(published)
+            tally = fi.Tally()
+            fi.Puller(Path(folder), get=archive, sleep=lambda _s: None, today=day,
+                      latest_slot=(14, 30)).day(2026, day, tally)  # fmt: skip
+            self.assertEqual(tally.saved, len(early))
+            self.assertEqual(archive.calls, len(early) + 3)  # 5 PM twice, 1 PM in the old form
+        with tempfile.TemporaryDirectory() as folder:
+            ticks = iter(range(100))
+            tally = fi.Tally()
+            fi.Puller(Path(folder), get=_Archive(names), sleep=lambda _s: None, deadline=4.0,
+                      today=date(2026, 12, 27), clock=lambda: float(next(ticks)),
+                      ).day(2026, day, tally)  # fmt: skip
+            self.assertTrue(tally.stopped)
+            self.assertLess(tally.saved, 6)
+
     def test_today_gets_no_markers(self) -> None:
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)

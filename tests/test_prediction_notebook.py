@@ -285,7 +285,7 @@ class DailyUpdateTest(unittest.TestCase):
         ):
             self.assertEqual(daily_update.main([]), 0)
             results = daily_update.run_daily_update()
-        self.assertEqual([r.status for r in results], ["not rebuilt", "ok"])
+        self.assertEqual([r.status for r in results], ["incomplete", "ok"])
         self.assertEqual(record.call_args_list[-1].args, ("finished",))
 
     def test_the_injury_refresh_rebuilds_every_table_its_own_steps_make_stale(self) -> None:
@@ -299,12 +299,23 @@ class DailyUpdateTest(unittest.TestCase):
     def test_the_research_steps_run_after_their_inputs(self) -> None:
         names = [step.name for step in daily_update.steps(2026)]
         for first, then in (
-            ("silver", "game detail"), ("game detail", "team_rapm"),
+            ("silver", "fetch game detail"), ("fetch game detail", "game detail"),
+            ("fetch game detail", "tracking box scores"), ("game detail", "team_rapm"),
+            ("tracking box scores", "player_tracking"),
+            ("fetch injury archive", "parse injury archive"),
+            ("parse injury archive", "injury archive"),
             ("team_strength", "game_officials"), ("game_officials", "platinum"),
             ("team_rapm_variants", "platinum"), ("team_pbp_strength", "platinum"),
             ("player_extra", "player_tracking"), ("player_tracking", "player platinum"),
         ):  # fmt: skip
             self.assertLess(names.index(first), names.index(then), (first, then))
+
+    def test_the_detail_downloads_have_a_time_limit_and_cannot_stop_the_update(self) -> None:
+        for name in ("fetch game detail", "fetch injury archive"):
+            step = next(step for step in daily_update.steps(2026) if step.name == name)
+            self.assertTrue(step.fetches)
+            self.assertFalse(step.required)
+            self.assertIn("--max-minutes", step.arguments)
 
     def test_only_a_required_steps_stale_table_fails_the_check(self) -> None:
         with (
