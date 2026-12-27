@@ -35,7 +35,7 @@ from typing import Final, Literal, TypeAlias, get_args
 import duckdb
 import requests
 
-from src.core.config import get_logger
+from src.core.config import PROJECT_ROOT, get_logger, get_settings
 from src.core.http_client import with_retries
 from src.nba.stats_api import RETRY_POLICY
 
@@ -50,7 +50,7 @@ FIRST_SEASON: Final[dict[Endpoint, int]] = {
 }  # fmt: skip
 """The first season each endpoint has data for."""
 
-RAW_ROOT: Final[Path] = Path("data/raw/game_detail")
+RAW_ROOT: Final[Path] = PROJECT_ROOT / "data" / "raw" / "game_detail"
 REQUEST_TIMEOUT_SECONDS: Final[int] = 30
 PAUSE_SECONDS: Final[float] = 0.8
 """Wait after each request: with the response time, about one request a second."""
@@ -254,7 +254,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--endpoints", nargs="+", choices=ENDPOINTS, default=list(FIRST_PASS))
     parser.add_argument("--sample", type=int, default=0, help="only N games per season")
     parser.add_argument("--root", type=Path, default=RAW_ROOT)
-    parser.add_argument("--warehouse", type=Path, default=Path("data/warehouse.duckdb"))
+    parser.add_argument("--warehouse", type=Path, default=get_settings().paths.warehouse_path)
     parser.add_argument("--pause", type=float, default=PAUSE_SECONDS)
     parser.add_argument("--max-minutes", type=float, default=math.inf, help="then stop")
     parser.add_argument("--list-empty", action="store_true", help="list saved empty responses")

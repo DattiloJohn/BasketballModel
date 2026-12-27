@@ -6,12 +6,14 @@ import tempfile
 import unittest
 from pathlib import Path
 from typing import Any
+from unittest import mock
 
 import duckdb
 import numpy as np
 import pandas as pd
 import requests
 
+from src.core.config import WAREHOUSE_VARIABLE, ProjectSettings
 from src.features import stints as st
 from src.nba import fetch_game_detail as fd
 from src.nba import game_detail_parse as gp
@@ -269,6 +271,16 @@ class TestFetch(unittest.TestCase):
                                   sleep=lambda _s: None, max_minutes=4,
                                   clock=lambda: float(next(minutes)))  # fmt: skip
         self.assertEqual((result.saved, result.stopped_early), (3, True))
+
+    def test_the_game_list_comes_from_the_chosen_warehouse(self) -> None:
+        copy = ProjectSettings.from_environment({WAREHOUSE_VARIABLE: "/tmp/copy.duckdb"})
+        with (
+            mock.patch.object(fd, "get_settings", return_value=copy),
+            mock.patch.object(fd, "played_games", return_value=[]) as played,
+        ):
+            fd.main(["--seasons", "2026"])
+        played.assert_called_once_with(Path("/tmp/copy.duckdb"), [2026])
+        self.assertTrue(fd.RAW_ROOT.is_absolute())  # the same folder from any working directory
 
     def test_spread_sample(self) -> None:
         games = [(2012, f"{i:010d}") for i in range(100)] + [(2013, f"{i:010d}") for i in range(7)]
