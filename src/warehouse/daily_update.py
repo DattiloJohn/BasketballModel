@@ -1,8 +1,8 @@
 """The README §1 daily update as one call: top up the data, then rebuild every table downstream.
 
-Each step is an existing module's ``main(argv)``, run in the README's order; the first step that
-exits non-zero stops the update. The last step prints ``warehouse --check`` and fails only for a
-stale table the update builds. Library code logs; the CLI prints the step table.
+Each step is an existing module's ``main(argv)``, run in the README's order; the first required
+step that exits non-zero stops the update. The last step prints ``warehouse --check`` and fails
+only for a stale table of a required step. Library code logs; the CLI prints the step table.
 
     python -m src.warehouse.daily_update
     python -m src.warehouse.daily_update --season 2026 --skip-fetch
@@ -30,10 +30,13 @@ from src.features import (
     game_context,
     league_trends,
     lineup_metrics,
+    officials,
+    pbp_strength,
     player_availability,
     player_bayes,
     player_extra,
     player_game_features,
+    player_tracking,
     position_allowed,
     roster_detail,
     schedule_context,
@@ -43,11 +46,18 @@ from src.features import (
     team_bayes,
     team_form,
     team_rapm,
+    team_rapm_variants,
     team_strength,
     team_style,
 )
 from src.modeling.win_model import CURRENT_SEASON
-from src.nba import fetch_advanced_logs, fetch_game_logs, fetch_schedule
+from src.nba import (
+    fetch_advanced_logs,
+    fetch_game_logs,
+    fetch_schedule,
+    load_game_detail,
+    load_injury_reports,
+)
 from src.odds import odds_api_close, odds_api_match, odds_api_props_close, odds_api_props_players
 from src.warehouse import player_platinum, warehouse
 from src.warehouse.warehouse_meta import record_ingest, stale_among_builders
@@ -63,10 +73,13 @@ INJURY_REFRESH_STEPS: Final[tuple[str, ...]] = (
     "team_roster_detail",
     "team_lineup_metrics",
     "team_rapm",
+    "team_rapm_variants",
+    "team_pbp_strength",
     "player_game_features",
     "position_allowed",
     "player_bayes",
     "player_extra",
+    "player_tracking",
     "platinum",
     "player platinum",
 )
@@ -87,6 +100,9 @@ class Step(NamedTuple):
     """The step reads the network (skipped by ``--skip-fetch``)."""
     writes: tuple[str, ...] = ()
     """Bronze tables a fetch writes: each must be a timed game-day source (``as_of``)."""
+    required: bool = True
+    """Whether a failure stops the update. The research tables are not required: no adopted model
+    reads them, so a failure leaves them stale and the predictions still run."""
 
 
 class StepResult(NamedTuple):
@@ -94,7 +110,8 @@ class StepResult(NamedTuple):
 
     name: str
     status: str
-    """``ok``, ``failed`` or ``skipped``."""
+    """``ok``, ``failed`` (the update stopped here), ``not rebuilt`` (an optional step failed) or
+    ``skipped``."""
     seconds: float
 
 
@@ -127,7 +144,10 @@ def steps(season: int) -> tuple[Step, ...]:
             ),
         ),
         Step("silver", warehouse.main, ("--layers", "silver")),
+        Step("game detail", load_game_detail.main, ("--seasons", str(season)), required=False),
+        Step("injury archive", load_injury_reports.main, required=False),
         Step("team_strength", team_strength.main),
+        Step("game_officials", officials.main, required=False),
         Step("game_kalman", team_bayes.main),
         Step("team_form", team_form.main),
         Step("fetch injuries", fetch_injuries.main, fetches=True, writes=(fetch_injuries.TABLE,)),
@@ -140,6 +160,8 @@ def steps(season: int) -> tuple[Step, ...]:
         Step("team_roster_detail", roster_detail.main),
         Step("team_lineup_metrics", lineup_metrics.main),
         Step("team_rapm", team_rapm.main),
+        Step("team_rapm_variants", team_rapm_variants.main, required=False),
+        Step("team_pbp_strength", pbp_strength.main, required=False),
         Step("game_context", game_context.main),
         Step("league_trends", league_trends.main),
         Step("team_allowed", team_allowed.main),
@@ -147,6 +169,7 @@ def steps(season: int) -> tuple[Step, ...]:
         Step("position_allowed", position_allowed.main),
         Step("player_bayes", player_bayes.main),
         Step("player_extra", player_extra.main),
+        Step("player_tracking", player_tracking.main, required=False),
         Step("platinum", warehouse.main, ("--layers", "platinum")),
         Step("player platinum", player_platinum.main),
         Step("odds match", odds_api_match.main),
@@ -158,22 +181,22 @@ def steps(season: int) -> tuple[Step, ...]:
 
 
 def check_update_tables(argv: list[str] | None = None) -> int:
-    """``warehouse --check``, failing only for a stale table that the update builds.
+    """``warehouse --check``, failing only for a stale table of a required step.
 
-    Tables built by hand (game detail, injury-report archive, research features) go stale
-    whenever the update rebuilds their inputs; they are reported but do not fail it.
+    A stale table of an optional step (one that failed, or stints of an older season after a
+    change to their loader) is reported but does not fail the update.
 
     Returns:
-        1 if a table the update builds is stale for a reason of its own, else 0.
+        1 if a required step's table is stale for a reason of its own, else 0.
     """
-    warehouse.main(["--check"])  # the full report, hand-built tables included
-    modules = {step.main.__module__ for step in steps(CURRENT_SEASON)}
+    warehouse.main(["--check"])  # the full report, optional tables included
+    modules = {step.main.__module__ for step in steps(CURRENT_SEASON) if step.required}
     with warehouse.connect(read_only=True) as connection:
         stale = stale_among_builders(connection, modules)
     for verdict in stale:
         logger.error("%s is stale after the update: %s", verdict.table, verdict.reason)
     if not stale:
-        logger.info("every table the update builds is current; any stale one above is hand-built")
+        logger.info("every required table is current; any stale one above is a research table")
     return int(bool(stale))
 
 
@@ -185,7 +208,7 @@ def fetched_tables(season: int = CURRENT_SEASON) -> list[str]:
 def run_daily_update(
     season: int = CURRENT_SEASON, skip_fetch: bool = False, plan: Sequence[Step] | None = None
 ) -> list[StepResult]:
-    """Run the steps in order, stopping at the first failure.
+    """Run the steps in order, stopping at the first failure of a required step.
 
     Without a ``plan`` this is the whole update, recorded as :data:`FULL_UPDATE_SOURCE`.
 
@@ -208,11 +231,10 @@ def run_daily_update(
         except Exception:  # a failed gate, a locked warehouse, a bad response: stop here
             logger.exception("%s raised", step.name)
             code = 1
-        failed = code != 0
+        failed = code != 0 and step.required
+        status = "ok" if code == 0 else "failed" if failed else "not rebuilt"
         logger.info("%s: exit %s", step.name, code)
-        results.append(
-            StepResult(step.name, "failed" if failed else "ok", time.perf_counter() - started)
-        )
+        results.append(StepResult(step.name, status, time.perf_counter() - started))
     if plan is None and not skip_fetch and not failed:
         _record_full_update("finished")
     return results

@@ -5,6 +5,7 @@ from __future__ import annotations
 import unittest
 from unittest import mock
 
+import duckdb
 import numpy as np
 import pandas as pd
 
@@ -148,6 +149,40 @@ class TestRapmVariants(unittest.TestCase):
                 self.stints, self.box, dates, starts, "box", days=365, n_jobs=1
             )  # fmt: skip
         self.assertEqual(fit.call_args.kwargs["default_prior"], default)
+
+    def test_the_cached_variants_equal_a_build_without_the_cache(self) -> None:
+        first = pd.Timestamp(self.stints["game_date"].min())
+        starts = pd.Series({2019: first, 2020: first + pd.Timedelta(days=60),
+                            2021: first + pd.Timedelta(days=100)})  # fmt: skip
+        dates = [first + pd.Timedelta(days=d) for d in (20, 70, 80, 90, 110, 120, 130)]
+        stints = self.stints.sort_values("game_date", kind="stable")
+        connection = duckdb.connect()
+        cache = team_rapm_variants.cached_variant_ratings
+        plain = {v: team_rapm_variants.variant_ratings(stints, self.box, dates, starts, v)
+                 for v in team_rapm_variants.VARIANTS}  # fmt: skip
+        for variant, expected in plain.items():  # the first season has no stints before it
+            self.assertNotIn(dates[0], set(expected["game_date"]))
+            cold = cache(connection, stints, self.box, dates, starts, variant)
+            pd.testing.assert_frame_equal(cold, expected)
+        for variant, expected in plain.items():
+            with mock.patch.object(
+                team_rapm_variants, "variant_ratings", wraps=team_rapm_variants.variant_ratings
+            ) as fit:
+                warm = cache(connection, stints, self.box, dates, starts, variant)
+            pd.testing.assert_frame_equal(warm, expected)
+            self.assertEqual([len(call.args[2]) for call in fit.call_args_list], [1, 1, 1])
+        # a changed box score before 2021 refits that season's box dates and no earlier season's
+        box = self.box.copy()
+        between = (box["game_date"] >= starts[2020]) & (box["game_date"] < starts[2021])
+        box["pts"] = box["pts"].where(box.index != box.index[between][0], box["pts"] + 20)
+        with mock.patch.object(
+            team_rapm_variants, "variant_ratings", wraps=team_rapm_variants.variant_ratings
+        ) as fit:
+            changed = cache(connection, stints, box, dates, starts, "box")
+        self.assertEqual(max(len(call.args[2]) for call in fit.call_args_list), 3)
+        pd.testing.assert_frame_equal(
+            changed, team_rapm_variants.variant_ratings(stints, box, dates, starts, "box")
+        )
 
     def test_a_season_without_earlier_stints_is_skipped(self) -> None:
         first = pd.Timestamp(self.stints["game_date"].min())

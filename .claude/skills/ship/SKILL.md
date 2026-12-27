@@ -6,19 +6,18 @@ disable-model-invocation: true
 
 Ship the current branch to `main`, then delete the branch.
 
-1. `git status --short` and `git branch --show-current`. If there are uncommitted changes, list them and
-   ask whether to commit them (never stage `.idea/` or `.claude/` unless told). If the branch is
-   `main`, there is no branch to delete: just push `main` and stop.
-2. Run the checks from CLAUDE.md and stop on any failure: `$PY -m ruff check src tests dashboards`,
-   `$PY -m ruff format --check src tests dashboards`, `$PY -m mypy`, `$PY -m pytest -q`
-   (`PY=/Library/Frameworks/Python.framework/Versions/3.12/bin/python3`).
-3. `git fetch origin`, then `git checkout main && git pull --ff-only origin main`.
-4. `git merge --no-ff <branch>` (use `--ff-only` if the user asked for a linear history). On conflicts,
-   stop and show them; do not resolve silently.
-5. `git push origin main`. Never force-push.
-6. Only after the push succeeds, delete the branch with the safe forms: `git branch -d <branch>`
-   (refuses if unmerged) and `git push origin --delete <branch>` if it exists on origin
-   (`git ls-remote --heads origin <branch>`). Never use `-D`.
-7. Report the merge commit, that `main` is pushed, and which branches were deleted.
+`ops` below is the command line of the `project-ops` skill: load that skill first for the full
+command. If it is not installed, tell the user and stop.
 
-If the branch lives in a worktree, remove the worktree first (`git worktree remove <path>`).
+1. `git status --short`. If there are uncommitted changes, list them and ask whether to commit them
+   (never stage `.idea/` or `.claude/` unless told). On `main` there is no branch to ship: run
+   `ops check NBA`, push `main` if it passes, and stop.
+2. `ops ship NBA` lists the commits that would go to `main` and changes nothing. Show the list and
+   ask the user to approve it.
+3. Run the `--approve COMMIT` command it prints. It merges onto the current `origin/main` in a
+   temporary worktree with a merge commit, runs the CLAUDE.md checks on the result, pushes exactly
+   that commit and deletes the branch locally and on origin.
+4. "Refused" means nothing was pushed: report the reason. Never force-push, use `git branch -D` or
+   resolve a conflict silently.
+5. Report the merge commit and any `NOT DONE` line, which names tidying that was skipped to protect
+   work.

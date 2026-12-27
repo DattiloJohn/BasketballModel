@@ -270,6 +270,54 @@ class DailyUpdateTest(unittest.TestCase):
         self.assertEqual([r.status for r in results], ["ok", "failed", "skipped"])
         self.assertEqual(calls, ["ok", "broken"])
 
+    def test_an_optional_step_that_fails_stops_nothing(self) -> None:
+        def raises(_: list[str] | None) -> int:
+            raise RuntimeError("no saved files")
+
+        plan = (
+            daily_update.Step("research", raises, required=False),
+            daily_update.Step("needed", lambda _: 0),
+        )
+        with (
+            mock.patch.object(daily_update, "steps", return_value=plan),
+            mock.patch.object(daily_update, "_record_full_update") as record,
+            mock.patch("builtins.print"),
+        ):
+            self.assertEqual(daily_update.main([]), 0)
+            results = daily_update.run_daily_update()
+        self.assertEqual([r.status for r in results], ["not rebuilt", "ok"])
+        self.assertEqual(record.call_args_list[-1].args, ("finished",))
+
+    def test_the_injury_refresh_rebuilds_every_table_its_own_steps_make_stale(self) -> None:
+        """A table left out would read as stale from the first half-hourly run of the day."""
+        names = [step.name for step in daily_update.steps(2026)]
+        refreshed = [name for name in names if name in daily_update.INJURY_REFRESH_STEPS]
+        self.assertEqual(refreshed, list(daily_update.INJURY_REFRESH_STEPS))
+        for name in ("team_rapm_variants", "team_pbp_strength", "player_tracking"):
+            self.assertIn(name, refreshed)
+
+    def test_the_research_steps_run_after_their_inputs(self) -> None:
+        names = [step.name for step in daily_update.steps(2026)]
+        for first, then in (
+            ("silver", "game detail"), ("game detail", "team_rapm"),
+            ("team_strength", "game_officials"), ("game_officials", "platinum"),
+            ("team_rapm_variants", "platinum"), ("team_pbp_strength", "platinum"),
+            ("player_extra", "player_tracking"), ("player_tracking", "player platinum"),
+        ):  # fmt: skip
+            self.assertLess(names.index(first), names.index(then), (first, then))
+
+    def test_only_a_required_steps_stale_table_fails_the_check(self) -> None:
+        with (
+            mock.patch("src.warehouse.warehouse.main"),
+            mock.patch("src.warehouse.warehouse.connect"),
+            mock.patch.object(daily_update, "stale_among_builders", return_value=[]) as stale,
+        ):
+            self.assertEqual(daily_update.check_update_tables(), 0)
+        modules = stale.call_args.args[1]
+        self.assertIn("src.features.team_rapm", modules)
+        self.assertNotIn("src.features.team_rapm_variants", modules)
+        self.assertNotIn("src.nba.load_game_detail", modules)
+
     def test_skip_fetch_leaves_network_steps_out(self) -> None:
         plan = (
             daily_update.Step("net", lambda _: 1, fetches=True),
