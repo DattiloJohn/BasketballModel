@@ -226,14 +226,14 @@ class TestFetch(unittest.TestCase):
 
             def fetcher(endpoint: fd.Endpoint, game_id: str) -> object:
                 calls.append((endpoint, game_id))
-                return {"ok": game_id}
+                return {"game": {"gameId": game_id, "actions": [1]}}
 
             targets = fd.targets_for(games, ["pbp", "hustle"], root)
             self.assertEqual(len(targets), 2)  # hustle starts in 2016
             result = fd.fetch_all(targets, root, fetcher, sleep=lambda _s: None)
             self.assertEqual(result.saved, 2)
             self.assertEqual(fd.read_payload(fd.raw_path(root, 2012, "0021200001", "pbp")),
-                             {"ok": "0021200001"})  # fmt: skip
+                             {"game": {"gameId": "0021200001", "actions": [1]}})  # fmt: skip
             self.assertEqual(fd.targets_for(games, ["pbp"], root), [])
 
             def failing(endpoint: fd.Endpoint, game_id: str) -> object:
@@ -244,6 +244,31 @@ class TestFetch(unittest.TestCase):
                                    max_consecutive_failures=3)  # fmt: skip
             self.assertTrue(stopped.stopped_early)
             self.assertEqual(stopped.failed, 3)
+
+    def test_a_response_without_data_is_asked_for_again(self) -> None:
+        empty = {
+            "pbp": {"game": {"actions": []}},
+            "tracking": {"boxScorePlayerTrack": {"homeTeam": {"players": [1]}, "awayTeam": None}},
+        }
+        with tempfile.TemporaryDirectory() as folder:
+            root, games = Path(folder), [(2026, "0022600001")]
+            targets = fd.targets_for(games, ["pbp", "tracking"], root)
+            result = fd.fetch_all(targets, root, lambda e, _g: empty[e], sleep=lambda _s: None)
+            self.assertEqual((result.saved, result.empty, result.failed), (0, 2, 0))
+            self.assertEqual(fd.targets_for(games, ["pbp", "tracking"], root), targets)
+        full = {
+            "boxScorePlayerTrack": {side: {"players": [1]} for side in ("homeTeam", "awayTeam")}
+        }
+        self.assertFalse(fd.is_empty("tracking", full))
+
+    def test_the_time_limit_stops_the_pull(self) -> None:
+        minutes = iter(range(0, 6000, 60))  # every look at the clock is a minute later
+        with tempfile.TemporaryDirectory() as folder:
+            targets = [fd.Target(2026, f"{i:010d}", "pbp") for i in range(9)]
+            result = fd.fetch_all(targets, Path(folder), lambda _e, _g: {"game": {"actions": [1]}},
+                                  sleep=lambda _s: None, max_minutes=4,
+                                  clock=lambda: float(next(minutes)))  # fmt: skip
+        self.assertEqual((result.saved, result.stopped_early), (3, True))
 
     def test_spread_sample(self) -> None:
         games = [(2012, f"{i:010d}") for i in range(100)] + [(2013, f"{i:010d}") for i in range(7)]

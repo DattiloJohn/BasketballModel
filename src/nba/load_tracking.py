@@ -10,7 +10,7 @@ The table is rebuilt whole from the saved files, in one transaction. Quality gat
 ``bronze.nba_player_game_log``: nearly every row has a box-score line, and assists agree with it.
 
 These are post-game facts: every feature built on them reads earlier games only (README §4). The
-daily update neither fetches nor loads them.
+daily update fetches and loads them.
 
 CLI
 ---

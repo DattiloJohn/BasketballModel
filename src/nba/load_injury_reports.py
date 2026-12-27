@@ -96,20 +96,32 @@ def parse_file(path: Path, reader: Callable[[Path], list[str]] = extract_lines) 
     return parse_lines(lines).assign(file=path.name)
 
 
-def parse_season(folder: Path, reader: Callable[[Path], list[str]] = extract_lines) -> int:
+def parse_season(
+    folder: Path,
+    reader: Callable[[Path], list[str]] = extract_lines,
+    new_only: bool = False,
+) -> int:
     """Parse a season's PDFs into ``parsed.parquet`` and list failures; return files parsed.
+
+    ``new_only`` keeps the rows already parsed and reads only the files that have none (new ones,
+    and those that failed); after a change to the parser, parse everything.
 
     Runs with the warehouse closed (it reads every PDF); a file that fails is named, with its
     error, in ``failures.txt`` for a look before loading.
     """
+    parsed = folder / PARSED
+    kept = [pd.read_parquet(parsed)] if new_only and parsed.exists() else []
+    done = {name for frame in kept for name in frame["file"].unique()}
     frames, failures = [], []
-    for path in sorted(folder.glob("*.pdf")):
+    for path in sorted(p for p in folder.glob("*.pdf") if p.name not in done):
         try:
             frames.append(parse_file(path, reader))
         except (ValueError, OSError) as error:
             failures.append(f"{path.name}\t{error}")
     if frames:
-        pd.concat(frames, ignore_index=True).to_parquet(folder / PARSED, index=False)
+        partial = parsed.with_suffix(".part")
+        pd.concat([*kept, *frames], ignore_index=True).to_parquet(partial, index=False)
+        partial.replace(parsed)
     (folder / FAILURES).write_text("".join(f"{line}\n" for line in failures))
     return len(frames)
 
@@ -187,10 +199,14 @@ def main(
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--root", type=Path, default=RAW_ROOT)
     parser.add_argument("--parse", action="store_true", help="parse the PDFs (warehouse closed)")
+    parser.add_argument("--seasons", type=int, nargs="+", help="seasons to parse (default: all)")
+    parser.add_argument("--new-only", action="store_true", help="parse only files not parsed yet")
     args = parser.parse_args(argv)
     if args.parse:
         for folder in sorted(p for p in args.root.iterdir() if p.is_dir() and p.name.isdigit()):
-            print(f"{folder.name}: {parse_season(folder)} reports parsed")
+            if args.seasons is None or int(folder.name) in args.seasons:
+                parsed = parse_season(folder, new_only=args.new_only)
+                print(f"{folder.name}: {parsed} reports parsed")
         return 0
     connection = opener()
     try:

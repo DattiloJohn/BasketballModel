@@ -14,8 +14,9 @@ A pull of every season is about 62,000 requests (about 21 hours at one per secon
 holds the warehouse: the game ids are read once, read-only, and each response is written to
 ``data/raw/game_detail/<season>/<game_id>.<endpoint>.json.gz``. A file that exists is never
 fetched again, so a rerun resumes; :mod:`src.nba.load_game_detail` loads the files into bronze.
+A response with no data is not saved, so the next run asks for that game again.
 The pull stops after :data:`MAX_CONSECUTIVE_FAILURES` failed games in a row (a block or an
-outage) rather than retrying for ever.
+outage), or after ``--max-minutes`` (the daily update's limit), rather than retrying for ever.
 """
 
 from __future__ import annotations
@@ -23,6 +24,7 @@ from __future__ import annotations
 import argparse
 import gzip
 import json
+import math
 import sys
 import time
 from collections.abc import Callable, Sequence
@@ -150,6 +152,7 @@ class PullResult:
     """What a pull did."""
 
     saved: int = 0
+    empty: int = 0
     failed: int = 0
     stopped_early: bool = False
 
@@ -161,14 +164,21 @@ def fetch_all(
     pause: float = PAUSE_SECONDS,
     sleep: Callable[[float], None] = time.sleep,
     max_consecutive_failures: int = MAX_CONSECUTIVE_FAILURES,
+    max_minutes: float = math.inf,
+    clock: Callable[[], float] = time.monotonic,
 ) -> PullResult:
     """Fetch and save each target in turn, pausing between requests.
 
-    A target that fails every retry is skipped (a rerun tries it again); after
-    ``max_consecutive_failures`` in a row the pull stops.
+    A target that fails every retry, or whose response holds no data, is not saved (a rerun tries
+    it again); after ``max_consecutive_failures`` in a row or ``max_minutes`` the pull stops.
     """
     result, in_a_row = PullResult(), 0
+    deadline = clock() + 60.0 * max_minutes
     for number, target in enumerate(targets, start=1):
+        if clock() >= deadline:
+            logger.error("%s minutes are up; stopping (rerun to resume)", max_minutes)
+            result.stopped_early = True
+            return result
         try:
             payload = with_retries(
                 _request(fetcher, target),
@@ -183,9 +193,14 @@ def fetch_all(
                 result.stopped_early = True
                 return result
         else:
-            write_payload(raw_path(root, target.season, target.game_id, target.endpoint), payload)
-            result.saved += 1
             in_a_row = 0
+            if is_empty(target.endpoint, payload):
+                result.empty += 1
+                logger.warning("%s %s has no data yet", target.game_id, target.endpoint)
+            else:
+                path = raw_path(root, target.season, target.game_id, target.endpoint)
+                write_payload(path, payload)
+                result.saved += 1
         if number % 500 == 0:
             logger.info("%s of %s (%s failed)", number, len(targets), result.failed)
         sleep(pause)
@@ -216,6 +231,9 @@ def is_empty(endpoint: Endpoint, payload: object) -> bool:
         return not any(r.get("rowSet") for r in payload.get("resultSets", []))
     if endpoint == "summary":  # the API can send a shell with every field null (0022500259)
         return not (payload.get("boxScoreSummary") or {}).get("gameId")
+    if endpoint == "tracking":
+        box = payload.get("boxScorePlayerTrack") or {}
+        return not all((box.get(side) or {}).get("players") for side in ("homeTeam", "awayTeam"))
     return False
 
 
@@ -238,6 +256,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--root", type=Path, default=RAW_ROOT)
     parser.add_argument("--warehouse", type=Path, default=Path("data/warehouse.duckdb"))
     parser.add_argument("--pause", type=float, default=PAUSE_SECONDS)
+    parser.add_argument("--max-minutes", type=float, default=math.inf, help="then stop")
     parser.add_argument("--list-empty", action="store_true", help="list saved empty responses")
     args = parser.parse_args(argv)
     if args.list_empty:
@@ -249,8 +268,9 @@ def main(argv: list[str] | None = None) -> int:
         games = spread_sample(games, args.sample)
     targets = targets_for(games, args.endpoints, args.root)
     print(f"{len(games)} games, {len(targets)} responses to fetch")
-    result = fetch_all(targets, args.root, pause=args.pause)
-    print(f"saved {result.saved}, failed {result.failed}, stopped early: {result.stopped_early}")
+    result = fetch_all(targets, args.root, pause=args.pause, max_minutes=args.max_minutes)
+    print(f"saved {result.saved}, no data yet {result.empty}, failed {result.failed}, "
+          f"stopped early: {result.stopped_early}")  # fmt: skip
     return 1 if result.stopped_early else 0
 
 
