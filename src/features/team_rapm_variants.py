@@ -26,7 +26,8 @@ defence, as in ``gold.team_rapm``).
 
 CLI
 ---
-    python -m src.features.team_rapm_variants    # build gold.team_rapm_variants (about 25 minutes)
+    python -m src.features.team_rapm_variants    # build gold.team_rapm_variants (13 minutes, or
+                                                 # seconds once the fits are cached)
 """
 
 from __future__ import annotations
@@ -54,6 +55,7 @@ from src.warehouse.warehouse_meta import (
     atomic_build,
     enforce_quality_rules,
     materialize_frame,
+    source_fingerprint,
 )
 
 logger = get_logger(__name__)
@@ -152,12 +154,11 @@ def combine_luck_fits(offence: pd.DataFrame, defence: pd.DataFrame) -> pd.DataFr
     stints, so they hold the same (``game_date``, ``player_id``) rows and possessions.
     """
     keys = ["game_date", "player_id"]
+    columns = ["player_id", "o_rapm", "d_rapm", "rapm", "possessions", "game_date"]
     joined = offence[[*keys, "o_rapm", "possessions"]].merge(
         defence[[*keys, "d_rapm"]], on=keys, validate="one_to_one"
     )
-    return joined.assign(rapm=joined["o_rapm"] + joined["d_rapm"])[
-        [*keys, "o_rapm", "d_rapm", "rapm", "possessions"]
-    ]
+    return joined.assign(rapm=joined["o_rapm"] + joined["d_rapm"])[columns]
 
 
 def variant_ratings(
@@ -196,6 +197,48 @@ def variant_ratings(
     return pd.concat(fits, ignore_index=True) if fits else pd.DataFrame()
 
 
+def season_settings(
+    stints: pd.DataFrame,
+    box: pd.DataFrame,
+    dates: list[pd.Timestamp],
+    starts: pd.Series[pd.Timestamp],
+    days: int = team_rapm.WINDOW_DAYS,
+) -> dict[pd.Timestamp, str]:
+    """What fixes each date's season settings: the code and the rows before the season's start.
+
+    A date of a season with no stints before it is left out, as in :func:`variant_ratings`.
+    """
+    code = source_fingerprint(SOURCES[:1])
+    settings = {}
+    ordered = starts.sort_values()
+    for position, start in enumerate(ordered):
+        end = ordered.iloc[position + 1] if position + 1 < len(ordered) else pd.Timestamp.max
+        before = _window(stints, start, days)
+        if before.empty:
+            continue
+        rows = (before, _window(box, start, days))
+        text = "|".join([code, str(start), *(str(team_rapm.rows_checksum(r)) for r in rows)])
+        settings.update({date: text for date in dates if start <= date < end})
+    return settings
+
+
+def cached_variant_ratings(
+    connection: duckdb.DuckDBPyConnection,
+    stints: pd.DataFrame,
+    box: pd.DataFrame,
+    dates: list[pd.Timestamp],
+    starts: pd.Series[pd.Timestamp],
+    variant: str,
+) -> pd.DataFrame:
+    """:func:`variant_ratings`, with unchanged dates read from the variant's fit cache."""
+    settings = season_settings(stints, box, dates, starts)
+
+    def fit(rows: pd.DataFrame, asked: list[pd.Timestamp]) -> pd.DataFrame:
+        return variant_ratings(rows, box, asked, starts, variant)
+
+    return team_rapm.cached_ratings(connection, stints, list(settings), fit, variant, settings)
+
+
 def team_variants_frame(
     team_games: pd.DataFrame, rotation: pd.DataFrame, ratings: dict[str, pd.DataFrame]
 ) -> pd.DataFrame:
@@ -225,7 +268,9 @@ def build_team_rapm_variants(connection: duckdb.DuckDBPyConnection) -> int:
     box = connection.execute(BOX_SQL).df()
     dates = sorted(pd.Timestamp(d) for d in pd.to_datetime(team_games["game_date"]).unique())
     starts = season_starts(team_games)
-    ratings = {v: variant_ratings(stints, box, dates, starts, v) for v in VARIANTS}
+    ratings = {
+        v: cached_variant_ratings(connection, stints, box, dates, starts, v) for v in VARIANTS
+    }
     frame = team_variants_frame(team_games.drop(columns="played"), rotation, ratings)
     build = TableBuild(
         table=TABLE,

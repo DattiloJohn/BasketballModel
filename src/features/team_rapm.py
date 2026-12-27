@@ -41,7 +41,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import sys
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from typing import Final
 
 import duckdb
@@ -165,13 +165,22 @@ def fit_environment() -> str:
     return "|".join((source_fingerprint(FIT_SOURCES), str(WINDOW_DAYS), str(RAPM_L2), *versions))
 
 
+def rows_checksum(rows: pd.DataFrame) -> int:
+    """The sum (modulo 2^64) of the hashes of every row, over all columns."""
+    hashes = pd.util.hash_pandas_object(rows, index=False).to_numpy(dtype=np.uint64)
+    return int(hashes.sum(dtype=np.uint64))
+
+
 def window_keys(
-    stints: pd.DataFrame, bounds: Sequence[tuple[pd.Timestamp, int, int]]
+    stints: pd.DataFrame,
+    bounds: Sequence[tuple[pd.Timestamp, int, int]],
+    settings: Mapping[pd.Timestamp, str] | None = None,
 ) -> dict[pd.Timestamp, tuple[str, int]]:
     """Each date's cache key and the number of stints in its window.
 
-    The key hashes the environment, the date and the sum (modulo 2^64) of the hashes of every
-    stint in the window, over all of the stints' columns.
+    The key hashes the environment, the date, the sum (modulo 2^64) of the hashes of every
+    stint in the window, over all of the stints' columns, and the date's ``settings`` (whatever
+    else a variant's fit depends on).
     """
     row_hashes = pd.util.hash_pandas_object(stints, index=False).to_numpy(dtype=np.uint64)
     running = np.concatenate([np.zeros(1, dtype=np.uint64), np.cumsum(row_hashes, dtype=np.uint64)])
@@ -179,30 +188,43 @@ def window_keys(
     keys = {}
     for date, start, end in bounds:
         checksum = (int(running[end]) - int(running[start])) % 2**64
-        digest = hashlib.sha256(f"{environment}|{date.date()}|{end - start}|{checksum}".encode())
+        text = f"{environment}|{date.date()}|{end - start}|{checksum}"
+        if settings is not None:
+            text += f"|{settings[date]}"
+        digest = hashlib.sha256(text.encode())
         keys[date] = (digest.hexdigest()[:24], end - start)
     return keys
 
 
-def ensure_fit_cache(connection: duckdb.DuckDBPyConnection) -> None:
+def cache_tables(variant: str = "") -> tuple[str, str]:
+    """The fits and keys tables of a variant (of plain RAPM by default)."""
+    suffix = f"_{variant}" if variant else ""
+    return f"{FITS_TABLE}{suffix}", f"{KEYS_TABLE}{suffix}"
+
+
+def ensure_fit_cache(connection: duckdb.DuckDBPyConnection, variant: str = "") -> None:
     """Create the cache's tables if they are missing."""
+    fits_table, keys_table = cache_tables(variant)
     connection.execute("CREATE SCHEMA IF NOT EXISTS meta")
     connection.execute(
-        f"CREATE TABLE IF NOT EXISTS {FITS_TABLE} (game_date DATE, player_id BIGINT, "
+        f"CREATE TABLE IF NOT EXISTS {fits_table} (game_date DATE, player_id BIGINT, "
         "o_rapm DOUBLE, d_rapm DOUBLE, rapm DOUBLE, possessions DOUBLE)"
     )
     connection.execute(
-        f"CREATE TABLE IF NOT EXISTS {KEYS_TABLE} "
+        f"CREATE TABLE IF NOT EXISTS {keys_table} "
         "(game_date DATE, window_key VARCHAR, n_stints BIGINT, n_players BIGINT)"
     )
 
 
 def _cached_fits(
-    connection: duckdb.DuckDBPyConnection, keys: dict[pd.Timestamp, tuple[str, int]]
+    connection: duckdb.DuckDBPyConnection,
+    keys: dict[pd.Timestamp, tuple[str, int]],
+    variant: str = "",
 ) -> dict[pd.Timestamp, pd.DataFrame]:
     """The stored fit of every date whose key, stint count and player count still match."""
+    fits_table, keys_table = cache_tables(variant)
     stored = connection.execute(
-        f"SELECT game_date, window_key, n_stints, n_players FROM {KEYS_TABLE}"
+        f"SELECT game_date, window_key, n_stints, n_players FROM {keys_table}"
     ).fetchall()
     matching = {
         pd.Timestamp(day): players
@@ -212,7 +234,7 @@ def _cached_fits(
     if not matching:
         return {}
     rows = connection.execute(
-        f"SELECT game_date, player_id, o_rapm, d_rapm, rapm, possessions FROM {FITS_TABLE} "
+        f"SELECT game_date, player_id, o_rapm, d_rapm, rapm, possessions FROM {fits_table} "
         "ORDER BY game_date, player_id"
     ).df()
     asked = {date: date for date in keys}  # the dates as asked, so a fit's date has their dtype
@@ -240,10 +262,12 @@ def _store_fits(
     kept: Sequence[pd.Timestamp],
     fresh: dict[pd.Timestamp, pd.DataFrame],
     keys: dict[pd.Timestamp, tuple[str, int]],
+    variant: str = "",
 ) -> None:
     """Keep the stored fits of ``kept`` dates, drop the rest and add the newly ``fresh`` ones."""
+    fits_table, keys_table = cache_tables(variant)
     connection.register("_kept_dates", pd.DataFrame({"game_date": pd.to_datetime(list(kept))}))
-    for table in (FITS_TABLE, KEYS_TABLE):
+    for table in (fits_table, keys_table):
         connection.execute(
             f"DELETE FROM {table} WHERE game_date NOT IN "
             "(SELECT CAST(game_date AS DATE) FROM _kept_dates)"
@@ -257,8 +281,8 @@ def _store_fits(
     )
     new_fits = pd.concat(fresh.values())
     for name, frame, table in (
-        ("_new_fits", new_fits, FITS_TABLE),
-        ("_new_keys", new_keys, KEYS_TABLE),
+        ("_new_fits", new_fits, fits_table),
+        ("_new_keys", new_keys, keys_table),
     ):
         connection.register(name, frame)
         connection.execute(
@@ -273,30 +297,36 @@ def cached_ratings(
     stints: pd.DataFrame,
     dates: Sequence[pd.Timestamp],
     fit: Callable[..., pd.DataFrame] = ratings_by_date,
+    variant: str = "",
+    settings: Mapping[pd.Timestamp, str] | None = None,
 ) -> pd.DataFrame:
     """:func:`ratings_by_date` with the fits of unchanged windows read back from the cache.
 
-    The result equals ``ratings_by_date(stints, dates)`` cell for cell: a date is read back only
+    The result equals ``fit(stints, dates)`` cell for cell: a date is read back only
     when its window's key and counts match, and a refit of the oldest, middle and newest cached
     dates must reproduce them (else the cache is ignored). New and changed dates are refit and
-    stored; stored dates that are no longer asked for are dropped. ``fit`` is
-    :func:`ratings_by_date` (a parameter for tests).
+    stored; stored dates that are no longer asked for are dropped. ``fit``
+    is :func:`ratings_by_date` for plain RAPM; another ``variant`` has its own cache tables, and
+    ``settings`` names what each date's fit depends on besides its window (``window_keys``).
     """
     bounds = window_bounds(stints, dates)
-    keys = window_keys(stints, bounds)
-    ensure_fit_cache(connection)
-    cached = _cached_fits(connection, keys)
+    keys = window_keys(stints, bounds, settings)
+    ensure_fit_cache(connection, variant)
+    cached = _cached_fits(connection, keys, variant)
     if cached and not _self_check(stints, cached, fit):
         logger.warning("the RAPM fit cache failed its self-check: refitting every date")
         cached = {}
     missing = [date for date, _, _ in bounds if date not in cached]
     fitted = fit(stints, missing) if missing else pd.DataFrame()
-    logger.info("RAPM fits: %s read from the cache, %s refit", len(cached), len(missing))
+    logger.info(
+        "%s RAPM fits: %s read from the cache, %s refit",
+        variant or "plain", len(cached), len(missing),
+    )  # fmt: skip
     fresh = {
         pd.Timestamp(str(day)): group.reset_index(drop=True)
         for day, group in (fitted.groupby("game_date") if len(fitted) else [])
     }
-    _store_fits(connection, list(cached), fresh, keys)
+    _store_fits(connection, list(cached), fresh, keys, variant)
     parts = [cached[date] if date in cached else fresh[date] for date, _, _ in bounds]
     return pd.concat(parts, ignore_index=True) if parts else pd.DataFrame()
 
