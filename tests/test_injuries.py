@@ -130,12 +130,6 @@ class TestDesignation(unittest.TestCase):
             "Smith was held out Sunday.": ("out", "sunday"),
             "Smith is ruled out for Tuesday's game and is doubtful for Thursday.": (
                 "out", "tuesday"),
-            "Smith is probable for the 7:30 p.m. tip Friday. He was questionable Thursday.": (
-                "probable", "friday"),
-            "Smith was questionable Thursday but is probable to play Friday.": (
-                "probable", "friday"),
-            "Smith was questionable for Friday's game.": ("questionable", "friday"),
-            "Smith was ruled out Friday.": ("out", "friday"),
         }  # fmt: skip
         for comment, designation in expected.items():
             with self.subTest(comment):

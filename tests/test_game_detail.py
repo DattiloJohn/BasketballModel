@@ -280,6 +280,7 @@ class TestFetch(unittest.TestCase):
         ):
             fd.main(["--seasons", "2026"])
         played.assert_called_once_with(Path("/tmp/copy.duckdb"), [2026])
+        self.assertTrue(fd.RAW_ROOT.is_absolute())  # the same folder from any working directory
 
     def test_spread_sample(self) -> None:
         games = [(2012, f"{i:010d}") for i in range(100)] + [(2013, f"{i:010d}") for i in range(7)]
